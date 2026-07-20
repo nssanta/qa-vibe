@@ -1,0 +1,146 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { Store } from "../store/mongo.js";
+import {
+  decrypt,
+  encrypt,
+  isKeyConfigured,
+  maskSecret,
+} from "../vault/crypto.js";
+import { Vault } from "../vault/vault.js";
+import { FakeCollection } from "./fakeMongo.js";
+
+/** Тестовый ключ: 64 hex-символа = 32 байта. */
+const KEY = "0".repeat(64);
+
+// ── crypto ─────────────────────────────────────────────────────────────────────
+
+test("crypto: encrypt→decrypt roundtrip", () => {
+  const blob = encrypt("s3cr3t-пароль", KEY);
+  assert.match(blob, /^v1:/);
+  assert.notEqual(blob, "s3cr3t-пароль");
+  assert.equal(decrypt(blob, KEY), "s3cr3t-пароль");
+});
+
+test("crypto: повреждённый blob и неверный формат бросают", () => {
+  const blob = encrypt("hello", KEY);
+  const parts = blob.split(":");
+  // Портим ciphertext — GCM-тег не сойдётся.
+  const tampered = `${parts[0]}:${parts[1]}:${parts[2]}:${Buffer.from("xxxx").toString("base64")}`;
+  assert.throws(() => decrypt(tampered, KEY));
+  // Неверный формат.
+  assert.throws(() => decrypt("garbage", KEY));
+  assert.throws(() => decrypt("v2:a:b:c", KEY));
+});
+
+test("crypto: невалидный ключ бросает", () => {
+  assert.equal(isKeyConfigured(KEY), true);
+  assert.equal(isKeyConfigured("short"), false);
+  assert.equal(isKeyConfigured(""), false);
+  assert.throws(() => encrypt("x", "short"));
+});
+
+test("crypto: maskSecret — только длина, символы секрета не раскрываются", () => {
+  assert.equal(maskSecret("password"), "••• (8 симв.)");
+  assert.equal(maskSecret(""), "");
+  assert.ok(
+    !maskSecret("password").includes("pa"),
+    "маска не должна содержать символы секрета",
+  );
+});
+
+// ── Vault ──────────────────────────────────────────────────────────────────────
+
+/** Собирает Vault поверх in-memory коллекций. */
+function makeVault(key: string): {
+  vault: Vault;
+  accounts: FakeCollection;
+  sessions: FakeCollection;
+} {
+  const accounts = new FakeCollection();
+  const sessions = new FakeCollection();
+  const store = {
+    vaultAccounts: accounts,
+    vaultSessions: sessions,
+  } as unknown as Store;
+  return { vault: new Vault(store, key), accounts, sessions };
+}
+
+test("vault: непустой невалидный ключ — ошибка конструктора", () => {
+  assert.throws(() => makeVault("not-hex"));
+});
+
+test("vault (encrypted): секрет шифруется на диске, читается расшифрованным, маскируется в списке", async () => {
+  const { vault, accounts } = makeVault(KEY);
+  await vault.upsertAccount({
+    env: "dev",
+    role: "user",
+    email: "u@x.io",
+    secret: "p@ss",
+    note: "n",
+  });
+
+  // На «диске» — зашифровано.
+  assert.match(String(accounts.docs[0]?.secretEnc), /^v1:/);
+  // Раскрытие для раннера.
+  assert.equal(await vault.getAccountSecret("dev", "user", "u@x.io"), "p@ss");
+  // Список — только маски.
+  const list = await vault.listAccounts();
+  assert.equal(list.length, 1);
+  assert.equal(list[0]?.secretMask, "••• (4 симв.)");
+  assert.equal(list[0]?.email, "u@x.io");
+});
+
+test("vault (open mode): пустой ключ хранит секрет как есть", async () => {
+  const { vault, accounts } = makeVault("");
+  await vault.upsertAccount({
+    env: "local",
+    role: "admin",
+    email: "a@x.io",
+    secret: "raw",
+  });
+  assert.equal(accounts.docs[0]?.secretEnc, "raw");
+  assert.equal(await vault.getAccountSecret("local", "admin", "a@x.io"), "raw");
+});
+
+test("vault: upsert без secret не затирает пароль", async () => {
+  const { vault } = makeVault(KEY);
+  await vault.upsertAccount({
+    env: "dev",
+    role: "user",
+    email: "u@x.io",
+    secret: "keepme",
+  });
+  await vault.upsertAccount({
+    env: "dev",
+    role: "user",
+    email: "u@x.io",
+    note: "updated",
+  });
+  assert.equal(await vault.getAccountSecret("dev", "user", "u@x.io"), "keepme");
+});
+
+test("vault: сессии — save/get/list/invalidate/delete", async () => {
+  const { vault, sessions } = makeVault(KEY);
+  const state = JSON.stringify({ cookies: [], origins: [] });
+  const id = await vault.saveSession("dev", "user", "u@x.io", state);
+  assert.ok(id);
+
+  // Зашифровано на диске, расшифровано при чтении.
+  assert.match(String(sessions.docs[0]?.storageStateEnc), /^v1:/);
+  assert.equal(await vault.getSession("dev", "user"), state);
+
+  // Метаданные без содержимого.
+  const meta = await vault.listSessions();
+  assert.equal(meta.length, 1);
+  assert.equal(meta[0]?.email, "u@x.io");
+  assert.ok(!("storageStateEnc" in (meta[0] ?? {})));
+
+  // Инвалидация исключает из getSession.
+  assert.equal(await vault.markSessionInvalid(id), true);
+  assert.equal(await vault.getSession("dev", "user"), null);
+
+  // Удаление.
+  assert.equal(await vault.deleteSession(id), true);
+  assert.equal(sessions.docs.length, 0);
+});

@@ -1,0 +1,99 @@
+import { MongoClient, type Collection, type Db } from "mongodb";
+import type {
+  AiDiagnosisDoc,
+  CatalogOverrideDoc,
+  CustomScenarioDoc,
+  HitlPromptDoc,
+  KnownIssueDoc,
+  RunDoc,
+  VaultAccountDoc,
+  VaultSessionDoc,
+} from "./types.js";
+import { log } from "../log.js";
+
+/**
+ * Обёртка над Mongo: ленивое подключение, типизированные коллекции, индексы.
+ */
+export class Store {
+  private client: MongoClient;
+  private db!: Db;
+
+  constructor(
+    private readonly uri: string,
+    private readonly dbName: string,
+  ) {
+    this.client = new MongoClient(uri);
+  }
+
+  /** Подключается и создаёт индексы (идемпотентно). */
+  async connect(): Promise<void> {
+    await this.client.connect();
+    this.db = this.client.db(this.dbName);
+    await this.runs.createIndex({ seq: -1 });
+    await this.runs.createIndex({ status: 1, createdAt: 1 });
+    await this.overrides.createIndex({ scenarioId: 1 }, { unique: true });
+    await this.hitlPrompts.createIndex({ status: 1, createdAt: 1 });
+    await this.vaultAccounts.createIndex(
+      { env: 1, role: 1, email: 1 },
+      { unique: true },
+    );
+    await this.vaultSessions.createIndex({ env: 1, role: 1 });
+    // Не более одного golden=true на suite+env (частичный уникальный индекс —
+    // единственность гарантирована и на уровне Mongo, не только в коде POST /golden).
+    await this.runs.createIndex(
+      { suite: 1, env: 1 },
+      { unique: true, partialFilterExpression: { golden: true } },
+    );
+    await this.knownIssues.createIndex({ testId: 1 });
+    await this.knownIssues.createIndex({ active: 1 });
+    await this.customScenarios.createIndex({ id: 1 }, { unique: true });
+    await this.customScenarios.createIndex({ archived: 1 });
+    await this.aiDiagnoses.createIndex(
+      { runSeq: 1, testId: 1 },
+      { unique: true },
+    );
+    log.info("mongo connected", { db: this.dbName });
+  }
+
+  async close(): Promise<void> {
+    await this.client.close();
+  }
+
+  get runs(): Collection<RunDoc> {
+    return this.db.collection<RunDoc>("runs");
+  }
+
+  get overrides(): Collection<CatalogOverrideDoc> {
+    return this.db.collection<CatalogOverrideDoc>("catalog_overrides");
+  }
+
+  get hitlPrompts(): Collection<HitlPromptDoc> {
+    return this.db.collection<HitlPromptDoc>("hitl_prompts");
+  }
+
+  get vaultAccounts(): Collection<VaultAccountDoc> {
+    return this.db.collection<VaultAccountDoc>("vault_accounts");
+  }
+
+  get vaultSessions(): Collection<VaultSessionDoc> {
+    return this.db.collection<VaultSessionDoc>("vault_sessions");
+  }
+
+  get knownIssues(): Collection<KnownIssueDoc> {
+    return this.db.collection<KnownIssueDoc>("known_issues");
+  }
+
+  get customScenarios(): Collection<CustomScenarioDoc> {
+    return this.db.collection<CustomScenarioDoc>("custom_scenarios");
+  }
+
+  get aiDiagnoses(): Collection<AiDiagnosisDoc> {
+    return this.db.collection<AiDiagnosisDoc>("ai_diagnoses");
+  }
+
+  /** Следующий человекочитаемый номер прогона. */
+  async nextRunSeq(): Promise<number> {
+    const last = await this.runs.find().sort({ seq: -1 }).limit(1).next();
+    return (last?.seq ?? 0) + 1;
+  }
+}

@@ -1,0 +1,88 @@
+/**
+ * Конфигурация control-plane. Единственный источник — переменные окружения
+ * (конвенция tools-service: никакого dotenv в рантайме, env задаёт compose).
+ */
+export interface Config {
+  /** Порт HTTP-сервера. */
+  port: number;
+  /** Mongo URI для qa_db (runs, queue, overrides, hitl, vault). */
+  mongoUri: string;
+  /** Имя базы данных. */
+  dbName: string;
+  /** Внутренний секрет (X-Internal-Secret) для служебных ручек. */
+  internalSecret: string;
+  /** Каталог артефактов прогонов (HTML-отчёты, трейсы). */
+  artifactsDir: string;
+  /** Корень workspace @qa/e2e (откуда спавнится playwright). */
+  e2eDir: string;
+  /** Сколько последних прогонов хранить с артефактами. */
+  retentionRuns: number;
+  /** Cron-выражение ежедневного прогона (пусто = не планировать). */
+  dailyCron: string;
+  /** Окружение ежедневного прогона (local|dev|prod). */
+  dailyEnv: string;
+  /** Ключ шифрования vault (hex 64 символа = 32 байта; пусто = открытый режим для локалки). */
+  vaultKey: string;
+  /** Дефолтный таймаут HITL-промпта, мс. */
+  hitlTimeoutMs: number;
+  /** Каталог собранной веб-панели (dist @qa/panel); пусто = не раздавать. */
+  panelDir: string;
+  /** LLM для QA-фич (черновик сценария, диагноз падений). */
+  llm: LlmConfig;
+}
+
+/**
+ * Настройки LLM для QA-фич. Модель дефолтная и «pro» — оба OpenAI-совместимые
+ * vLLM-эндпоинты (см. packages/e2e/.env). Пустой baseUrl = LLM-фичи выключены.
+ */
+export interface LlmConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  /** Опциональная «pro»-модель (мощнее/дороже); пусто = использовать дефолт. */
+  proBaseUrl: string;
+  proApiKey: string;
+  proModel: string;
+}
+
+/** Прочитать строку с дефолтом. */
+function str(env: NodeJS.ProcessEnv, name: string, fallback: string): string {
+  const v = env[name];
+  return v === undefined || v === "" ? fallback : v;
+}
+
+/**
+ * Загружает конфигурацию из env с валидацией.
+ *
+ * @param env Словарь окружения (по умолчанию process.env).
+ * @returns Конфигурация control-plane.
+ * @throws Error при невалидном порте.
+ */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const port = Number(str(env, "PORT", "8080"));
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new Error(`Невалидный PORT: ${env.PORT}`);
+  }
+  return {
+    port,
+    mongoUri: str(env, "QA_MONGO_URI", "mongodb://127.0.0.1:27017"),
+    dbName: str(env, "QA_DB_NAME", "qa_db"),
+    internalSecret: str(env, "INTERNAL_SECRET", ""),
+    artifactsDir: str(env, "QA_ARTIFACTS_DIR", "./artifacts"),
+    e2eDir: str(env, "QA_E2E_DIR", "../e2e"),
+    retentionRuns: Number(str(env, "QA_RETENTION_RUNS", "30")),
+    dailyCron: str(env, "QA_DAILY_CRON", ""),
+    dailyEnv: str(env, "QA_DAILY_ENV", "dev"),
+    vaultKey: str(env, "QA_VAULT_KEY", ""),
+    hitlTimeoutMs: Number(str(env, "QA_HITL_TIMEOUT_MS", "300000")),
+    panelDir: str(env, "QA_PANEL_DIR", "../panel/dist"),
+    llm: {
+      baseUrl: str(env, "QA_LLM_BASE_URL", ""),
+      apiKey: str(env, "QA_LLM_API_KEY", ""),
+      model: str(env, "QA_LLM_MODEL", ""),
+      proBaseUrl: str(env, "QA_LLM_PRO_BASE_URL", ""),
+      proApiKey: str(env, "QA_LLM_PRO_API_KEY", ""),
+      proModel: str(env, "QA_LLM_PRO_MODEL", ""),
+    },
+  };
+}
