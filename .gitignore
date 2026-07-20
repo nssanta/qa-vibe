@@ -1,0 +1,18 @@
+node_modules/
+dist/
+.auth/
+test-results/
+playwright-report/
+blob-report/
+.env
+env.dev
+env.prod
+*.log
+artifacts/
+packages/catalog/catalog.json
+.local-control.pid
+.local-control.log
+
+# Тяжёлые скриншоты дизайна — не в историю
+design/*-shots/
+design/*shots/

@@ -1,0 +1,23 @@
+{
+  "name": "qa-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QA-платформа maracuya/mmemo: Playwright E2E-тесты, control-plane (раннер, Telegram-бот, HITL, vault), веб-панель QA и LLM-хуки.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "fmt": "prettier --write \"packages/*/src/**/*.ts\" \"packages/*/tests/**/*.ts\" \"packages/*/tests-local/**/*.ts\"",
+    "fmt:check": "prettier --check \"packages/*/src/**/*.ts\" \"packages/*/tests/**/*.ts\" \"packages/*/tests-local/**/*.ts\"",
+    "catalog": "npm run build --workspace @qa/catalog --if-present"
+  },
+  "devDependencies": {
+    "prettier": "^3.4.2"
+  }
+}

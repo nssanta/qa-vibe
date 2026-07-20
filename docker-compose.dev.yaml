@@ -1,0 +1,64 @@
+# QA-платформа: control-plane (+панель) и раннер. Порты наружу не публикуются —
+# доступ через внутренние docker-сети платформы (конвенция сервисов maracuya).
+services:
+  qa-mongo:
+    image: mongo:7
+    container_name: qa-mongo
+    restart: unless-stopped
+    volumes:
+      - qa-mongo-data:/data/db
+    networks:
+      - qa-internal
+
+  qa-control:
+    build:
+      context: .
+      dockerfile: Dockerfile.control
+    container_name: qa-control
+    restart: unless-stopped
+    env_file: env.dev
+    environment:
+      QA_MONGO_URI: mongodb://qa-mongo:27017
+      QA_ARTIFACTS_DIR: /artifacts
+      # Раннер спавнится в контейнере qa-runner через общую очередь в Mongo;
+      # в текущей версии control-plane исполняет прогоны сам — поэтому e2e
+      # монтируется и сюда (переезд исполнения в qa-runner — без смены протокола).
+      QA_E2E_DIR: /workspace/packages/e2e
+    volumes:
+      - qa-artifacts:/artifacts
+      - ./:/workspace:ro
+      - qa-auth:/workspace/packages/e2e/.auth
+    depends_on:
+      - qa-mongo
+    networks:
+      - qa-internal
+      - maracuya_dev_network
+
+  # Раннер-образ с браузерами: используется для исполнения прогонов
+  # (в текущей версии — через `docker compose run qa-runner`, далее — постоянный
+  # воркер, поллящий очередь).
+  qa-runner:
+    build:
+      context: .
+      dockerfile: Dockerfile.runner
+    container_name: qa-runner
+    profiles: ["runner"]
+    shm_size: "8g"
+    env_file: env.dev
+    volumes:
+      - qa-artifacts:/artifacts
+      - qa-auth:/app/packages/e2e/.auth
+    networks:
+      - qa-internal
+      - maracuya_dev_network
+
+networks:
+  qa-internal:
+    driver: bridge
+  maracuya_dev_network:
+    external: true
+
+volumes:
+  qa-mongo-data:
+  qa-artifacts:
+  qa-auth:
