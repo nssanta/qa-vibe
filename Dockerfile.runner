@@ -1,0 +1,24 @@
+# Раннер Playwright-тестов. Образ Microsoft уже содержит браузеры и системные
+# зависимости (прецедент на платформе: web-search-engine/services/playwright-renderer).
+# В compose обязательно задавать shm_size (Chromium без него падает на тяжёлых страницах).
+FROM mcr.microsoft.com/playwright:v1.61.1-noble
+
+WORKDIR /app
+
+# Сначала манифесты — слой зависимостей кешируется отдельно от кода.
+COPY package.json package-lock.json ./
+COPY packages/catalog/package.json packages/catalog/
+COPY packages/e2e/package.json packages/e2e/
+
+RUN npm ci
+
+COPY packages/catalog packages/catalog
+COPY packages/e2e packages/e2e
+
+# Непривилегированный пользователь из базового образа Playwright.
+USER pwuser
+
+# По умолчанию — полный прогон; конкретную суиту/проект передаёт control-plane
+# аргументами (`docker run ... npx playwright test --grep @daily`).
+WORKDIR /app/packages/e2e
+CMD ["npx", "playwright", "test"]
