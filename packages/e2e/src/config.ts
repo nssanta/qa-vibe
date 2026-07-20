@@ -1,0 +1,60 @@
+import { config as loadEnv } from "dotenv";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { resolveProfile } from "./env";
+import type { EnvProfile } from "./env";
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const rootDir = resolve(here, "..");
+
+// Load .env from the e2e root if present (does not override real env vars).
+loadEnv({ path: resolve(rootDir, ".env") });
+
+function env(name: string, fallback: string): string {
+  const v = process.env[name];
+  return v === undefined || v === "" ? fallback : v;
+}
+
+// Активный профиль окружения: встроенный (по QA_ENV, default prod) + env-оверрайды.
+// Публичные экспорты ниже (urls, sessionCookieDomain, ...) собираются из профиля,
+// поэтому прежние импорты в tests/ и src/ продолжают работать без правок.
+export const profile: EnvProfile = resolveProfile(process.env);
+
+export const urls = {
+  web: profile.urls.web,
+  admin: profile.urls.admin,
+  telegram: profile.urls.telegram,
+  api: profile.urls.api,
+} as const;
+
+export const sessionCookieDomain = profile.sessionCookieDomain;
+
+export const auth = {
+  accessToken: process.env.E2E_ACCESS_TOKEN?.trim() || "",
+  userEmail: env("E2E_USER_EMAIL", "tester@maracuya.ru"),
+  // Стратегия получения кода берётся из профиля (учтён QA_CODE_STRATEGY /
+  // легаси E2E_CODE_STRATEGY). Тип расширен значением 'hitl'; codeRetriever
+  // обрабатывает неизвестные ему стратегии как «кода нет» (self-skip).
+  codeStrategy: profile.codeRetrieval as "env" | "mongo" | "none" | "hitl",
+  verificationCode: process.env.E2E_VERIFICATION_CODE?.trim() || "",
+  mongoUri: process.env.E2E_MONGO_URI?.trim() || "",
+  adminToken: process.env.E2E_ADMIN_TOKEN?.trim() || "",
+} as const;
+
+export const flags = {
+  // allowChat: явный E2E_ALLOW_CHAT=1 ИЛИ профиль умеет 'chat-spend' и списание
+  // кредитов не запрещено предохранителем (safety.allowCreditSpend).
+  allowChat:
+    env("E2E_ALLOW_CHAT", "0") === "1" ||
+    (profile.capabilities.includes("chat-spend") &&
+      profile.safety.allowCreditSpend),
+  ci: !!process.env.CI,
+} as const;
+
+// Where global-setup writes the storage-state files consumed by the projects.
+export const authDir = resolve(rootDir, ".auth");
+export const storageState = {
+  guest: resolve(authDir, "guest.json"),
+  user: resolve(authDir, "user.json"),
+  admin: resolve(authDir, "admin.json"),
+} as const;
