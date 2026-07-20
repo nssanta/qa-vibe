@@ -1,0 +1,29 @@
+{
+  "name": "@qa/panel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Веб-панель QA-платформы: прогоны, каталог сценариев, тренды, HITL — тонкий клиент над REST control-plane.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@fontsource/russo-one": "^5.3.0",
+    "augmented-ui": "^2.0.0",
+    "framer-motion": "^11.18.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "~5.9.3",
+    "vite": "^6.0.3"
+  }
+}

@@ -1,0 +1,1004 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  ApiError,
+  aiDraft,
+  createCustomScenario,
+  createRun,
+  getCustomScenario,
+  getStepTemplates,
+  updateCustomScenario,
+} from "../api";
+import { ApiErrorBanner } from "../components/Banner";
+import { InfoTip } from "../components/InfoTip";
+import { SkeletonRows } from "../components/Skeleton";
+import { Switch } from "../components/Switch";
+import { pushErrorToast, pushSuccessToast } from "../components/Toast";
+import { useFetch, type Route } from "../hooks";
+import {
+  describeDraftStep,
+  emptyStepFor,
+  isArrayParam,
+  isNumberParam,
+  normalizeSteps,
+  readArrayFieldAsText,
+  readStringField,
+  stepGlyph,
+  stepTypeLabel,
+  validateDraftStep,
+} from "../steps";
+import type { DraftStep, StepParamDoc, StepTemplateDoc } from "../types";
+
+/** Плейсхолдер поля описания — начинается с «Например: …», задаёт тон «как писать». */
+const DESCRIPTION_PLACEHOLDER =
+  "Например: открой чат гостем, проверь что есть поле ввода, спроси у бота сколько будет 2+2 и дождись ответа";
+
+/** Готовый пример для галереи: заголовок-ярлык + осмысленное описание под шаблоны шагов. */
+interface Example {
+  title: string;
+  text: string;
+}
+
+/**
+ * Галерея примеров под полем описания. Тексты написаны так, чтобы ИИ реально
+ * собрал из них валидные шаги белого списка (open_page / chat_* / click /
+ * expect_text / element_visible).
+ */
+const EXAMPLES: Example[] = [
+  {
+    title: "Гость: бот отвечает на вопрос",
+    text: "Открой чат гостем, проверь что видно поле ввода сообщения, спроси у бота сколько будет два плюс два и дождись непустого ответа.",
+  },
+  {
+    title: "Переключение языка RU→EN",
+    text: "Открой главную страницу, переключи язык интерфейса с русского на английский и проверь, что на странице появился английский текст (например «Chat»).",
+  },
+  {
+    title: "Смена темы сохраняется",
+    text: "Открой настройки, переключи тему оформления на светлую, подожди секунду и проверь, что светлая тема применилась.",
+  },
+  {
+    title: "Поиск по чатам",
+    text: "Открой страницу чатов, впиши в поле поиска слово «привет» и проверь, что в списке появились результаты поиска.",
+  },
+];
+
+/** Одна возможность ИИ (для панели «Что умеет ИИ») — глиф + человеческий текст. */
+interface Capability {
+  glyph: string;
+  text: string;
+}
+
+/** Что ИИ умеет разложить из описания — человеческим языком, с глифами шагов. */
+const CAPABILITIES: Capability[] = [
+  { glyph: stepGlyph("open_page"), text: "открыть страницу" },
+  { glyph: stepGlyph("expect_text"), text: "проверить элемент или текст" },
+  { glyph: stepGlyph("click"), text: "кликнуть или ввести значение" },
+  { glyph: stepGlyph("chat_ask"), text: "спросить бота и проверить ответ" },
+  { glyph: stepGlyph("wait"), text: "подождать паузу" },
+];
+
+/**
+ * Скелетон будущих шагов — 4 мерцающие карточки-заглушки, пока ИИ думает.
+ * Заменяет голую полоску-лоадер: сразу показывает, что появится таймлайн шагов.
+ */
+function DraftSkeleton(): JSX.Element {
+  return (
+    <div className="draft-skeleton" aria-hidden="true">
+      {Array.from({ length: 4 }).map((_, i) => (
+        <div
+          className="draft-skeleton__card"
+          key={i}
+          style={{ animationDelay: `${i * 0.12}s` }}
+        >
+          <div className="draft-skeleton__node" />
+          <div className="draft-skeleton__body">
+            <div
+              className="skeleton"
+              style={{ width: `${52 + (i % 3) * 14}%`, height: 12 }}
+            />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Полоса-стэппер: 1 · Опиши → 2 · Шаги → 3 · Сохрани. */
+function Stepper({ stage }: { stage: 1 | 2 | 3 }): JSX.Element {
+  const items: { n: 1 | 2 | 3; label: string }[] = [
+    { n: 1, label: "Опиши" },
+    { n: 2, label: "Шаги" },
+    { n: 3, label: "Сохрани" },
+  ];
+  return (
+    <div className="wizard-stepper">
+      {items.map((it, i) => (
+        <div key={it.n} className="wizard-stepper__item-wrap">
+          <div
+            className={
+              "wizard-stepper__item " +
+              (stage === it.n
+                ? "wizard-stepper__item--active"
+                : stage > it.n
+                  ? "wizard-stepper__item--done"
+                  : "")
+            }
+          >
+            <span className="wizard-stepper__num">
+              {stage > it.n ? "✓" : it.n}
+            </span>
+            <span className="wizard-stepper__label">{it.label}</span>
+          </div>
+          {i < items.length - 1 && (
+            <span className="wizard-stepper__sep" aria-hidden="true">
+              ──
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Поле одного параметра шага (string / number / string[]). */
+function ParamField({
+  step,
+  param,
+  onChange,
+}: {
+  step: DraftStep;
+  param: StepParamDoc;
+  onChange: (name: string, value: unknown) => void;
+}): JSX.Element {
+  const isArray = isArrayParam(param);
+  const isNumber = isNumberParam(param);
+  const isLong = param.name === "message" || param.name === "value";
+
+  return (
+    <label className="wizard-param">
+      <span className="wizard-param__label">
+        {param.name}
+        {param.required && (
+          <span className="wizard-param__req" title="обязательное поле">
+            {" "}
+            *
+          </span>
+        )}
+        <InfoTip text={param.description} />
+      </span>
+      {isArray ? (
+        <textarea
+          rows={2}
+          placeholder="по одному значению на строку"
+          value={readArrayFieldAsText(step, param.name)}
+          onChange={(e) => onChange(param.name, e.target.value.split("\n"))}
+        />
+      ) : isLong ? (
+        <textarea
+          rows={2}
+          value={readStringField(step, param.name)}
+          onChange={(e) => onChange(param.name, e.target.value)}
+        />
+      ) : (
+        <input
+          type="text"
+          inputMode={isNumber ? "numeric" : "text"}
+          placeholder={isNumber ? "число" : param.description}
+          value={readStringField(step, param.name)}
+          onChange={(e) => onChange(param.name, e.target.value)}
+        />
+      )}
+    </label>
+  );
+}
+
+/**
+ * Элемент вертикального таймлайна шагов: номер + соединительная линия (рельс),
+ * глиф типа, человекочитаемое резюме в свёрнутом виде и раскрытие для правки
+ * параметров. Управление (вверх/вниз/удалить) проявляется на hover/фокусе.
+ */
+function TimelineStep({
+  step,
+  index,
+  total,
+  template,
+  open,
+  onToggle,
+  onChangeField,
+  onRemove,
+  onMove,
+}: {
+  step: DraftStep;
+  index: number;
+  total: number;
+  template: StepTemplateDoc | undefined;
+  open: boolean;
+  onToggle: () => void;
+  onChangeField: (name: string, value: unknown) => void;
+  onRemove: () => void;
+  onMove: (dir: -1 | 1) => void;
+}): JSX.Element {
+  const errors = validateDraftStep(step, template);
+  const invalid = errors.length > 0;
+  const xorHint = step.type === "element_visible" || step.type === "click";
+
+  return (
+    <li
+      className={
+        "wizard-tl" +
+        (invalid ? " wizard-tl--invalid" : "") +
+        (index === total - 1 ? " wizard-tl--last" : "")
+      }
+    >
+      <div className="wizard-tl__rail" aria-hidden="true">
+        <span className="wizard-tl__num">
+          {String(index + 1).padStart(2, "0")}
+        </span>
+      </div>
+
+      <div className="wizard-tl__card">
+        <button
+          type="button"
+          className="wizard-tl__summary"
+          aria-expanded={open}
+          onClick={onToggle}
+        >
+          <span className="wizard-tl__glyph" aria-hidden="true">
+            {stepGlyph(step.type)}
+          </span>
+          <span className="wizard-tl__text">{describeDraftStep(step)}</span>
+          {invalid && (
+            <span
+              className="wizard-tl__flag"
+              title="в шаге есть незаполненные поля"
+            >
+              исправить
+            </span>
+          )}
+          <span className="wizard-tl__chev" aria-hidden="true">
+            {open ? "▾" : "▸"}
+          </span>
+        </button>
+
+        <div className="wizard-tl__ctrls">
+          <button
+            type="button"
+            className="btn-sm"
+            disabled={index === 0}
+            title="Выше"
+            onClick={() => onMove(-1)}
+          >
+            ▲
+          </button>
+          <button
+            type="button"
+            className="btn-sm"
+            disabled={index === total - 1}
+            title="Ниже"
+            onClick={() => onMove(1)}
+          >
+            ▼
+          </button>
+          <button
+            type="button"
+            className="btn-sm btn-sm--danger"
+            title="Удалить шаг"
+            onClick={onRemove}
+          >
+            ✕
+          </button>
+        </div>
+
+        {!open && invalid && <p className="wizard-tl__err-hint">{errors[0]}</p>}
+
+        {open && (
+          <div className="wizard-tl__editor">
+            {template !== undefined && (
+              <p className="hint wizard-tl__desc">{template.description}</p>
+            )}
+
+            {template !== undefined && template.params.length > 0 && (
+              <div className="wizard-step-card__params">
+                {xorHint && (
+                  <p className="hint wizard-step-card__xor">
+                    Заполни ровно одно: либо selector (CSS), либо text (видимый
+                    текст).
+                  </p>
+                )}
+                {template.params.map((p) => (
+                  <ParamField
+                    key={p.name}
+                    step={step}
+                    param={p}
+                    onChange={onChangeField}
+                  />
+                ))}
+              </div>
+            )}
+            {template !== undefined && template.params.length === 0 && (
+              <p className="hint">Без параметров — шаг выполняется как есть.</p>
+            )}
+
+            {invalid && (
+              <ul className="wizard-step-card__errors">
+                {errors.map((er, i) => (
+                  <li key={i}>{er}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * Мастер «➕ Новый тест» — создание кастомного сценария по русскому описанию с
+ * помощью ИИ (или вручную). Три шага: описание → редактор шагов → сохранение.
+ * В режиме правки (`editId`) предзаполняется существующим custom-сценарием (PUT).
+ *
+ * @param editId Id кастомного сценария для правки (иначе — создание нового).
+ * @param navigate Навигация по маршрутам панели.
+ */
+export function CreateSection({
+  editId,
+  navigate,
+}: {
+  editId?: string;
+  navigate: (route: Route) => void;
+}): JSX.Element {
+  const templatesQuery = useFetch((signal) => getStepTemplates(signal), {});
+  const templates = useMemo(
+    () => templatesQuery.data?.templates ?? [],
+    [templatesQuery.data],
+  );
+  const templatesByType = useMemo(() => {
+    const m = new Map<string, StepTemplateDoc>();
+    for (const t of templates) m.set(t.type, t);
+    return m;
+  }, [templates]);
+
+  const [stage, setStage] = useState<1 | 2 | 3>(1);
+  const [description, setDescription] = useState("");
+  const [steps, setSteps] = useState<DraftStep[]>([]);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  /** Индексы раскрытых шагов таймлайна (для правки параметров). */
+  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+
+  const [drafting, setDrafting] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+
+  const [title, setTitle] = useState("");
+  const [scenarioDesc, setScenarioDesc] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveIssues, setSaveIssues] = useState<string[] | null>(null);
+  const [savedId, setSavedId] = useState<string | null>(null);
+
+  /** Открыто ли меню выбора шаблона при добавлении шага вручную. */
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [dryRunning, setDryRunning] = useState(false);
+  const [dryRunLive, setDryRunLive] = useState(false);
+
+  // ── Режим правки: подгрузка существующего сценария ──────────────────────────
+  const [editLoading, setEditLoading] = useState(editId !== undefined);
+  const [editError, setEditError] = useState<unknown>(null);
+  useEffect(() => {
+    if (editId === undefined) return;
+    let cancelled = false;
+    setEditLoading(true);
+    getCustomScenario(editId)
+      .then((res) => {
+        if (cancelled) return;
+        setTitle(res.scenario.title);
+        setScenarioDesc(res.scenario.description ?? "");
+        setSteps(res.scenario.steps.map((s) => ({ ...s })));
+        setStage(2);
+      })
+      .catch((err) => {
+        if (!cancelled) setEditError(err);
+      })
+      .finally(() => {
+        if (!cancelled) setEditLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [editId]);
+
+  const isEdit = editId !== undefined;
+
+  // ── Действия ────────────────────────────────────────────────────────────────
+
+  /**
+   * Собрать шаги с ИИ. Кнопка активна всегда: при пустом поле подставляем первый
+   * пример и собираем по нему (с тостом «Взял пример — замени на своё»).
+   */
+  const runDraft = async (): Promise<void> => {
+    let text = description.trim();
+    if (text === "") {
+      text = EXAMPLES[0]!.text;
+      setDescription(text);
+      pushSuccessToast("Взял пример — замени на своё");
+    }
+    setDrafting(true);
+    setDraftError(null);
+    try {
+      const res = await aiDraft(text);
+      setSteps(res.steps.map((s) => ({ ...s })));
+      setWarnings(res.warnings ?? []);
+      setExpanded(new Set());
+      setStage(2);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 503) {
+        setDraftError(
+          "LLM не настроена на этом стенде — собери шаги вручную кнопкой ниже.",
+        );
+      } else if (err instanceof ApiError && err.status === 422) {
+        setDraftError(
+          `ИИ не смог разложить это на шаги: ${err.message}. Опиши сценарий проще и по порядку — что открыть, что проверить, что спросить у бота.`,
+        );
+      } else {
+        setDraftError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setDrafting(false);
+    }
+  };
+
+  /** Подставить пример в поле описания (клик по карточке галереи). */
+  const useExample = (text: string): void => {
+    setDescription(text);
+    setDraftError(null);
+  };
+
+  const goManual = (): void => {
+    if (steps.length === 0 && templates.length > 0) {
+      setSteps([emptyStepFor(templates[0]!)]);
+      setExpanded(new Set([0]));
+    }
+    setStage(2);
+  };
+
+  const changeField = (index: number, name: string, value: unknown): void => {
+    setSteps((prev) =>
+      prev.map((s, i) => (i === index ? { ...s, [name]: value } : s)),
+    );
+  };
+
+  /** Пересобрать множество индексов после структурной операции над шагами. */
+  const remapExpanded = (fn: (i: number) => number | null): void => {
+    setExpanded((prev) => {
+      const next = new Set<number>();
+      for (const i of prev) {
+        const m = fn(i);
+        if (m !== null) next.add(m);
+      }
+      return next;
+    });
+  };
+
+  const toggleExpand = (index: number): void => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  };
+
+  const removeStep = (index: number): void => {
+    setSteps((prev) => prev.filter((_, i) => i !== index));
+    remapExpanded((i) => (i === index ? null : i > index ? i - 1 : i));
+  };
+
+  const moveStep = (index: number, dir: -1 | 1): void => {
+    const j = index + dir;
+    setSteps((prev) => {
+      if (j < 0 || j >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[j]] = [next[j]!, next[index]!];
+      return next;
+    });
+    remapExpanded((i) => (i === index ? j : i === j ? index : i));
+  };
+
+  /** Добавить шаг выбранного типа и сразу раскрыть его для правки. */
+  const addStepOfType = (type: string): void => {
+    const t = templatesByType.get(type);
+    if (t === undefined) return;
+    setSteps((prev) => {
+      setExpanded((ex) => new Set(ex).add(prev.length));
+      return [...prev, emptyStepFor(t)];
+    });
+    setAddMenuOpen(false);
+  };
+
+  const stepErrors = useMemo(
+    () => steps.map((s) => validateDraftStep(s, templatesByType.get(s.type))),
+    [steps, templatesByType],
+  );
+  const stepsValid =
+    steps.length > 0 && stepErrors.every((e) => e.length === 0);
+
+  const save = async (): Promise<void> => {
+    if (title.trim() === "" || !stepsValid) return;
+    setSaving(true);
+    setSaveIssues(null);
+    try {
+      const body = {
+        title: title.trim(),
+        ...(scenarioDesc.trim() !== ""
+          ? { description: scenarioDesc.trim() }
+          : {}),
+        steps: normalizeSteps(steps, templatesByType),
+      };
+      const res = isEdit
+        ? await updateCustomScenario(editId!, body)
+        : await createCustomScenario(body);
+      setSavedId(res.scenario.id);
+      pushSuccessToast(
+        isEdit
+          ? `Сценарий обновлён (${res.scenario.id}, v${res.scenario.version})`
+          : `Тест сохранён в каталог (${res.scenario.id})`,
+      );
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.issues !== undefined &&
+        err.issues.length > 0
+      ) {
+        setSaveIssues(err.issues.map((i) => `${i.path}: ${i.message}`));
+      } else {
+        setSaveIssues([err instanceof Error ? err.message : String(err)]);
+      }
+      pushErrorToast(
+        `Не удалось сохранить: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** Dry-run: запустить только что сохранённый сценарий на dev и уйти в живую деталку. */
+  const dryRun = async (): Promise<void> => {
+    if (savedId === null) return;
+    setDryRunning(true);
+    try {
+      const res = await createRun({
+        env: "dev",
+        scenarios: [savedId],
+        actor: "panel",
+        live: dryRunLive ? true : undefined,
+      });
+      pushSuccessToast(`Прогон #${res.seq} запущен — открываю деталку…`);
+      navigate({ name: "run-detail", seq: res.seq });
+    } catch (err) {
+      pushErrorToast(
+        `Не удалось запустить проверку: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setDryRunning(false);
+    }
+  };
+
+  // ── Рендер ───────────────────────────────────────────────────────────────────
+
+  if (editLoading) {
+    return (
+      <div className="page">
+        <section
+          className="panel-block"
+          data-augmented-ui="tl-clip br-clip border"
+        >
+          <SkeletonRows rows={5} cols={1} />
+        </section>
+      </div>
+    );
+  }
+
+  if (editError !== null) {
+    return (
+      <div className="page">
+        <button
+          className="link-button"
+          onClick={() => navigate({ name: "catalog" })}
+        >
+          ← к Каталогу
+        </button>
+        <ApiErrorBanner error={editError} />
+      </div>
+    );
+  }
+
+  // Экран успеха (после сохранения) — предложение проверить прямо сейчас.
+  if (savedId !== null) {
+    return (
+      <div className="page">
+        <section
+          className="panel-block wizard-done"
+          data-augmented-ui="tl-clip br-clip border"
+        >
+          <div className="wizard-done__glyph">▮▮▮▮▮ ✓</div>
+          <h2>{isEdit ? "Сценарий обновлён" : "Тест сохранён в каталог"}</h2>
+          <p className="hint">
+            Id: <strong>{savedId}</strong> · попал в набор{" "}
+            <strong>custom</strong> — теперь виден в Каталоге с бейджем «СВОЙ» и
+            запускается как обычный сценарий.
+          </p>
+          <div className="mission-form__live-field">
+            <span className="field-label-row">
+              Режим проверки
+              <InfoTip text="Покажет экран браузера в реальном времени во время теста. Работает для Chromium." />
+            </span>
+            <Switch
+              checked={dryRunLive}
+              onChange={setDryRunLive}
+              label="👁 Смотреть вживую"
+            />
+          </div>
+          <div className="actions">
+            <button onClick={() => void dryRun()} disabled={dryRunning}>
+              {dryRunning
+                ? "Запускаю…"
+                : "▶ Проверить прямо сейчас (dry-run @ dev)"}
+            </button>
+            <button
+              className="wizard-btn-ghost"
+              onClick={() => navigate({ name: "catalog" })}
+            >
+              В Каталог
+            </button>
+            <button
+              className="wizard-btn-ghost"
+              onClick={() => {
+                // Создать ещё один тест «с чистого листа».
+                setSavedId(null);
+                setStage(1);
+                setDescription("");
+                setSteps([]);
+                setWarnings([]);
+                setTitle("");
+                setScenarioDesc("");
+                if (isEdit) navigate({ name: "create" });
+              }}
+            >
+              ➕ Создать ещё
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="page">
+      <div className="wizard-top">
+        <button
+          className="link-button"
+          onClick={() => navigate({ name: "catalog" })}
+        >
+          ← к Каталогу
+        </button>
+        <Stepper stage={stage} />
+      </div>
+
+      <section
+        className="panel-block"
+        data-augmented-ui="tl-clip br-clip border"
+      >
+        <div className="panel-block__header">
+          <h2>{isEdit ? "Изменить тест" : "Новый тест"}</h2>
+          <span className="hint">
+            {stage === 1
+              ? "опиши словами — ИИ соберёт шаги"
+              : stage === 2
+                ? "проверь и поправь шаги"
+                : "назови и сохрани"}
+          </span>
+        </div>
+
+        {templatesQuery.error !== null && (
+          <ApiErrorBanner error={templatesQuery.error} />
+        )}
+
+        {/* ── Шаг 1: описание ─────────────────────────────────────────────── */}
+        {stage === 1 && (
+          <div className="wizard-stage">
+            <div className="wizard-step1">
+              {/* Левая колонка: поле, кнопки, галерея примеров. */}
+              <div className="wizard-step1__main">
+                <label className="wizard-desc">
+                  <span className="field-label-row">
+                    Опиши тест по-русски
+                    <InfoTip text="Обычными словами: что открыть, что проверить, что спросить у бота. ИИ разложит это на шаги из белого списка (открыть страницу, кликнуть, проверить текст, спросить бота и т.п.)." />
+                  </span>
+                  <textarea
+                    className="wizard-desc__input"
+                    rows={5}
+                    placeholder={DESCRIPTION_PLACEHOLDER}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                  />
+                </label>
+
+                {drafting ? (
+                  <div className="wizard-drafting">
+                    <div className="wizard-drafting__label">
+                      <span className="term-log__dots">
+                        ИИ читает описание и собирает шаги
+                      </span>
+                      <span className="hint">обычно 5–20 секунд</span>
+                    </div>
+                    <DraftSkeleton />
+                  </div>
+                ) : draftError !== null ? (
+                  <div
+                    className="wizard-draft-error"
+                    data-augmented-ui="tl-clip br-clip border"
+                  >
+                    <div className="wizard-draft-error__title">
+                      ИИ не собрал шаги
+                    </div>
+                    <p className="wizard-draft-error__text">{draftError}</p>
+                    <button
+                      type="button"
+                      className="wizard-btn-ghost"
+                      onClick={() => {
+                        useExample(EXAMPLES[0]!.text);
+                      }}
+                    >
+                      Подставить готовый пример
+                    </button>
+                  </div>
+                ) : null}
+
+                <div className="actions">
+                  <button onClick={() => void runDraft()} disabled={drafting}>
+                    {drafting ? "Собираю…" : "🤖 Собрать шаги с ИИ"}
+                  </button>
+                  <button
+                    type="button"
+                    className="wizard-btn-ghost"
+                    onClick={goManual}
+                  >
+                    или собери вручную →
+                  </button>
+                </div>
+
+                {!drafting && (
+                  <div className="wizard-examples">
+                    <div className="wizard-examples__title">
+                      Примеры — клик подставит текст
+                    </div>
+                    <div className="wizard-examples__grid">
+                      {EXAMPLES.map((ex) => (
+                        <button
+                          type="button"
+                          key={ex.title}
+                          className="wizard-example"
+                          onClick={() => useExample(ex.text)}
+                        >
+                          <span className="wizard-example__title">
+                            {ex.title}
+                          </span>
+                          <span className="wizard-example__text">
+                            {ex.text}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Правая колонка: что умеет ИИ. */}
+              <aside
+                className="wizard-caps"
+                data-augmented-ui="tl-clip br-clip border"
+              >
+                <div className="wizard-caps__title">Что умеет ИИ</div>
+                <ul className="wizard-caps__list">
+                  {CAPABILITIES.map((c) => (
+                    <li className="wizard-caps__item" key={c.text}>
+                      <span className="wizard-caps__glyph" aria-hidden="true">
+                        {c.glyph}
+                      </span>
+                      <span className="wizard-caps__text">{c.text}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="wizard-caps__foot">
+                  собери из этого любой сценарий
+                </p>
+              </aside>
+            </div>
+          </div>
+        )}
+
+        {/* ── Шаг 2: редактор шагов ───────────────────────────────────────── */}
+        {stage === 2 && (
+          <div className="wizard-stage">
+            {warnings.length > 0 && (
+              <div className="wizard-warnings">
+                <div className="wizard-warnings__title">⚠️ ИИ отметил</div>
+                <ul>
+                  {warnings.map((w, i) => (
+                    <li key={i}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {steps.length === 0 && (
+              <div className="empty-state">
+                <div className="empty-state__title">▸ Шагов пока нет</div>
+                <div className="empty-state__hint">
+                  Добавь первый шаг из меню ниже — тест должен содержать хотя бы
+                  один шаг.
+                </div>
+              </div>
+            )}
+
+            {steps.length > 0 && (
+              <ol className="wizard-timeline">
+                {steps.map((s, i) => (
+                  <TimelineStep
+                    key={i}
+                    step={s}
+                    index={i}
+                    total={steps.length}
+                    template={templatesByType.get(s.type)}
+                    open={expanded.has(i)}
+                    onToggle={() => toggleExpand(i)}
+                    onChangeField={(name, value) => changeField(i, name, value)}
+                    onRemove={() => removeStep(i)}
+                    onMove={(dir) => moveStep(i, dir)}
+                  />
+                ))}
+              </ol>
+            )}
+
+            <div className="wizard-add">
+              <button
+                type="button"
+                className="wizard-add__toggle"
+                aria-expanded={addMenuOpen}
+                onClick={() => setAddMenuOpen((v) => !v)}
+              >
+                <span className="wizard-add__plus" aria-hidden="true">
+                  ＋
+                </span>
+                Добавить шаг
+                <span className="wizard-add__chev" aria-hidden="true">
+                  {addMenuOpen ? "▾" : "▸"}
+                </span>
+              </button>
+              {addMenuOpen && (
+                <div className="wizard-add__menu">
+                  {templates.map((t) => (
+                    <button
+                      type="button"
+                      key={t.type}
+                      className="wizard-add__option"
+                      onClick={() => addStepOfType(t.type)}
+                    >
+                      <span
+                        className="wizard-add__option-glyph"
+                        aria-hidden="true"
+                      >
+                        {stepGlyph(t.type)}
+                      </span>
+                      <span className="wizard-add__option-body">
+                        <span className="wizard-add__option-label">
+                          {stepTypeLabel(t.type)}
+                        </span>
+                        <span className="wizard-add__option-desc">
+                          {t.description}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="actions">
+              {!isEdit && (
+                <button
+                  type="button"
+                  className="wizard-btn-ghost"
+                  onClick={() => setStage(1)}
+                >
+                  ← Назад к описанию
+                </button>
+              )}
+              <button
+                onClick={() => setStage(3)}
+                disabled={!stepsValid}
+                title={stepsValid ? undefined : "Поправь ошибки в шагах"}
+              >
+                Дальше: название →
+              </button>
+              {!stepsValid && steps.length > 0 && (
+                <span className="hint">
+                  исправь подсвеченные шаги, чтобы продолжить
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ── Шаг 3: название и сохранение ────────────────────────────────── */}
+        {stage === 3 && (
+          <div className="wizard-stage">
+            <label className="wizard-desc">
+              <span className="field-label-row">
+                Название теста
+                <InfoTip text="Короткое понятное имя — по нему тест ищут в Каталоге." />
+              </span>
+              <input
+                type="text"
+                placeholder="например, Гость: бот отвечает на 2+2"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </label>
+            <label className="wizard-desc">
+              <span className="field-label-row">
+                Описание (необязательно)
+                <InfoTip text="Пара слов, что и зачем проверяет тест." />
+              </span>
+              <textarea
+                rows={2}
+                placeholder="что проверяет этот тест"
+                value={scenarioDesc}
+                onChange={(e) => setScenarioDesc(e.target.value)}
+              />
+            </label>
+
+            <div className="wizard-summary">
+              <div className="wizard-summary__title">Шагов: {steps.length}</div>
+              <ol className="wizard-summary__list">
+                {steps.map((s, i) => (
+                  <li key={i}>{describeDraftStep(s)}</li>
+                ))}
+              </ol>
+            </div>
+
+            {saveIssues !== null && (
+              <div className="banner banner--error">
+                Не сохранено:
+                <ul className="wizard-step-card__errors">
+                  {saveIssues.map((it, i) => (
+                    <li key={i}>{it}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="actions">
+              <button
+                type="button"
+                className="wizard-btn-ghost"
+                onClick={() => setStage(2)}
+              >
+                ← Назад к шагам
+              </button>
+              <button
+                onClick={() => void save()}
+                disabled={saving || title.trim() === "" || !stepsValid}
+              >
+                {saving
+                  ? "Сохраняю…"
+                  : isEdit
+                    ? "💾 Сохранить изменения"
+                    : "💾 Сохранить в каталог"}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

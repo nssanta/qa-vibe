@@ -1,0 +1,454 @@
+import { useEffect, useRef, useState } from "react";
+import { KNOWN_ENVS } from "./constants";
+
+// ── useFetch: опрос API с поддержкой AbortController и polling ──────────────
+
+/** Результат useFetch. */
+export interface UseFetchResult<T> {
+  data: T | null;
+  error: unknown;
+  loading: boolean;
+  /** Время последнего успешного ответа (для индикатора «обновлено N сек назад»). */
+  updatedAt: number | null;
+  refresh: () => void;
+}
+
+/**
+ * Универсальный хук опроса API.
+ *
+ * Особенности:
+ *  - каждый цикл получает свой `AbortSignal` (передаётся в fetcher) и отменяет
+ *    предыдущий незавершённый запрос при размонтировании/смене deps/новом тике;
+ *  - ошибка НЕ затирает последние успешные данные — панель не должна "мигать"
+ *    пустотой при кратковременной недоступности control-plane;
+ *  - `intervalMs` не задан/0 — разовый запрос без автообновления;
+ *  - подписывается на глобальную шину обновления (см. `emitGlobalRefresh`),
+ *    чтобы хоткей `r` мог обновить активный раздел.
+ *
+ * @param fetcher Асинхронная функция получения данных, принимает AbortSignal.
+ * @param options intervalMs — интервал опроса; deps — доп. зависимости перезапуска.
+ */
+export function useFetch<T>(
+  fetcher: (signal: AbortSignal) => Promise<T>,
+  options?: { intervalMs?: number; deps?: unknown[] },
+): UseFetchResult<T> {
+  const intervalMs = options?.intervalMs;
+  const deps = options?.deps ?? [];
+
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(true);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const fetcherRef = useRef(fetcher);
+  fetcherRef.current = fetcher;
+
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    let controller = new AbortController();
+    setLoading(true);
+
+    const run = async (): Promise<void> => {
+      controller = new AbortController();
+      try {
+        const result = await fetcherRef.current(controller.signal);
+        if (!cancelled) {
+          setData(result);
+          setError(null);
+          setUpdatedAt(Date.now());
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!cancelled) setError(err);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    void run();
+    const unsubscribe = onGlobalRefresh(() => void run());
+
+    let id: ReturnType<typeof setInterval> | undefined;
+    if (intervalMs) {
+      id = setInterval(() => void run(), intervalMs);
+    }
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      unsubscribe();
+      if (id !== undefined) clearInterval(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intervalMs, tick, ...deps]);
+
+  return {
+    data,
+    error,
+    loading,
+    updatedAt,
+    refresh: () => setTick((t) => t + 1),
+  };
+}
+
+/** Глобальная шина «обновить активный раздел» — используется хоткеем `r`. */
+const refreshListeners = new Set<() => void>();
+
+function onGlobalRefresh(cb: () => void): () => void {
+  refreshListeners.add(cb);
+  return () => refreshListeners.delete(cb);
+}
+
+/** Вызвать обновление всех активных useFetch-подписчиков (текущий раздел). */
+export function emitGlobalRefresh(): void {
+  for (const cb of refreshListeners) cb();
+}
+
+// ── Hash-роутинг ──────────────────────────────────────────────────────────────
+
+/** Маршруты панели. */
+export type Route =
+  | { name: "dashboard" }
+  | { name: "run-detail"; seq: number }
+  | { name: "catalog" }
+  | { name: "trends" }
+  | { name: "hitl" }
+  | { name: "help" }
+  /** Мастер создания теста с ИИ. `editId` задан — режим правки custom-сценария. */
+  | { name: "create"; editId?: string };
+
+// ── Переход в каталог с предзаполненным поиском ────────────────────────────────
+//
+// Из деталки прогона («Открыть в Каталоге →») нужно попасть в каталог и сразу
+// отфильтровать по id сценария. Поиск каталога — локальный стейт секции, не URL,
+// поэтому «намерение поиска» кладём в sessionStorage, а CatalogSection забирает
+// его один раз при монтировании (см. takeCatalogSearchIntent).
+
+const CATALOG_SEARCH_KEY = "qa-catalog-search-intent";
+
+/** Открыть каталог с предзаполненным поисковым запросом (напр. id сценария). */
+export function openCatalogWithSearch(query: string): void {
+  try {
+    window.sessionStorage.setItem(CATALOG_SEARCH_KEY, query);
+  } catch {
+    /* sessionStorage может быть недоступен — тогда просто откроем каталог без фильтра */
+  }
+  window.location.hash = "#/catalog";
+}
+
+/** Забрать (и очистить) отложенный поисковый запрос для каталога. */
+export function takeCatalogSearchIntent(): string {
+  try {
+    const v = window.sessionStorage.getItem(CATALOG_SEARCH_KEY);
+    if (v !== null) window.sessionStorage.removeItem(CATALOG_SEARCH_KEY);
+    return v ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function parseHash(hash: string): Route {
+  const path = hash.replace(/^#/, "").replace(/^\/+/, "");
+  const parts = path.split("/").filter(Boolean);
+
+  if (parts[0] === "runs" && parts[1] !== undefined) {
+    const seq = Number(parts[1]);
+    if (Number.isFinite(seq)) return { name: "run-detail", seq };
+  }
+  if (parts[0] === "catalog") return { name: "catalog" };
+  if (parts[0] === "trends") return { name: "trends" };
+  if (parts[0] === "hitl") return { name: "hitl" };
+  if (parts[0] === "help") return { name: "help" };
+  if (parts[0] === "create") {
+    return parts[1] !== undefined
+      ? { name: "create", editId: decodeURIComponent(parts[1]) }
+      : { name: "create" };
+  }
+  return { name: "dashboard" };
+}
+
+/** Собрать хеш-ссылку из маршрута. */
+export function routeToHash(route: Route): string {
+  switch (route.name) {
+    case "dashboard":
+      return "#/runs";
+    case "run-detail":
+      return `#/runs/${route.seq}`;
+    case "catalog":
+      return "#/catalog";
+    case "trends":
+      return "#/trends";
+    case "hitl":
+      return "#/hitl";
+    case "help":
+      return "#/help";
+    case "create":
+      return route.editId !== undefined
+        ? `#/create/${encodeURIComponent(route.editId)}`
+        : "#/create";
+  }
+}
+
+/** Лёгкий hash-роутинг без внешних библиотек. */
+export function useHashRoute(): [Route, (route: Route) => void] {
+  const [route, setRoute] = useState<Route>(() =>
+    parseHash(window.location.hash),
+  );
+
+  useEffect(() => {
+    const onHashChange = (): void => setRoute(parseHash(window.location.hash));
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  const navigate = (next: Route): void => {
+    window.location.hash = routeToHash(next);
+  };
+
+  return [route, navigate];
+}
+
+// ── Тема (пресеты), persist в localStorage ───────────────────────────────────
+//
+// Арт-дирекция «Фосфор» (см. styles.css): семейство фосфорных пресетов + строгая
+// тёмная. Любые прежние значения (cyberpunk-*, dark/light и пр.) мигрируются
+// к phosphor-green — дефолтной теме.
+
+/** Пресет темы. */
+export type Theme =
+  | "phosphor-green"
+  | "phosphor-amber"
+  | "phosphor-cyan"
+  | "phosphor-white"
+  | "phosphor-violet"
+  | "phosphor-gold"
+  | "classic-dark";
+
+/** Список пресетов с подписями для селектора в сайдбаре. */
+export const THEME_OPTIONS: { value: Theme; label: string }[] = [
+  { value: "phosphor-green", label: "Фосфор — зелёный" },
+  { value: "phosphor-amber", label: "Фосфор — янтарный" },
+  { value: "phosphor-cyan", label: "Фосфор — ледяной" },
+  { value: "phosphor-white", label: "Фосфор — белый" },
+  { value: "phosphor-violet", label: "Фосфор — сиреневый" },
+  { value: "phosphor-gold", label: "Золотая" },
+  { value: "classic-dark", label: "Строгая тёмная" },
+];
+
+const THEME_STORAGE_KEY = "qa-panel-theme";
+const VALID_THEMES: readonly Theme[] = THEME_OPTIONS.map((o) => o.value);
+
+/** Тема из фосфорного семейства (для условного показа терминальных микроэлементов). */
+export function isPhosphorTheme(theme: Theme): boolean {
+  return theme.startsWith("phosphor");
+}
+
+function readStoredTheme(): Theme {
+  const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+  if (stored !== null && (VALID_THEMES as readonly string[]).includes(stored)) {
+    return stored as Theme;
+  }
+  // Миграция любых прежних значений (cyberpunk-*, dark/light, неизвестные) → дефолт.
+  return "phosphor-green";
+}
+
+/** Хук темы: читает/пишет localStorage и проставляет `data-theme` на `<html>`. */
+export function useTheme(): [Theme, (next: Theme) => void] {
+  const [theme, setTheme] = useState<Theme>(readStoredTheme);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+  }, [theme]);
+
+  return [theme, setTheme];
+}
+
+// ── Глобальный выбор окружения (env) — общий для всей панели ────────────────
+//
+// Виден в сайдбаре (всегда, на любой странице) и используется формой запуска
+// на дашборде и точечными "▶ Запустить" в каталоге — чтобы не переспрашивать
+// env на каждом действии. Persist в localStorage; синхронизация между
+// одновременно смонтированными потребителями — через pub/sub-шину (тот же
+// паттерн, что у ToastHost), а не просто localStorage+useState на каждого
+// потребителя (иначе смена env в одном месте не долетала бы до другого без
+// перемонтирования).
+
+const ENV_STORAGE_KEY = "qa-panel-env";
+
+function readStoredEnv(): string {
+  const stored = window.localStorage.getItem(ENV_STORAGE_KEY);
+  return stored !== null && (KNOWN_ENVS as string[]).includes(stored)
+    ? stored
+    : "dev";
+}
+
+let globalEnv: string = readStoredEnv();
+const envListeners = new Set<(env: string) => void>();
+
+function setGlobalEnv(next: string): void {
+  globalEnv = next;
+  window.localStorage.setItem(ENV_STORAGE_KEY, next);
+  for (const l of envListeners) l(next);
+}
+
+/** Хук глобального выбора окружения по умолчанию (см. пояснение блока выше). */
+export function useSelectedEnv(): [string, (env: string) => void] {
+  const [env, setEnv] = useState<string>(globalEnv);
+
+  useEffect(() => {
+    envListeners.add(setEnv);
+    return () => {
+      envListeners.delete(setEnv);
+    };
+  }, []);
+
+  return [env, setGlobalEnv];
+}
+
+// ── Хоткеи ────────────────────────────────────────────────────────────────────
+
+/** Проверить, что фокус сейчас не в текстовом поле ввода (чтобы не мешать вводу). */
+function isTypingTarget(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    el.isContentEditable
+  );
+}
+
+/**
+ * Глобальные хоткеи панели:
+ *  - `r` — обновить активный раздел (emitGlobalRefresh);
+ *  - `g` + `d`/`r` — перейти на дашборд (прогоны);
+ *  - `g` + `n` — мастер «Новый тест»;
+ *  - `g` + `c` — перейти в каталог;
+ *  - `g` + `t` — перейти в тренды;
+ *  - `g` + `h` — перейти в HITL.
+ *
+ * @param navigate Функция навигации (из useHashRoute).
+ */
+export function useHotkeys(navigate: (route: Route) => void): void {
+  const awaitingG = useRef(false);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout>>();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey)
+        return;
+
+      if (awaitingG.current) {
+        awaitingG.current = false;
+        clearTimeout(timeoutRef.current);
+        switch (e.key) {
+          case "d":
+          case "r":
+            navigate({ name: "dashboard" });
+            break;
+          case "c":
+            navigate({ name: "catalog" });
+            break;
+          case "n":
+            navigate({ name: "create" });
+            break;
+          case "t":
+            navigate({ name: "trends" });
+            break;
+          case "h":
+            navigate({ name: "hitl" });
+            break;
+        }
+        return;
+      }
+
+      if (e.key === "g") {
+        awaitingG.current = true;
+        timeoutRef.current = setTimeout(() => {
+          awaitingG.current = false;
+        }, 800);
+        return;
+      }
+
+      if (e.key === "r") {
+        emitGlobalRefresh();
+        return;
+      }
+
+      // «?» (Shift+/) — открыть Справку. Не мешает g-переходам и обновлению.
+      if (e.key === "?") {
+        navigate({ name: "help" });
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      clearTimeout(timeoutRef.current);
+    };
+  }, [navigate]);
+}
+
+// ── «Обновлено N сек назад» ───────────────────────────────────────────────────
+
+/** Тикающий счётчик секунд с момента `since` (для индикатора свежести данных). */
+export function useSecondsSince(since: number | null): number | null {
+  const [, forceTick] = useState(0);
+
+  useEffect(() => {
+    if (since === null) return;
+    const id = setInterval(() => forceTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [since]);
+
+  if (since === null) return null;
+  return Math.max(0, Math.round((Date.now() - since) / 1000));
+}
+
+// ── Подсветка новых строк (живая деталка прогона) ────────────────────────────
+
+/**
+ * Отследить индексы, добавленные в конец растущего списка с последнего рендера,
+ * и держать их "новыми" ttlMs миллисекунд (для подсветки свежих строк
+ * perTest, которые прилетают по ходу выполнения прогона).
+ *
+ * @param length Текущая длина списка.
+ * @param resetKey Ключ сброса базовой линии (напр. seq прогона) — при его
+ *   смене хук не подсвечивает уже имеющиеся элементы как "новые", а просто
+ *   переустанавливает базовую длину.
+ * @param ttlMs Сколько миллисекунд индекс считается "новым".
+ */
+export function useGrowthHighlight(
+  length: number,
+  resetKey: unknown,
+  ttlMs = 4000,
+): Set<number> {
+  const prevLenRef = useRef<number | null>(null);
+  const prevKeyRef = useRef<unknown>(resetKey);
+  const [highlighted, setHighlighted] = useState<Set<number>>(new Set());
+
+  useEffect(() => {
+    if (prevKeyRef.current !== resetKey) {
+      prevKeyRef.current = resetKey;
+      prevLenRef.current = null;
+      setHighlighted(new Set());
+    }
+
+    const prevLen = prevLenRef.current;
+    prevLenRef.current = length;
+    if (prevLen === null || length <= prevLen) return;
+
+    const added = new Set<number>();
+    for (let i = prevLen; i < length; i++) added.add(i);
+    setHighlighted(added);
+
+    const timer = setTimeout(() => setHighlighted(new Set()), ttlMs);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [length, resetKey, ttlMs]);
+
+  return highlighted;
+}

@@ -1,0 +1,339 @@
+/**
+ * Типы REST-контракта control-plane (`packages/control/src/store/types.ts`,
+ * `packages/control/src/http/api.ts`) и каталога сценариев
+ * (`packages/catalog/src/schema.ts`), продублированные для панели.
+ *
+ * ВАЖНО: реальные данные раннера иногда несут значения статуса теста вне
+ * заявленного enum (`RunTestResult.status`) — например Playwright-репортер
+ * отдаёт "expected"/"unexpected" вместо "passed"/"failed". Панель не должна
+ * падать на таких значениях, поэтому UI-слой (StatusBadge) трактует любой
+ * незнакомый статус как есть, не бросая исключений.
+ */
+
+/** Статус прогона. */
+export type RunStatus =
+  "queued" | "running" | "passed" | "failed" | "stopped" | "error";
+
+/** Кто/что инициировал прогон. */
+export interface RunTrigger {
+  type: "panel" | "bot" | "cron" | "api";
+  actor?: string;
+}
+
+/** Вид приложенного к тесту артефакта (медиа/трейс из репортера Playwright). */
+export type AttachmentKind = "video" | "screenshot" | "trace";
+
+/**
+ * Артефакт теста: видео прогона, скриншот падения или Playwright-трейс.
+ * `path` релятивен к корню артефактов (см. artifactUrl в api.ts) —
+ * файл раздаётся статикой control-plane по `/artifacts/<path>?token=`.
+ */
+export interface RunTestAttachment {
+  kind: AttachmentKind;
+  path: string;
+}
+
+/**
+ * Результат одного теста внутри прогона (из JSON-репортера Playwright).
+ * Тип статуса расширен строкой — см. предупреждение выше о расхождении
+ * контракта и реальных данных.
+ */
+export interface RunTestResult {
+  scenarioId?: string | null;
+  title: string;
+  project: string;
+  status:
+    | "passed"
+    | "failed"
+    | "skipped"
+    | "flaky"
+    | "timedOut"
+    | "interrupted"
+    | (string & {});
+  durationMs: number;
+  error?: string | null;
+  /** Медиа/трейс теста (video/screenshot/trace) — появляются при провале. */
+  attachments?: RunTestAttachment[];
+}
+
+/**
+ * Текущий выполняемый тест внутри живого прогресса прогона.
+ * Поле новое (см. предупреждение в шапке файла про контракт бэка) —
+ * приходит только пока прогон реально выполняется.
+ */
+export interface RunProgressCurrent {
+  title: string;
+  project: string;
+  scenarioId?: string | null;
+}
+
+/**
+ * Живой прогресс прогона (`Run.progress`), заполняется бэком по ходу
+ * выполнения тестов. Отсутствует у старых прогонов (до появления контракта)
+ * и у прогонов без live-репортинга — UI обязан деградировать в обычный вид.
+ */
+export interface RunProgress {
+  current: RunProgressCurrent | null;
+  done: number;
+  total: number;
+}
+
+/**
+ * Документ прогона в qa_db.runs.
+ *
+ * ВАЖНО: `suite` теперь опционален — прогон может быть запущен НАБОРОМ
+ * СЦЕНАРИЕВ (`scenarios`) без suite вовсе. Панель обязана обрабатывать оба
+ * варианта (см. `describeRunWhat` в format.ts).
+ */
+export interface RunDoc {
+  _id?: string;
+  seq: number;
+  suite?: string;
+  env: string;
+  platforms: string;
+  /** Id сценариев каталога, если прогон запущен набором сценариев (а не suite). */
+  scenarios?: string[];
+  /**
+   * Прогон запущен в режиме наблюдения («живой экран браузера») — панель
+   * подключается к `GET /runs/:seq/live` (SSE-поток JPEG-кадров) и показывает
+   * их в реальном времени, пока прогон выполняется (см. RunDetailSection).
+   */
+  live?: boolean;
+  trigger: RunTrigger;
+  status: RunStatus;
+  createdAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  stats?: { passed: number; failed: number; skipped: number; flaky: number };
+  /** Наполняется по ходу выполнения (не только в конце) — см. RunProgress. */
+  perTest?: RunTestResult[];
+  /** Живой прогресс выполнения — только пока status=running (см. предупреждение выше). */
+  progress?: RunProgress | null;
+  artifactsPath?: string;
+  errorMessage?: string;
+}
+
+/** Ответ GET /runs. */
+export interface RunsListResponse {
+  runs: RunDoc[];
+}
+
+/** Ответ GET /runs/:seq. */
+export interface RunDetailResponse {
+  run: RunDoc;
+}
+
+/** Ответ POST /runs. */
+export interface CreateRunResponse {
+  seq: number;
+  status: RunStatus;
+}
+
+/** Ответ POST /runs/:seq/stop. */
+export interface StopRunResponse {
+  stopped: boolean;
+}
+
+// ── Каталог ──────────────────────────────────────────────────────────────────
+
+/** Известное имя окружения. */
+export type EnvName = "local" | "dev" | "prod";
+
+/** Политика прогона в окружении. */
+export type EnvAction = "full" | "safe" | "skip";
+
+/** Текстовая проверка сценария. */
+export interface Check {
+  id?: string;
+  text: string;
+  template?: { name: string; params: Record<string, unknown> };
+}
+
+/** HITL-спецификация сценария (полуавтоматический шаг). */
+export interface HitlSpec {
+  kind: "otp-email" | "otp-sms" | "confirm" | "credential";
+  prompt: string;
+  timeoutMs?: number;
+}
+
+/** LLM-проверка сценария. */
+export interface LlmCheck {
+  rubric: string;
+  model?: string;
+  strict: boolean;
+}
+
+/** Правка каталога поверх кода (из Mongo), приложенная API к сценарию. */
+export interface CatalogOverride {
+  enabled?: boolean;
+  quarantined?: boolean;
+  note?: string;
+}
+
+/**
+ * Мета одного сценария каталога (catalog.json + override из Mongo).
+ *
+ * ВАЖНО: у кастомных сценариев (`kind:"custom"`, подмешаны из Mongo) часть полей
+ * отсутствует (envPolicy/destructive/relatedServices/sourceFile), поэтому они
+ * опциональны — UI обязан деградировать (см. `?? []` в местах чтения).
+ */
+export interface ScenarioMeta {
+  id: string;
+  title: string;
+  description?: string;
+  kind: "auto" | "semi" | "manual" | "custom";
+  suites: string[];
+  platforms: string[];
+  requires: string[];
+  envPolicy?: Partial<Record<EnvName, EnvAction>>;
+  destructive?: boolean;
+  relatedServices?: string[];
+  checks: Check[];
+  hitl?: HitlSpec | null;
+  llmChecks?: LlmCheck[];
+  tags?: string[];
+  sourceFile?: string;
+  /** Шаги кастомного сценария (только для kind:"custom") — для предзаполнения редактора. */
+  steps?: DraftStep[];
+  /** Версия кастомного сценария (растёт при каждом PUT). */
+  version?: number;
+  override: CatalogOverride | null;
+}
+
+// ── Кастомные сценарии и LLM-ассистент (Фаза 5) ──────────────────────────────
+//
+// Контракт: см. docs/ARCHITECTURE.md → «Кастомные сценарии и LLM (Фаза 5)» и
+// packages/catalog/src/{steps,customScenario}.ts (единый источник схемы шагов).
+
+/**
+ * Один шаг кастомного сценария в «сыром» виде `{ type, ...params }`.
+ *
+ * Панель НЕ дублирует zod-union из `@qa/catalog` (он разъедется) — форму шага
+ * знает конструктор через шаблоны `GET /ai/step-templates`, а авторитетную
+ * валидацию делает control-plane при сохранении. Здесь — гибкий словарь полей.
+ */
+export interface DraftStep {
+  type: string;
+  [param: string]: unknown;
+}
+
+/** Описание одного параметра шаблона шага (тип/обязательность/подсказка). */
+export interface StepParamDoc {
+  name: string;
+  /** Человекочитаемый тип: "string" | "number" | "string[]". */
+  type: string;
+  required: boolean;
+  description: string;
+}
+
+/** Метаданные шаблона шага из белого списка (GET /ai/step-templates). */
+export interface StepTemplateDoc {
+  type: string;
+  description: string;
+  params: StepParamDoc[];
+}
+
+/** Ответ GET /ai/step-templates. */
+export interface StepTemplatesResponse {
+  templates: StepTemplateDoc[];
+}
+
+/** Ответ POST /ai/draft — черновик шагов по русскому описанию. */
+export interface AiDraftResponse {
+  steps: DraftStep[];
+  warnings: string[];
+}
+
+/** Документ кастомного сценария (custom_scenarios). */
+export interface CustomScenarioDoc {
+  id: string;
+  title: string;
+  description?: string;
+  steps: DraftStep[];
+  suites: string[];
+  envPolicy?: Partial<Record<EnvName, EnvAction>>;
+  archived: boolean;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Ответ POST/PUT /custom-scenarios — созданный/обновлённый документ. */
+export interface CustomScenarioResponse {
+  scenario: CustomScenarioDoc;
+}
+
+/** Ответ POST /ai/diagnose — LLM-диагноз падения теста. */
+export interface AiDiagnoseResponse {
+  diagnosis: string;
+  cached?: boolean;
+}
+
+/** Ответ GET /catalog. */
+export interface CatalogResponse {
+  generatedAt?: string;
+  scenarios: ScenarioMeta[];
+}
+
+/** Тело PUT /catalog/:scenarioId/override. */
+export interface CatalogOverrideRequest {
+  enabled?: boolean;
+  quarantined?: boolean;
+  note?: string;
+  updatedBy?: string;
+}
+
+// ── Тренды ───────────────────────────────────────────────────────────────────
+
+/** Одна строка агрегата GET /trends. */
+export interface TrendRow {
+  _id: { scenario: string | null; title: string };
+  total: number;
+  passed: number;
+  avgMs: number;
+}
+
+/** Ответ GET /trends. */
+export interface TrendsResponse {
+  trends: TrendRow[];
+}
+
+// ── HITL ─────────────────────────────────────────────────────────────────────
+//
+// Контракт добавлялся параллельным агентом во время работы над панелью —
+// см. packages/control/src/http/api.ts и store/types.ts (HitlPromptDoc).
+// Панель обращается к нему как к обычному разделу, но HitlPage.tsx всё равно
+// трактует 404 как «модуль ещё не подключён» (защита от рассинхрона версий
+// control-plane, если панель задеплоят раньше HITL-роутов).
+
+/** Разновидность HITL-запроса. */
+export type HitlKind =
+  "otp-email" | "otp-sms" | "confirm" | "credential" | "manual-check";
+
+/** Статус HITL-запроса. */
+export type HitlStatus = "pending" | "answered" | "expired" | "cancelled";
+
+/** Запрос ввода человека (qa_db.hitl_prompts). */
+export interface HitlPrompt {
+  _id: string;
+  runSeq?: number;
+  kind: HitlKind;
+  prompt: string;
+  status: HitlStatus;
+  answer?: string;
+  createdAt: string;
+  answeredAt?: string;
+  expiresAt: string;
+  answeredBy?: string;
+}
+
+/** Ответ GET /hitl/pending. */
+export interface HitlPendingResponse {
+  prompts: HitlPrompt[];
+}
+
+/** Тело POST /hitl/:id/answer. */
+export interface HitlAnswerRequest {
+  answer: string;
+  answeredBy?: string;
+}
