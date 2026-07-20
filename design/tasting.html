@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA-панель — дегустация дизайна (4 направления)</title>
+<style>
+  /* ============ общий каркас страницы-дегустации ============ */
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+  body { background:#111; color:#ddd; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  .tasting-nav {
+    position:sticky; top:0; z-index:99; display:flex; gap:8px; align-items:center;
+    padding:14px 24px; background:#000; border-bottom:1px solid #2a2a2a;
+  }
+  .tasting-nav b { margin-right:12px; font-size:14px; letter-spacing:.08em; }
+  .tasting-nav a {
+    color:#bbb; text-decoration:none; font-size:13px; padding:6px 14px;
+    border:1px solid #333; border-radius:99px;
+  }
+  .tasting-nav a:hover { color:#fff; border-color:#777; }
+  .variant { min-height:100vh; padding:56px 0 80px; }
+  .variant-label {
+    max-width:1200px; margin:0 auto 28px; padding:0 32px;
+    font-size:13px; letter-spacing:.14em; text-transform:uppercase; opacity:.55;
+  }
+  .frame { max-width:1200px; margin:0 auto; padding:0 32px; }
+  .mono { font-family:"JetBrains Mono","Cascadia Code","SF Mono",Consolas,monospace; }
+
+  /* ================================================================
+     A. «МОНОХРОМ» — швейцарский терминал. Ноль украшений, вся крутость
+     в типографике, сетке и воздухе. Linear/Vercel-класс.
+     ================================================================ */
+  .va { background:#0a0a0a; color:#e8e8e8; }
+  .va .panel-head { display:flex; justify-content:space-between; align-items:baseline; padding-bottom:20px; border-bottom:1px solid #222; }
+  .va .brand { font-size:15px; font-weight:600; letter-spacing:-.01em; }
+  .va .brand span { color:#666; font-weight:400; }
+  .va .env { font-size:12px; color:#888; } .va .env b { color:#e8e8e8; font-weight:500; }
+  .va .env i { display:inline-block; width:7px; height:7px; border-radius:99px; background:#4ade80; margin-right:6px; }
+  .va .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:0; margin-top:0; }
+  .va .kpi { padding:32px 24px 28px 0; border-bottom:1px solid #222; }
+  .va .kpi + .kpi { padding-left:24px; border-left:1px solid #222; }
+  .va .kpi label { display:block; font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:#777; margin-bottom:14px; }
+  .va .kpi .num { font-size:44px; font-weight:600; letter-spacing:-.03em; line-height:1; font-variant-numeric:tabular-nums; }
+  .va .kpi .sub { font-size:12px; color:#777; margin-top:10px; }
+  .va .kpi .num .pct { font-size:22px; color:#888; }
+  .va .run-row { display:flex; gap:14px; align-items:center; padding:34px 0 8px; }
+  .va .seg { display:flex; border:1px solid #2c2c2c; border-radius:8px; overflow:hidden; }
+  .va .seg a { padding:9px 18px; font-size:13px; color:#999; text-decoration:none; border-right:1px solid #2c2c2c; }
+  .va .seg a:last-child { border-right:none; }
+  .va .seg a.on { background:#e8e8e8; color:#0a0a0a; font-weight:600; }
+  .va select, .va input { background:#111; color:#ddd; border:1px solid #2c2c2c; border-radius:8px; padding:9px 12px; font-size:13px; }
+  .va .cta { margin-left:auto; background:#e8e8e8; color:#0a0a0a; border:none; border-radius:8px; padding:11px 26px; font-size:13px; font-weight:600; cursor:pointer; }
+  .va .cta:hover { background:#fff; }
+  .va table { width:100%; border-collapse:collapse; margin-top:26px; }
+  .va th { text-align:left; font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:#666; font-weight:500; padding:12px 16px 12px 0; border-bottom:1px solid #222; }
+  .va td { padding:18px 16px 18px 0; border-bottom:1px solid #1a1a1a; font-size:14px; font-variant-numeric:tabular-nums; }
+  .va .st { display:inline-flex; align-items:center; gap:8px; font-size:13px; }
+  .va .st i { width:7px; height:7px; border-radius:99px; }
+  .va .ok i { background:#4ade80; } .va .ok { color:#4ade80; }
+  .va .bad i { background:#f87171; } .va .bad { color:#f87171; }
+  .va .warn i { background:#facc15; } .va .warn { color:#facc15; }
+  .va .bar { height:4px; width:180px; border-radius:99px; background:#222; overflow:hidden; display:flex; }
+  .va .bar b { background:#4ade80; } .va .bar s { background:#f87171; } .va .bar u { background:#333; }
+  .va .dim { color:#666; }
+
+  /* ================================================================
+     B. «ФОСФОР» — аналоговый ретро-терминал. Бортовой компьютер:
+     фосфорное свечение, моно-шрифт, рамки-символы, курсор.
+     ================================================================ */
+  .vb { background:#05080a; color:#7fffcf; font-family:"JetBrains Mono","Cascadia Code",Consolas,monospace; position:relative; }
+  .vb::after { content:""; position:absolute; inset:0; pointer-events:none;
+    background:repeating-linear-gradient(0deg, rgba(0,0,0,.16) 0 1px, transparent 1px 3px); }
+  .vb .crt { text-shadow:0 0 8px rgba(94,255,190,.35); }
+  .vb .panel-head { display:flex; justify-content:space-between; padding:10px 14px; border:1px solid #1d4436;
+    background:rgba(20,60,45,.12); font-size:13px; }
+  .vb .panel-head .r { color:#3f8a6d; }
+  .vb .panel-head .live { color:#7fffcf; animation:vb-blink 1.4s steps(2) infinite; }
+  @keyframes vb-blink { 50% { opacity:.25; } }
+  .vb .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-top:14px; }
+  .vb .kpi { border:1px solid #1d4436; padding:16px; background:rgba(10,35,26,.25); }
+  .vb .kpi label { display:block; font-size:11px; color:#3f8a6d; margin-bottom:12px; }
+  .vb .kpi label::before { content:"▸ "; }
+  .vb .kpi .num { font-size:38px; line-height:1; }
+  .vb .kpi .sub { font-size:11px; color:#3f8a6d; margin-top:10px; }
+  .vb .block-title { margin-top:22px; font-size:12px; color:#3f8a6d; }
+  .vb .run-row { display:flex; gap:10px; align-items:center; border:1px solid #1d4436; padding:14px; margin-top:8px; background:rgba(10,35,26,.18); flex-wrap:wrap; }
+  .vb .seg { display:flex; gap:6px; flex-wrap:wrap; }
+  .vb .seg a { padding:6px 12px; font-size:12px; color:#5fd7a8; text-decoration:none; border:1px solid #1d4436; }
+  .vb .seg a.on { background:#7fffcf; color:#05080a; font-weight:700; text-shadow:none; }
+  .vb select { background:#05080a; color:#7fffcf; border:1px solid #1d4436; padding:7px 10px; font-size:12px; font-family:inherit; }
+  .vb .cta { margin-left:auto; background:transparent; color:#7fffcf; border:1px solid #7fffcf; padding:9px 22px;
+    font-size:13px; font-family:inherit; font-weight:700; cursor:pointer; box-shadow:0 0 14px rgba(94,255,190,.25), inset 0 0 14px rgba(94,255,190,.08); }
+  .vb .cta:hover { background:rgba(127,255,207,.12); }
+  .vb .cta::after { content:"_"; animation:vb-blink 1s steps(2) infinite; }
+  .vb table { width:100%; border-collapse:collapse; margin-top:16px; font-size:13px; }
+  .vb th { text-align:left; color:#3f8a6d; font-size:11px; padding:10px 12px; border-bottom:1px solid #1d4436; font-weight:400; }
+  .vb td { padding:12px; border-bottom:1px dashed #143327; }
+  .vb .ok { color:#7fffcf; } .vb .ok::before { content:"[ OK ] "; }
+  .vb .bad { color:#ff7a7a; text-shadow:0 0 8px rgba(255,90,90,.4); } .vb .bad::before { content:"[FAIL] "; }
+  .vb .warn { color:#ffd97a; } .vb .warn::before { content:"[STOP] "; }
+  .vb .bar { font-size:12px; letter-spacing:1px; color:#2b6b52; }
+  .vb .bar b { color:#7fffcf; font-weight:400; } .vb .bar s { color:#ff7a7a; text-decoration:none; }
+  .vb .dim { color:#3f8a6d; }
+
+  /* ================================================================
+     C. «НОЧНОЙ ГОРОД» — CDPR-класс, но выдержанный: красный как
+     артерия интерфейса, срезы, техразметка. Тёмный, дорогой, злой.
+     ================================================================ */
+  .vc { background:linear-gradient(180deg,#0d0c10 0%,#100b0e 100%); color:#e6e2dd; position:relative; }
+  .vc .topline { max-width:1200px; margin:0 auto 26px; padding:0 32px; display:flex; align-items:center; gap:18px; }
+  .vc .topline .mark { font-size:17px; font-weight:800; letter-spacing:.05em; color:#ff4655; }
+  .vc .topline .rule { flex:1; height:1px; background:linear-gradient(90deg,#ff4655 0%,#3a2228 30%,#241d22 100%); position:relative; }
+  .vc .topline .rule::before { content:""; position:absolute; left:0; top:-2px; width:36px; height:5px; background:#ff4655; }
+  .vc .topline .env { font-size:12px; color:#8d8489; letter-spacing:.14em; }
+  .vc .topline .env b { color:#e6e2dd; }
+  .vc .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; }
+  .vc .kpi { background:#16121a; padding:22px 20px; position:relative;
+    clip-path:polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%); }
+  .vc .kpi::before { content:""; position:absolute; left:0; top:0; bottom:0; width:2px; background:#2a2230; }
+  .vc .kpi.hot::before { background:#ff4655; box-shadow:0 0 12px rgba(255,70,85,.5); }
+  .vc .kpi label { display:block; font-size:10px; letter-spacing:.2em; text-transform:uppercase; color:#8d8489; margin-bottom:14px; }
+  .vc .kpi .num { font-size:42px; font-weight:800; letter-spacing:-.02em; line-height:1; font-variant-numeric:tabular-nums; }
+  .vc .kpi.hot .num { color:#ff4655; }
+  .vc .kpi .sub { font-size:11px; color:#8d8489; margin-top:10px; font-family:"JetBrains Mono",monospace; }
+  .vc .launch { margin-top:18px; background:#16121a; padding:24px;
+    clip-path:polygon(0 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%); }
+  .vc .launch h3 { font-size:12px; letter-spacing:.24em; text-transform:uppercase; color:#e6e2dd; }
+  .vc .launch h3::before { content:"//"; color:#ff4655; margin-right:8px; }
+  .vc .run-row { display:flex; gap:12px; align-items:center; margin-top:18px; flex-wrap:wrap; }
+  .vc .seg { display:flex; gap:8px; flex-wrap:wrap; }
+  .vc .seg a { padding:8px 16px; font-size:12px; letter-spacing:.06em; color:#b3aab0; text-decoration:none;
+    background:#1e1822; clip-path:polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%); font-family:"JetBrains Mono",monospace; }
+  .vc .seg a.on { background:#ff4655; color:#0d0c10; font-weight:700; }
+  .vc select { background:#1e1822; color:#e6e2dd; border:none; padding:9px 12px; font-size:12px; font-family:"JetBrains Mono",monospace; }
+  .vc .cta { margin-left:auto; background:#ff4655; color:#0d0c10; border:none; padding:13px 34px; font-size:13px;
+    font-weight:800; letter-spacing:.18em; cursor:pointer;
+    clip-path:polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
+  .vc .cta:hover { background:#ff5f6c; box-shadow:0 0 26px rgba(255,70,85,.4); }
+  .vc table { width:100%; border-collapse:collapse; margin-top:22px; }
+  .vc th { text-align:left; font-size:10px; letter-spacing:.2em; text-transform:uppercase; color:#8d8489; padding:12px 14px 12px 0; border-bottom:1px solid #241d26; font-weight:500; }
+  .vc td { padding:16px 14px 16px 0; border-bottom:1px solid #1a151d; font-size:13.5px; font-family:"JetBrains Mono",monospace; }
+  .vc .st { font-size:12px; font-weight:700; letter-spacing:.08em; }
+  .vc .ok { color:#39e6a3; } .vc .bad { color:#ff4655; } .vc .warn { color:#ffb454; }
+  .vc .bar { height:6px; width:180px; background:#241d26; display:flex; clip-path:polygon(0 0, calc(100% - 6px) 0, 100% 100%, 0 100%); }
+  .vc .bar b { background:#39e6a3; } .vc .bar s { background:#ff4655; } .vc .bar u { background:#332a36; }
+  .vc .dim { color:#8d8489; }
+  .vc .foot { max-width:1200px; margin:20px auto 0; padding:0 32px; font-size:10px; color:#4d454b; font-family:"JetBrains Mono",monospace; letter-spacing:.1em; }
+
+  /* ================================================================
+     D. «СТЕКЛО» — глубокий градиент, парящие стеклянные слои,
+     мягкий объём. visionOS-вайб: премиально и спокойно.
+     ================================================================ */
+  .vd { background:radial-gradient(1200px 700px at 20% -10%, #1b2a4a 0%, transparent 55%),
+             radial-gradient(1000px 600px at 95% 10%, #3a1f4d 0%, transparent 50%),
+             #0b0e1a; color:#eef0f8; }
+  .vd .glass { background:rgba(255,255,255,.055); border:1px solid rgba(255,255,255,.12);
+    border-radius:20px; backdrop-filter:blur(18px);
+    box-shadow:0 24px 60px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.14); }
+  .vd .panel-head { display:flex; justify-content:space-between; align-items:center; padding:16px 24px; border-radius:99px; }
+  .vd .brand { font-weight:700; font-size:15px; }
+  .vd .brand span { opacity:.5; font-weight:400; }
+  .vd .env { font-size:13px; opacity:.75; display:flex; align-items:center; gap:8px; }
+  .vd .env i { width:8px; height:8px; border-radius:99px; background:#5eead4; box-shadow:0 0 10px #5eead4; }
+  .vd .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-top:20px; }
+  .vd .kpi { padding:24px; }
+  .vd .kpi label { display:block; font-size:12px; opacity:.6; margin-bottom:12px; }
+  .vd .kpi .num { font-size:40px; font-weight:700; letter-spacing:-.02em; line-height:1; }
+  .vd .kpi .num.grad { background:linear-gradient(120deg,#8ab8ff,#c88aff); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .vd .kpi .sub { font-size:12px; opacity:.55; margin-top:10px; }
+  .vd .launch { margin-top:20px; padding:26px; }
+  .vd .launch h3 { font-size:15px; font-weight:600; }
+  .vd .run-row { display:flex; gap:12px; align-items:center; margin-top:16px; flex-wrap:wrap; }
+  .vd .seg { display:flex; gap:8px; flex-wrap:wrap; }
+  .vd .seg a { padding:9px 18px; font-size:13px; color:#cfd4ea; text-decoration:none;
+    background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.1); border-radius:99px; }
+  .vd .seg a.on { background:linear-gradient(120deg,#5b8cff,#a35bff); color:#fff; border-color:transparent;
+    box-shadow:0 6px 22px rgba(112,90,255,.45); font-weight:600; }
+  .vd select { background:rgba(255,255,255,.06); color:#eef0f8; border:1px solid rgba(255,255,255,.12); border-radius:12px; padding:9px 12px; font-size:13px; }
+  .vd .cta { margin-left:auto; background:linear-gradient(120deg,#5b8cff,#a35bff); color:#fff; border:none;
+    border-radius:14px; padding:13px 30px; font-size:14px; font-weight:700; cursor:pointer;
+    box-shadow:0 10px 30px rgba(112,90,255,.5); }
+  .vd .cta:hover { filter:brightness(1.12); }
+  .vd .runs { margin-top:20px; padding:8px 24px 16px; }
+  .vd table { width:100%; border-collapse:collapse; }
+  .vd th { text-align:left; font-size:12px; opacity:.55; padding:16px 14px 12px 0; border-bottom:1px solid rgba(255,255,255,.1); font-weight:500; }
+  .vd td { padding:16px 14px 16px 0; border-bottom:1px solid rgba(255,255,255,.06); font-size:14px; }
+  .vd .st { display:inline-flex; align-items:center; gap:8px; padding:5px 12px; border-radius:99px; font-size:12.5px; font-weight:600; }
+  .vd .ok { background:rgba(94,234,212,.12); color:#5eead4; }
+  .vd .bad { background:rgba(255,107,140,.12); color:#ff6b8c; }
+  .vd .warn { background:rgba(250,204,21,.12); color:#facc15; }
+  .vd .bar { height:8px; width:180px; border-radius:99px; background:rgba(255,255,255,.08); overflow:hidden; display:flex; }
+  .vd .bar b { background:linear-gradient(90deg,#5eead4,#4ade80); } .vd .bar s { background:#ff6b8c; } .vd .bar u { background:rgba(255,255,255,.06); }
+  .vd .dim { opacity:.55; }
+
+  @media (max-width:900px){
+    .va .kpis,.vb .kpis,.vc .kpis,.vd .kpis { grid-template-columns:repeat(2,1fr); }
+    .va .cta,.vb .cta,.vc .cta,.vd .cta { margin-left:0; width:100%; }
+    .va .bar,.vc .bar,.vd .bar { width:110px; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="tasting-nav">
+  <b>ДЕГУСТАЦИЯ</b>
+  <a href="#a">A · Монохром</a>
+  <a href="#b">B · Фосфор</a>
+  <a href="#c">C · Ночной город</a>
+  <a href="#d">D · Стекло</a>
+</nav>
+
+<!-- ============================ A ============================ -->
+<section class="variant va" id="a">
+  <div class="variant-label">A — «Монохром» · швейцарский минимализм · Linear / Vercel</div>
+  <div class="frame">
+    <div class="panel-head">
+      <div class="brand">QA <span>/ mmemo</span></div>
+      <div class="env"><i></i>dev · синхронизировано 3с назад · <b>онлайн</b></div>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><label>Последний прогон</label><div class="num st ok" style="font-size:26px"><i></i>Passed</div><div class="sub">#5 · 19.07, 03:33</div></div>
+      <div class="kpi"><label>Pass-rate · 10 прогонов</label><div class="num">77<span class="pct">%</span></div><div class="sub">142 / 184 тестов</div></div>
+      <div class="kpi"><label>Сценариев в каталоге</label><div class="num">51</div><div class="sub">8 наборов</div></div>
+      <div class="kpi"><label>В карантине</label><div class="num">0</div><div class="sub">флаки-радар чист</div></div>
+    </div>
+    <div class="run-row">
+      <div class="seg">
+        <a class="on" href="#a">daily</a><a href="#a">smoke</a><a href="#a">regression</a><a href="#a">all</a><a href="#a">web-auth</a>
+      </div>
+      <select><option>dev</option><option>prod</option></select>
+      <button class="cta">Запустить прогон</button>
+    </div>
+    <table>
+      <tr><th>#</th><th>Набор</th><th>Env</th><th>Статус</th><th>Результат</th><th>Время</th><th>Когда</th></tr>
+      <tr><td class="dim">5</td><td>1 сценарий</td><td class="dim">dev</td><td><span class="st ok"><i></i>Passed</span></td><td><div class="bar"><b style="width:100%"></b></div></td><td>1м 20с</td><td class="dim">19.07, 03:33</td></tr>
+      <tr><td class="dim">4</td><td>all</td><td class="dim">dev</td><td><span class="st bad"><i></i>Failed</span></td><td><div class="bar"><b style="width:76%"></b><s style="width:12%"></s><u style="width:12%"></u></div></td><td>20м 22с</td><td class="dim">17.07, 09:58</td></tr>
+      <tr><td class="dim">2</td><td>all</td><td class="dim">dev</td><td><span class="st warn"><i></i>Stopped</span></td><td><div class="bar"><u style="width:100%"></u></div></td><td>—</td><td class="dim">17.07, 09:31</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- ============================ B ============================ -->
+<section class="variant vb" id="b">
+  <div class="variant-label" style="color:#3f8a6d; opacity:1">B — «Фосфор» · ретро-терминал бортового компьютера · Alien / Fallout</div>
+  <div class="frame crt">
+    <div class="panel-head">
+      <div>QA.CONTROL // mmemo</div>
+      <div class="r">ENV:DEV &nbsp; SYNC:3s &nbsp; <span class="live">● LINK-OK</span></div>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><label>последний прогон</label><div class="num">PASS</div><div class="sub">#5 :: 19.07 03:33</div></div>
+      <div class="kpi"><label>pass-rate / 10</label><div class="num">77%</div><div class="sub">142/184 tests</div></div>
+      <div class="kpi"><label>сценариев</label><div class="num">51</div><div class="sub">8 suites</div></div>
+      <div class="kpi"><label>карантин</label><div class="num">00</div><div class="sub">flaky-radar: clean</div></div>
+    </div>
+    <div class="block-title">┌─ ЗАПУСК ПРОГОНА ─────────────────────────────</div>
+    <div class="run-row">
+      <div class="seg">
+        <a class="on" href="#b">daily</a><a href="#b">smoke</a><a href="#b">regression</a><a href="#b">all</a><a href="#b">web-auth</a>
+      </div>
+      <select><option>dev</option><option>prod</option></select>
+      <button class="cta">&gt; EXEC daily @ dev </button>
+    </div>
+    <table>
+      <tr><th>#</th><th>НАБОР</th><th>ENV</th><th>СТАТУС</th><th>РЕЗУЛЬТАТ</th><th>ВРЕМЯ</th><th>КОГДА</th></tr>
+      <tr><td class="dim">5</td><td>1 сценарий</td><td class="dim">dev</td><td class="ok">passed</td><td class="bar"><b>██████████████████</b></td><td>1м20с</td><td class="dim">19.07 03:33</td></tr>
+      <tr><td class="dim">4</td><td>all</td><td class="dim">dev</td><td class="bad">failed</td><td class="bar"><b>█████████████</b><s>███</s>░░</td><td>20м22с</td><td class="dim">17.07 09:58</td></tr>
+      <tr><td class="dim">2</td><td>all</td><td class="dim">dev</td><td class="warn">stopped</td><td class="bar">░░░░░░░░░░░░░░░░░░</td><td>—</td><td class="dim">17.07 09:31</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- ============================ C ============================ -->
+<section class="variant vc" id="c">
+  <div class="variant-label">C — «Ночной город» · CDPR-класс, выдержанный · красная артерия + срезы</div>
+  <div class="topline">
+    <div class="mark">QA_</div>
+    <div class="rule"></div>
+    <div class="env">ENV <b>DEV</b> · SYNC 3s · <b style="color:#39e6a3">ONLINE</b></div>
+  </div>
+  <div class="frame">
+    <div class="kpis">
+      <div class="kpi"><label>Последний прогон</label><div class="num" style="color:#39e6a3; font-size:30px">PASSED</div><div class="sub">#5 // 19.07 03:33</div></div>
+      <div class="kpi hot"><label>Pass-rate · 10 прогонов</label><div class="num">77%</div><div class="sub">142/184 tests</div></div>
+      <div class="kpi"><label>Сценариев в каталоге</label><div class="num">51</div><div class="sub">8 suites</div></div>
+      <div class="kpi"><label>В карантине</label><div class="num">0</div><div class="sub">flaky-radar :: clean</div></div>
+    </div>
+    <div class="launch">
+      <h3>Запуск прогона</h3>
+      <div class="run-row">
+        <div class="seg">
+          <a class="on" href="#c">daily</a><a href="#c">smoke</a><a href="#c">regression</a><a href="#c">all</a><a href="#c">web-auth</a>
+        </div>
+        <select><option>dev</option><option>prod</option></select>
+        <button class="cta">ЗАПУСТИТЬ</button>
+      </div>
+    </div>
+    <table>
+      <tr><th>#</th><th>Набор</th><th>Env</th><th>Статус</th><th>Результат</th><th>Время</th><th>Когда</th></tr>
+      <tr><td class="dim">5</td><td>1 сценарий</td><td class="dim">dev</td><td class="st ok">PASSED</td><td><div class="bar"><b style="width:100%"></b></div></td><td>1м 20с</td><td class="dim">19.07 03:33</td></tr>
+      <tr><td class="dim">4</td><td>all</td><td class="dim">dev</td><td class="st bad">FAILED</td><td><div class="bar"><b style="width:76%"></b><s style="width:12%"></s><u style="width:12%"></u></div></td><td>20м 22с</td><td class="dim">17.07 09:58</td></tr>
+      <tr><td class="dim">2</td><td>all</td><td class="dim">dev</td><td class="st warn">STOPPED</td><td><div class="bar"><u style="width:100%"></u></div></td><td>—</td><td class="dim">17.07 09:31</td></tr>
+    </table>
+  </div>
+  <div class="foot">SYS.QA-CONTROL // BUILD 2026.07 // NODE:LOCAL-8091 // ALL SYSTEMS NOMINAL</div>
+</section>
+
+<!-- ============================ D ============================ -->
+<section class="variant vd" id="d">
+  <div class="variant-label">D — «Стекло» · глубина и парящие слои · visionOS / Arc</div>
+  <div class="frame">
+    <div class="glass panel-head">
+      <div class="brand">QA <span>· mmemo</span></div>
+      <div class="env"><i></i> dev · синхронизировано 3с назад</div>
+    </div>
+    <div class="kpis">
+      <div class="glass kpi"><label>Последний прогон</label><div class="num" style="color:#5eead4; font-size:28px">Passed</div><div class="sub">#5 · 19.07, 03:33</div></div>
+      <div class="glass kpi"><label>Pass-rate · 10 прогонов</label><div class="num grad">77%</div><div class="sub">142 / 184 тестов</div></div>
+      <div class="glass kpi"><label>Сценариев в каталоге</label><div class="num">51</div><div class="sub">8 наборов</div></div>
+      <div class="glass kpi"><label>В карантине</label><div class="num">0</div><div class="sub">флаки-радар чист</div></div>
+    </div>
+    <div class="glass launch">
+      <h3>Запуск прогона</h3>
+      <div class="run-row">
+        <div class="seg">
+          <a class="on" href="#d">daily</a><a href="#d">smoke</a><a href="#d">regression</a><a href="#d">all</a><a href="#d">web-auth</a>
+        </div>
+        <select><option>dev</option><option>prod</option></select>
+        <button class="cta">Запустить прогон</button>
+      </div>
+    </div>
+    <div class="glass runs">
+      <table>
+        <tr><th>#</th><th>Набор</th><th>Env</th><th>Статус</th><th>Результат</th><th>Время</th><th>Когда</th></tr>
+        <tr><td class="dim">5</td><td>1 сценарий</td><td class="dim">dev</td><td><span class="st ok">● Passed</span></td><td><div class="bar"><b style="width:100%"></b></div></td><td>1м 20с</td><td class="dim">19.07, 03:33</td></tr>
+        <tr><td class="dim">4</td><td>all</td><td class="dim">dev</td><td><span class="st bad">● Failed</span></td><td><div class="bar"><b style="width:76%"></b><s style="width:12%"></s><u style="width:12%"></u></div></td><td>20м 22с</td><td class="dim">17.07, 09:58</td></tr>
+        <tr><td class="dim">2</td><td>all</td><td class="dim">dev</td><td><span class="st warn">● Stopped</span></td><td><div class="bar"><u style="width:100%"></u></div></td><td>—</td><td class="dim">17.07, 09:31</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>
