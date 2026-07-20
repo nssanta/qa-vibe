@@ -1,0 +1,1049 @@
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import {
+  ApiError,
+  aiDiagnose,
+  artifactUrl,
+  artifactsRootUrl,
+  createRun,
+  getCatalog,
+  getRun,
+  htmlReportUrl,
+  liveStreamUrl,
+  stopRun,
+} from "../api";
+import { ApiErrorBanner } from "../components/Banner";
+import { DurationBar } from "../components/Bars";
+import { Chip, KindBadge } from "../components/Chip";
+import { LiveDot } from "../components/LiveDot";
+import { SkeletonRows } from "../components/Skeleton";
+import { StatusBadge } from "../components/StatusBadge";
+import { IconChevron, IconCopy } from "../components/icons";
+import { pushErrorToast, pushSuccessToast } from "../components/Toast";
+import { openCatalogWithSearch, useFetch, useGrowthHighlight, type Route } from "../hooks";
+import { targetHost } from "../constants";
+import { describeRunWhat, formatDateTime, formatDuration, runDurationMs, stripAnsi, testKey } from "../format";
+import { describeDraftStep, stepGlyph } from "../steps";
+import { classifyStatus } from "../statusKinds";
+import type { RunTestAttachment, RunTestResult, ScenarioMeta } from "../types";
+
+type StatusFilter = "all" | "failed" | "skipped";
+
+/** Тест с исходным индексом в полном перечне perTest (для подсветки новых строк). */
+interface IndexedTest {
+  test: RunTestResult;
+  idx: number;
+}
+
+/** Русская подпись вида артефакта. */
+const ATTACHMENT_LABEL: Record<string, string> = {
+  video: "Видео",
+  screenshot: "Скриншот",
+  trace: "Трейс",
+};
+
+/**
+ * Медиа теста: скриншот — превью-картинкой (клик — новая вкладка), видео —
+ * инлайн-плеер, трейс — ссылка. Показывается в раскрытой строке теста.
+ *
+ * @param attachments Артефакты теста (video/screenshot/trace).
+ */
+function TestAttachments({ attachments }: { attachments: RunTestAttachment[] }): JSX.Element {
+  const screenshots = attachments.filter((a) => a.kind === "screenshot");
+  const videos = attachments.filter((a) => a.kind === "video");
+  const traces = attachments.filter((a) => a.kind === "trace");
+
+  return (
+    <div className="attachments">
+      <div className="test-detail__label">Медиа</div>
+      <div className="attachments__grid">
+        {screenshots.map((a, i) => (
+          <a
+            key={`s-${i}`}
+            href={artifactUrl(a.path)}
+            target="_blank"
+            rel="noreferrer"
+            className="attachment attachment--shot"
+            title="Открыть скриншот в новой вкладке"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img src={artifactUrl(a.path)} alt="скриншот падения" loading="lazy" />
+            <span className="attachment__cap">{ATTACHMENT_LABEL.screenshot} ↗</span>
+          </a>
+        ))}
+        {videos.map((a, i) => (
+          <div key={`v-${i}`} className="attachment attachment--video" onClick={(e) => e.stopPropagation()}>
+            {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+            <video src={artifactUrl(a.path)} controls preload="metadata" />
+            <span className="attachment__cap">{ATTACHMENT_LABEL.video}</span>
+          </div>
+        ))}
+      </div>
+      {traces.length > 0 && (
+        <div className="attachments__traces">
+          {traces.map((a, i) => (
+            <a
+              key={`t-${i}`}
+              href={artifactUrl(a.path)}
+              target="_blank"
+              rel="noreferrer"
+              className="link-button"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {ATTACHMENT_LABEL.trace} ↗
+            </a>
+          ))}
+          <span className="hint">трейс открывается в Playwright Trace Viewer (trace.playwright.dev)</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Кнопка «🤖 Диагноз ИИ» + стилизованный блок с ответом. По клику дёргает
+ * POST /ai/diagnose (runSeq + стабильный testId). Повторный клик — мгновенно
+ * (бэк кэширует по runSeq+testId). 503 → подсказка «LLM не настроена».
+ *
+ * @param runSeq Номер прогона.
+ * @param test Результат теста (из него берём стабильный testId — см. testKey).
+ */
+function AiDiagnosis({ runSeq, test }: { runSeq: number; test: RunTestResult }): JSX.Element {
+  const [loading, setLoading] = useState(false);
+  const [diagnosis, setDiagnosis] = useState<string | null>(null);
+  const [cached, setCached] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const onDiagnose = async (e: MouseEvent): Promise<void> => {
+    e.stopPropagation();
+    if (loading) return;
+    setLoading(true);
+    setError(null);
+    setUnavailable(false);
+    try {
+      const res = await aiDiagnose(runSeq, testKey(test));
+      setDiagnosis(res.diagnosis);
+      setCached(res.cached === true);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 503) {
+        setUnavailable(true);
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="ai-diagnosis">
+      <button
+        type="button"
+        className="btn-sm ai-diagnosis__btn"
+        disabled={loading}
+        title={unavailable ? "LLM не настроена на этом стенде" : "Спросить ИИ, почему упал тест и что чинить"}
+        onClick={(e) => void onDiagnose(e)}
+      >
+        {loading ? "🤖 Думаю…" : diagnosis !== null ? "🤖 Переспросить ИИ" : "🤖 Диагноз ИИ"}
+      </button>
+
+      {loading && (
+        <div className="ai-diagnosis__loading" aria-live="polite">
+          <span className="block-meter" aria-hidden="true">
+            {Array.from({ length: 12 }).map((_, i) => (
+              <span key={i} className="block-meter__cell" style={{ animationDelay: `${(i / 12) * 1.1}s` }} />
+            ))}
+          </span>
+          <span className="hint">ИИ читает ошибку и мету теста…</span>
+        </div>
+      )}
+
+      {unavailable && <span className="hint ai-diagnosis__unavail">LLM не настроена на этом стенде — диагноз недоступен.</span>}
+      {error !== null && <span className="hint ai-diagnosis__unavail">Не удалось получить диагноз: {error}</span>}
+
+      {diagnosis !== null && (
+        <div className="ai-diagnosis__box" data-augmented-ui="tl-clip br-clip border" onClick={(e) => e.stopPropagation()}>
+          <div className="ai-diagnosis__head">
+            🤖 Диагноз ИИ{cached && <span className="hint"> · из кэша</span>}
+          </div>
+          <p className="ai-diagnosis__text">{diagnosis}</p>
+          <div className="ai-diagnosis__foot hint">подсказка ИИ, не приговор — проверь по логу и артефактам выше</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Строка одного теста — раскрывающийся аккордеон. По клику показывает «голову»
+ * сценария из каталога (заголовок, описание, проверки, suites/платформы), блок
+ * ошибки для упавших, медиа-артефакты и LLM-диагноз падения.
+ *
+ * @param test Результат теста.
+ * @param runSeq Номер прогона (для запроса диагноза).
+ * @param maxMs Максимальная длительность в выборке (для нормировки бара).
+ * @param isNew Подсветка только что прилетевшей строки.
+ * @param scenario Мета сценария из каталога (по scenarioId) или undefined, если вне каталога.
+ */
+function TestRow({
+  test,
+  runSeq,
+  maxMs,
+  isNew,
+  scenario,
+}: {
+  test: RunTestResult;
+  runSeq: number;
+  maxMs: number;
+  isNew: boolean;
+  scenario: ScenarioMeta | undefined;
+}): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const hasError = test.error !== undefined && test.error !== null && test.error !== "";
+  const hasScenarioId = test.scenarioId !== undefined && test.scenarioId !== null && test.scenarioId !== "";
+  const isFail = classifyStatus(test.status) === "fail";
+
+  // Custom-сценарий (kind:"custom" из каталога) несёт свои steps — показываем их
+  // как в мастере. isStaleCustom — id вида custom.* есть у теста, но «голова» в
+  // каталоге не нашлась (сценарий изменён/архивирован): не пугаем «вне каталога».
+  const isCustomScenario = scenario?.kind === "custom";
+  const customSteps = scenario?.steps ?? [];
+  const isStaleCustom = scenario === undefined && hasScenarioId && test.scenarioId!.startsWith("custom.");
+
+  const cleanError = hasError ? stripAnsi(test.error!) : "";
+
+  const onCopy = async (e: MouseEvent): Promise<void> => {
+    e.stopPropagation();
+    if (!hasError) return;
+    try {
+      await navigator.clipboard.writeText(cleanError);
+      pushSuccessToast("Ошибка скопирована в буфер");
+    } catch {
+      pushErrorToast("Не удалось скопировать (нет доступа к буферу обмена)");
+    }
+  };
+
+  return (
+    <>
+      <tr
+        className={`table__row--clickable ${isNew ? "table__row--new" : ""}`.trim()}
+        onClick={() => setOpen(!open)}
+      >
+        <td>
+          <div className="test-row__title">
+            <IconChevron open={open} />
+            <span>{test.title}</span>
+          </div>
+          {hasScenarioId && <span className="hint">{test.scenarioId}</span>}
+        </td>
+        <td>
+          <StatusBadge status={test.status} />
+        </td>
+        <td>
+          <DurationBar ms={test.durationMs} maxMs={maxMs} />
+        </td>
+        <td>{open ? "▲ свернуть" : "▼ детали"}</td>
+      </tr>
+      {open && (
+        <tr>
+          <td colSpan={4}>
+            <div className="test-detail">
+              {scenario !== undefined ? (
+                <>
+                  <div className="test-detail__head">
+                    <strong>{scenario.title}</strong>
+                    <KindBadge kind={scenario.kind} />
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openCatalogWithSearch(scenario.id);
+                      }}
+                    >
+                      Открыть в Каталоге →
+                    </button>
+                  </div>
+                  {scenario.description !== undefined && scenario.description !== "" && (
+                    <p className="hint">{scenario.description}</p>
+                  )}
+                  {/* Custom-сценарий: показываем его ШАГИ человекочитаемо (тот же
+                      формат, что в мастере), а не авто-checks вида «шаг 1: open_page». */}
+                  {isCustomScenario && customSteps.length > 0 ? (
+                    <>
+                      <div className="test-detail__label">Шаги теста</div>
+                      <ol className="step-recap">
+                        {customSteps.map((st, i) => (
+                          <li key={i} className="step-recap__item">
+                            <span className="step-recap__glyph" aria-hidden="true">
+                              {stepGlyph(st.type)}
+                            </span>
+                            <span className="step-recap__text">{describeDraftStep(st)}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    </>
+                  ) : (
+                    scenario.checks.length > 0 && (
+                      <>
+                        <div className="test-detail__label">Что проверяет</div>
+                        <ul className="checks-list">
+                          {scenario.checks.map((c, i) => (
+                            <li key={c.id ?? i}>{c.text}</li>
+                          ))}
+                        </ul>
+                      </>
+                    )
+                  )}
+                  {(scenario.suites.length > 0 || scenario.platforms.length > 0) && (
+                    <div className="chip-row">
+                      {scenario.suites.map((s) => (
+                        <Chip key={`s-${s}`} tone="muted">
+                          {s}
+                        </Chip>
+                      ))}
+                      {scenario.platforms.map((p) => (
+                        <Chip key={`p-${p}`}>{p}</Chip>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="hint">
+                  {isStaleCustom
+                    ? "Свой тест из более раннего прогона — он был изменён или убран в архив, поэтому «головы» под этим id в каталоге уже нет. Актуальную версию ищи в Каталоге («Только свои»)."
+                    : hasScenarioId
+                      ? "Сценарий вне каталога (создан прогоном или устаревший id) — «головы» в каталоге нет."
+                      : "Тест без scenarioId — деталей из каталога нет."}
+                </p>
+              )}
+
+              {hasError && (
+                <div className="error-block">
+                  <button className="link-button" onClick={(e) => void onCopy(e)}>
+                    <IconCopy /> копировать ошибку
+                  </button>
+                  <pre className="error-pre">{cleanError}</pre>
+                </div>
+              )}
+
+              {test.attachments !== undefined && test.attachments.length > 0 && (
+                <TestAttachments attachments={test.attachments} />
+              )}
+
+              {isFail && <AiDiagnosis runSeq={runSeq} test={test} />}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+/** Число сегментов бара живого прогресса (в фосфорных темах — ASCII █/░). */
+const PROGRESS_SEGMENTS = 32;
+
+/**
+ * Индикатор неопределённой загрузки в кассетно-терминальном духе (по мотивам
+ * scificn-ui): бегущая «волна» блоков ▰▰▰▱▱ для фаз без числового прогресса
+ * (очередь, разогрев). Уважает prefers-reduced-motion (см. styles.css).
+ */
+function BlockMeter({ cells = 14 }: { cells?: number }): JSX.Element {
+  return (
+    <div className="block-meter" aria-hidden="true">
+      {Array.from({ length: cells }).map((_, i) => (
+        <span key={i} className="block-meter__cell" style={{ animationDelay: `${(i / cells) * 1.1}s` }} />
+      ))}
+    </div>
+  );
+}
+
+/** Терминальный токен статуса для ленты лога ([ OK ] / [FAIL] / …). */
+function statusToken(status: string): string {
+  if (status === "flaky") return "[FLAK]";
+  const kind = classifyStatus(status);
+  if (kind === "fail") return "[FAIL]";
+  if (kind === "skip") return "[SKIP]";
+  if (status === "stopped" || status === "interrupted") return "[STOP]";
+  return "[ OK ]";
+}
+
+/** CSS-класс раскраски строки лога по статусу. */
+function statusLogClass(status: string): string {
+  const kind = classifyStatus(status);
+  if (kind === "fail") return "term-log__fail";
+  if (kind === "skip") return "term-log__skip";
+  if (status === "stopped" || status === "interrupted") return "term-log__warn";
+  return "term-log__ok";
+}
+
+/**
+ * Терминальный лог прогона — моно-лента результатов тестов по мере их поступления,
+ * с автоскроллом к последней строке. «Гвоздь» деталки: показывает ход прогона как
+ * бортовой лог. Сам рассказывает, что происходит на каждой фазе:
+ *   queued            → «в очереди, ждёт раннер»;
+ *   running без тестов → «инициализация: поднимаются браузеры (~40 сек)»;
+ *   running с тестами  → строки результатов + мигающий курсор;
+ *   терминальный       → строки результатов + финальная строка-итог.
+ *
+ * @param tests Результаты тестов (perTest прогона).
+ * @param status Текущий статус прогона.
+ * @param summary Итоговая строка для терминальных статусов (или null пока идёт).
+ */
+function TerminalLog({
+  tests,
+  status,
+  summary,
+}: {
+  tests: RunTestResult[];
+  status: string;
+  summary: string | null;
+}): JSX.Element {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el !== null) el.scrollTop = el.scrollHeight;
+  }, [tests.length, summary]);
+
+  const queued = status === "queued";
+  const initializing = status === "running" && tests.length === 0;
+  const live = status === "running";
+
+  return (
+    <div className="term-log" ref={ref} role="log" aria-live="polite">
+      {queued && (
+        <div className="term-log__line term-log__warn">
+          ▸ В очереди — ждёт, когда освободится раннер (прогоны идут по одному)
+          <span className="term-log__dots" aria-hidden="true" />
+        </div>
+      )}
+      {initializing && (
+        <div className="term-log__line term-log__ok">
+          ▸ Инициализация: Playwright поднимает браузеры и читает каталог (~40 сек)
+          <span className="term-log__dots" aria-hidden="true" />
+        </div>
+      )}
+      {tests.map((t, i) => (
+        <div key={i} className="term-log__line">
+          <span className="term-log__seq">{String(i + 1).padStart(3, "0")}</span>{" "}
+          <span className={statusLogClass(t.status)}>{statusToken(t.status)}</span> {t.project} :: {t.title}
+          {t.durationMs > 0 ? `  ·  ${formatDuration(t.durationMs)}` : ""}
+        </div>
+      ))}
+      {summary !== null && <div className={`term-log__line ${statusLogClass(status)}`}>{summary}</div>}
+      {(live || queued) && (
+        <div className="term-log__line term-log__cursor" aria-hidden="true">
+          <span className="term-log__seq">&gt;</span>{" "}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Живой прогресс прогона — центральный «боевой лог»: крупный счётчик done/total,
+ * сегментированный неон-бар и текущий тест со спиннером.
+ */
+function RunProgressPanel({
+  done,
+  total,
+  currentTitle,
+  currentProject,
+}: {
+  done: number;
+  total: number;
+  currentTitle: string | null;
+  currentProject: string | null;
+}): JSX.Element {
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  const filled = Math.round((pct / 100) * PROGRESS_SEGMENTS);
+  // Пока total===0, событий прогресса ещё не было — это фаза разогрева Playwright
+  // (поднятие браузеров, чтение каталога). Не показываем голое «0/0 0%» без
+  // пояснения — иначе читается как «зависло».
+  const initializing = total === 0;
+  return (
+    <div className="run-progress" data-augmented-ui="tl-clip br-clip border">
+      <span className="hud-annot">exec.live · 2s</span>
+      <div className="run-progress__head">
+        <span className="run-progress__big">
+          <span className="run-progress__done">{done}</span>
+          <span className="run-progress__sep">/</span>
+          <span className="run-progress__total">{total}</span>
+        </span>
+        <span className="run-progress__pct">{pct}%</span>
+      </div>
+      {initializing && (
+        <div className="run-progress__init">
+          <span className="spinner" aria-hidden="true" />
+          <span>
+            Инициализация: Playwright поднимает браузеры и читает каталог
+            <span className="term-log__dots" aria-hidden="true" /> обычно ~40 сек, это нормально
+          </span>
+        </div>
+      )}
+      <div
+        className="run-progress__segments"
+        role="progressbar"
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        {Array.from({ length: PROGRESS_SEGMENTS }).map((_, i) => (
+          <span key={i} className={`run-progress__seg ${i < filled ? "run-progress__seg--on" : ""}`} />
+        ))}
+      </div>
+      <div className="run-progress__ascii" aria-hidden="true">
+        [<b>{"█".repeat(filled)}</b>
+        {"░".repeat(PROGRESS_SEGMENTS - filled)}] {pct}%
+      </div>
+      {currentTitle !== null && (
+        <div className="run-progress__current">
+          <span className="spinner" aria-hidden="true" />
+          <span>
+            Сейчас выполняется: <strong>{currentTitle}</strong>
+            {currentProject !== null && <span className="hint"> ({currentProject})</span>}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Один кадр живого экрана браузера — приходит в событии `frame` SSE-потока `GET /runs/:seq/live`. */
+interface LiveFrame {
+  frameNo: number;
+  ts: number;
+  dataBase64: string;
+}
+
+/**
+ * Живой экран браузера — режим наблюдения за прогоном (вариант A). Подключается
+ * к SSE-потоку кадров (`GET /runs/:seq/live`, см. liveStreamUrl в api.ts) и
+ * показывает последний полученный JPEG-кадр в реальном времени. Секция
+ * монтируется только когда `run.live === true` (см. вызывающий код ниже) —
+ * при отсутствии этого флага секции нет вовсе.
+ *
+ * Контракт потока: `event: frame` → JSON `{frameNo, ts, dataBase64}` (кадр —
+ * base64 JPEG); `event: end` → поток закрыт (тест на бэке завершился).
+ *
+ * @param seq Номер прогона (для URL потока).
+ * @param finished Прогон уже в терминальном статусе — поток не открываем/не
+ *   переоткрываем (авто-reconnect EventSource на несостоявшихся статусах не нужен).
+ */
+function LiveScreen({
+  seq,
+  finished,
+  currentTitle,
+  currentProject,
+  videoUrl,
+}: {
+  seq: number;
+  finished: boolean;
+  currentTitle: string | null;
+  currentProject: string | null;
+  /** Ссылка на видеозапись прогона (первый video-артефакт) — показывается прямо
+   *  в блоке после завершения, чтобы не искать «где-то ниже». null — записи нет. */
+  videoUrl: string | null;
+}): JSX.Element {
+  const [frame, setFrame] = useState<LiveFrame | null>(null);
+  const [ended, setEnded] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const viewportRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    // Терминальный статус — не открываем поток вовсе (и не переоткрываем,
+    // если он уже был закрыт раньше событием `end`).
+    if (finished) return;
+
+    const es = new EventSource(liveStreamUrl(seq));
+
+    const onFrame = (e: Event): void => {
+      try {
+        const data = JSON.parse((e as MessageEvent<string>).data) as LiveFrame;
+        setFrame(data);
+      } catch {
+        // Битый/неожиданный кадр — пропускаем, ждём следующий, экран не валим.
+      }
+    };
+    const onEnd = (): void => {
+      setEnded(true);
+      es.close();
+    };
+    es.addEventListener("frame", onFrame);
+    es.addEventListener("end", onEnd);
+    // onerror намеренно не обрабатываем — EventSource переподключается сам
+    // (дефолтное поведение браузера). Ручное переоткрытие нужно только когда
+    // прогон дошёл до терминального статуса — это гасится через `finished`
+    // выше (эффект не пересоздаст соединение, пока finished не станет true,
+    // а когда станет — cleanup ниже закроет поток и новый уже не откроется).
+
+    return () => {
+      es.removeEventListener("frame", onFrame);
+      es.removeEventListener("end", onEnd);
+      es.close();
+    };
+  }, [seq, finished]);
+
+  // Синхронизация состояния кнопки с реальным fullscreen (Esc/системный выход).
+  useEffect(() => {
+    const onFs = (): void => setIsFullscreen(document.fullscreenElement !== null);
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, []);
+
+  const toggleFullscreen = (): void => {
+    const el = viewportRef.current;
+    if (el === null) return;
+    if (document.fullscreenElement === null) {
+      void el.requestFullscreen?.().catch(() => {
+        /* fullscreen может быть запрещён политикой — молча игнорируем */
+      });
+    } else {
+      void document.exitFullscreen?.();
+    }
+  };
+
+  const showDone = finished || ended;
+  // Титр текущего действия: пока идёт — текущий тест/шаг, иначе — «завершено».
+  const nowLabel = currentTitle !== null && currentTitle !== "" ? currentTitle : "выполняется тест";
+
+  return (
+    <section className="panel-block live-screen" data-augmented-ui="tl-clip br-clip border">
+      <div className="panel-block__header">
+        <h2>👁 Живой экран</h2>
+        <button
+          type="button"
+          className="live-screen__fs-btn"
+          onClick={toggleFullscreen}
+          title={isFullscreen ? "Выйти из полноэкранного режима (Esc)" : "Развернуть на весь экран"}
+        >
+          {isFullscreen ? "⇲ Свернуть" : "⛶ Во весь экран"}
+        </button>
+      </div>
+
+      {/* Заметный титр текущего действия — «один взгляд, живёт или нет». */}
+      <div className={`live-screen__status ${showDone ? "live-screen__status--done" : ""}`}>
+        {showDone ? (
+          <span className="live-screen__now">■ завершено — запись прогона (воспроизводится ниже)</span>
+        ) : (
+          <>
+            <span className="live-screen__now">
+              ▸ сейчас: <strong>{nowLabel}</strong>
+              {currentProject !== null && <span className="hint"> ({currentProject})</span>}
+            </span>
+            <span className="live-screen__live" aria-live="polite">
+              <span className="live-screen__badge-dot" aria-hidden="true" />
+              LIVE
+              {frame !== null && <span className="live-screen__frame"> · кадр {frame.frameNo}</span>}
+            </span>
+          </>
+        )}
+      </div>
+
+      <div className="live-screen__viewport" ref={viewportRef}>
+        {!showDone && frame === null && (
+          <div className="live-screen__placeholder">
+            <span className="spinner" aria-hidden="true" />
+            <span>▸ Подключаюсь к экрану браузера…</span>
+          </div>
+        )}
+        {!showDone && frame !== null && (
+          <img
+            className="live-screen__img"
+            src={`data:image/jpeg;base64,${frame.dataBase64}`}
+            alt="Живой экран браузера во время теста"
+          />
+        )}
+        {showDone && videoUrl !== null && (
+          <video
+            className="live-screen__img"
+            src={videoUrl}
+            controls
+            autoPlay
+            muted
+            playsInline
+          />
+        )}
+        {showDone && videoUrl === null && (
+          <div className="live-screen__done">
+            <span>Прогон завершён. Запись появится здесь, как только будет готова — обнови страницу.</span>
+          </div>
+        )}
+      </div>
+      <p className="hint live-screen__foot">Экран браузера в реальном времени во время теста — работает для Chromium.</p>
+    </section>
+  );
+}
+
+/** Страница деталки прогона: шапка со статистикой + живой прогресс + фильтр/группировка тестов. */
+export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (route: Route) => void }): JSX.Element {
+  // Пока прогон реально выполняется — опрос каждые 2с (см. п.2 ТЗ). До первого
+  // ответа и пока прогон в очереди — умеренный опрос (3с), чтобы не пропустить
+  // старт. После завершения — опрос не нужен вовсе (0 = выключен).
+  const [pollMs, setPollMs] = useState(3000);
+  const { data, error, loading, refresh, updatedAt } = useFetch((signal) => getRun(seq, signal), {
+    intervalMs: pollMs,
+    deps: [seq],
+  });
+
+  // Каталог для «голов» сценариев в раскрытых строках тестов (маппинг по scenarioId).
+  // Меняется редко — тянем раз и держим (без polling).
+  const catalogQuery = useFetch((signal) => getCatalog(signal), {});
+  const scenarioById = useMemo(() => {
+    const map = new Map<string, ScenarioMeta>();
+    for (const s of catalogQuery.data?.scenarios ?? []) map.set(s.id, s);
+    return map;
+  }, [catalogQuery.data]);
+
+  const status = data?.run.status;
+  useEffect(() => {
+    const desired = status === "running" ? 2000 : status === "queued" || status === undefined ? 3000 : 0;
+    setPollMs(desired);
+  }, [status]);
+
+  const [stopping, setStopping] = useState(false);
+  const [repeating, setRepeating] = useState(false);
+  const [rerunningFailed, setRerunningFailed] = useState(false);
+  const [filter, setFilter] = useState<StatusFilter>("all");
+
+  const onStop = async (): Promise<void> => {
+    setStopping(true);
+    try {
+      await stopRun(seq);
+      pushSuccessToast(`Прогон #${seq} остановлен`);
+      refresh();
+    } catch (err) {
+      pushErrorToast(`Не удалось остановить: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setStopping(false);
+    }
+  };
+
+  /** Повторить прогон с той же конфигурацией (suite ИЛИ scenarios, env, platforms). */
+  const onRepeat = async (): Promise<void> => {
+    if (data === null) return;
+    setRepeating(true);
+    try {
+      const run = data.run;
+      const body: { suite?: string; env: string; platforms?: string; scenarios?: string[]; actor?: string } = {
+        env: run.env,
+        actor: "panel",
+        platforms: run.platforms !== "" ? run.platforms : undefined,
+      };
+      if (run.scenarios !== undefined && run.scenarios.length > 0) {
+        body.scenarios = run.scenarios;
+      } else {
+        body.suite = run.suite;
+      }
+      const res = await createRun(body);
+      pushSuccessToast(`Прогон #${res.seq} поставлен в очередь (повтор #${seq}) — открыть →`, () =>
+        navigate({ name: "run-detail", seq: res.seq }),
+      );
+    } catch (err) {
+      pushErrorToast(`Не удалось повторить прогон: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRepeating(false);
+    }
+  };
+
+  const perTest = data?.run.perTest ?? [];
+  const progress = data?.run.progress ?? null;
+
+  /** Id упавших тестов, у которых есть scenarioId (только такие можно перезапустить точечно). */
+  const failedScenarioIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of perTest) {
+      if (classifyStatus(t.status) === "fail" && t.scenarioId !== undefined && t.scenarioId !== null && t.scenarioId !== "") {
+        ids.add(t.scenarioId);
+      }
+    }
+    return Array.from(ids);
+  }, [perTest]);
+
+  /** Запустить заново только упавшие тесты (у которых есть scenarioId в каталоге). */
+  const onRerunFailed = async (): Promise<void> => {
+    if (data === null || failedScenarioIds.length === 0) return;
+    setRerunningFailed(true);
+    try {
+      const res = await createRun({ env: data.run.env, scenarios: failedScenarioIds, actor: "panel" });
+      pushSuccessToast(
+        `Прогон #${res.seq} (${failedScenarioIds.length} упавших) поставлен в очередь — открыть →`,
+        () => navigate({ name: "run-detail", seq: res.seq }),
+      );
+    } catch (err) {
+      pushErrorToast(`Не удалось перезапустить упавшие: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRerunningFailed(false);
+    }
+  };
+
+  // Индексы строк, добавленных с прошлого рендера (для подсветки живой ленты).
+  // resetKey=seq — при переходе на другой прогон базовая линия сбрасывается,
+  // не подсвечивая уже имевшиеся строки как "новые".
+  const newIndices = useGrowthHighlight(perTest.length, seq);
+
+  const indexedTests: IndexedTest[] = useMemo(() => perTest.map((test, idx) => ({ test, idx })), [perTest]);
+
+  const filtered = useMemo(() => {
+    if (filter === "all") return indexedTests;
+    if (filter === "failed") return indexedTests.filter(({ test }) => classifyStatus(test.status) === "fail");
+    return indexedTests.filter(({ test }) => classifyStatus(test.status) === "skip");
+  }, [indexedTests, filter]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, IndexedTest[]>();
+    for (const item of filtered) {
+      const list = map.get(item.test.project) ?? [];
+      list.push(item);
+      map.set(item.test.project, list);
+    }
+    return Array.from(map.entries());
+  }, [filtered]);
+
+  const maxMs = useMemo(() => filtered.reduce((m, { test }) => Math.max(m, test.durationMs), 0), [filtered]);
+
+  const failedCount = perTest.filter((t) => classifyStatus(t.status) === "fail").length;
+  const skippedCount = perTest.filter((t) => classifyStatus(t.status) === "skip").length;
+
+  // Финальная строка-итог для терминального лога (терминальные статусы) — чтобы
+  // лог заканчивался человеческим резюме, а не обрывался на последнем тесте.
+  const finalSummary = useMemo((): string | null => {
+    if (data === null) return null;
+    const st = data.run.status;
+    const stats = data.run.stats;
+    if (stats === undefined || (st !== "passed" && st !== "failed" && st !== "stopped")) return null;
+    const totalTests = stats.passed + stats.failed + stats.skipped + stats.flaky;
+    const dur = formatDuration(runDurationMs(data.run));
+    if (st === "passed") return `■ Прогон завершён успешно: ${stats.passed}/${totalTests} прошли за ${dur}`;
+    if (st === "failed")
+      return `■ Прогон завершён: ${stats.passed}/${totalTests} прошли, ${stats.failed} упали за ${dur}`;
+    return `■ Прогон остановлен: успели пройти ${stats.passed}/${totalTests} за ${dur}`;
+  }, [data]);
+
+  return (
+    <div className="page">
+      <button className="link-button" onClick={() => navigate({ name: "dashboard" })}>
+        ← к списку прогонов
+      </button>
+
+      {error !== null && <ApiErrorBanner error={error} />}
+      {loading && data === null && <SkeletonRows rows={4} cols={4} />}
+
+      {data !== null && (
+        <>
+          <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
+            <div className="panel-block__header">
+              <h2>
+                Прогон #{data.run.seq} · {describeRunWhat(data.run)} · {data.run.env} · {formatDateTime(data.run.createdAt)}
+              </h2>
+              <span className="run-detail__head-meta">
+                {(data.run.status === "running" || data.run.status === "queued") && (
+                  <LiveDot updatedAt={updatedAt} intervalMs={pollMs > 0 ? pollMs : undefined} stalled={error !== null} />
+                )}
+                <StatusBadge status={data.run.status} />
+              </span>
+            </div>
+            <div className="run-target hint">
+              цель: <strong>{targetHost(data.run.env)}</strong> · {data.run.env}
+            </div>
+            <dl className="stat-grid">
+              <div>
+                <dt>Passed</dt>
+                <dd className="num--ok">{data.run.stats?.passed ?? "—"}</dd>
+              </div>
+              <div>
+                <dt>Failed</dt>
+                <dd className="num--err">{data.run.stats?.failed ?? "—"}</dd>
+              </div>
+              <div>
+                <dt>Skipped</dt>
+                <dd className="num--muted">{data.run.stats?.skipped ?? "—"}</dd>
+              </div>
+              <div>
+                <dt>Flaky</dt>
+                <dd className="num--warn">{data.run.stats?.flaky ?? "—"}</dd>
+              </div>
+              <div>
+                <dt>Длительность</dt>
+                <dd>{formatDuration(runDurationMs(data.run))}</dd>
+              </div>
+              <div>
+                <dt>Создан</dt>
+                <dd>{formatDateTime(data.run.createdAt)}</dd>
+              </div>
+            </dl>
+
+            {data.run.status === "queued" && (
+              <div className="run-progress run-progress--queued" data-augmented-ui="tl-clip br-clip border">
+                <div className="run-progress__phase">
+                  <span className="spinner" aria-hidden="true" />
+                  <span>
+                    <strong>В очереди</strong> — прогон ждёт, когда освободится раннер (прогоны идут по одному).
+                    Старт — автоматически.
+                  </span>
+                </div>
+                <BlockMeter />
+              </div>
+            )}
+
+            {data.run.status === "running" && (
+              <RunProgressPanel
+                done={progress?.done ?? perTest.length}
+                total={progress?.total ?? 0}
+                currentTitle={progress?.current?.title ?? null}
+                currentProject={progress?.current?.project ?? null}
+              />
+            )}
+
+            {(data.run.status === "running" ||
+              data.run.status === "queued" ||
+              (perTest.length > 0 &&
+                (data.run.status === "passed" ||
+                  data.run.status === "failed" ||
+                  data.run.status === "stopped"))) && (
+              <TerminalLog tests={perTest} status={data.run.status} summary={finalSummary} />
+            )}
+
+            {data.run.errorMessage !== undefined && (
+              <div className="banner banner--error">Ошибка раннера: {data.run.errorMessage}</div>
+            )}
+
+            <div className="actions">
+              {data.run.status === "running" && (
+                <button onClick={() => void onStop()} disabled={stopping}>
+                  {stopping ? "Останавливаю…" : "Стоп"}
+                </button>
+              )}
+              <button onClick={() => void onRepeat()} disabled={repeating}>
+                {repeating ? "Повторяю…" : "↻ Повторить прогон"}
+              </button>
+              <button
+                onClick={() => void onRerunFailed()}
+                disabled={rerunningFailed || failedScenarioIds.length === 0}
+                title={
+                  failedScenarioIds.length === 0
+                    ? "Нет упавших тестов с известным scenarioId для точечного перезапуска"
+                    : undefined
+                }
+              >
+                {rerunningFailed ? "Запускаю…" : `▶ Запустить только упавшие (${failedScenarioIds.length})`}
+              </button>
+              {data.run.artifactsPath !== undefined && (
+                <>
+                  <a href={htmlReportUrl(data.run.seq)} target="_blank" rel="noreferrer" className="link-button">
+                    HTML-отчёт ↗
+                  </a>
+                  <a href={artifactsRootUrl(data.run.seq)} target="_blank" rel="noreferrer" className="link-button">
+                    Артефакты ↗
+                  </a>
+                </>
+              )}
+            </div>
+          </section>
+
+          {data.run.live === true && (
+            <LiveScreen
+              seq={data.run.seq}
+              finished={data.run.status !== "queued" && data.run.status !== "running"}
+              currentTitle={progress?.current?.title ?? null}
+              currentProject={progress?.current?.project ?? null}
+              videoUrl={(() => {
+                // Первый video-артефакт прогона — показать записью прямо в блоке.
+                for (const t of perTest) {
+                  const v = (t.attachments ?? []).find((a) => a.kind === "video");
+                  if (v !== undefined) return artifactUrl(v.path);
+                }
+                return null;
+              })()}
+            />
+          )}
+
+          <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
+            <div className="panel-block__header">
+              <h2>Тесты</h2>
+              <div className="filter-tabs">
+                <button
+                  className={filter === "all" ? "filter-tab filter-tab--active" : "filter-tab"}
+                  onClick={() => setFilter("all")}
+                >
+                  Все ({perTest.length})
+                </button>
+                <button
+                  className={filter === "failed" ? "filter-tab filter-tab--active" : "filter-tab"}
+                  onClick={() => setFilter("failed")}
+                >
+                  Упавшие ({failedCount})
+                </button>
+                <button
+                  className={filter === "skipped" ? "filter-tab filter-tab--active" : "filter-tab"}
+                  onClick={() => setFilter("skipped")}
+                >
+                  Скипнутые ({skippedCount})
+                </button>
+              </div>
+            </div>
+
+            {perTest.length === 0 && (
+              <div className="empty-state">
+                <div className="empty-state__title">
+                  {data.run.status === "queued"
+                    ? "▸ Прогон в очереди"
+                    : data.run.status === "running"
+                      ? "▸ Идёт инициализация"
+                      : "▸ Результатов тестов нет"}
+                </div>
+                <div className="empty-state__hint">
+                  {data.run.status === "queued"
+                    ? "Тесты появятся здесь, как только раннер возьмёт прогон в работу."
+                    : data.run.status === "running"
+                      ? "Playwright ещё поднимает браузеры — первые строки появятся через ~40 сек."
+                      : "Раннер не отдал ни одного результата (возможно, прогон упал на старте — см. блок ошибки выше)."}
+                </div>
+              </div>
+            )}
+            {perTest.length > 0 && filtered.length === 0 && (
+              <div className="empty-state">
+                <div className="empty-state__title">▸ Под фильтр ничего не попало</div>
+                <div className="empty-state__hint">Переключи фильтр на «Все», чтобы увидеть весь список тестов.</div>
+              </div>
+            )}
+
+            {grouped.map(([project, tests]) => (
+              <div key={project} className="test-group">
+                <div className="test-group__header">{project}</div>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Тест</th>
+                        <th>Статус</th>
+                        <th>Длительность</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tests.map(({ test, idx }) => (
+                        <TestRow
+                          key={`${test.scenarioId ?? "?"}-${idx}`}
+                          test={test}
+                          runSeq={data.run.seq}
+                          maxMs={maxMs}
+                          isNew={newIndices.has(idx)}
+                          scenario={
+                            test.scenarioId !== undefined && test.scenarioId !== null
+                              ? scenarioById.get(test.scenarioId)
+                              : undefined
+                          }
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
