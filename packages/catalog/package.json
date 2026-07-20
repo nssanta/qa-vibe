@@ -1,0 +1,23 @@
+{
+  "name": "@qa/catalog",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Каталог QA-сценариев: схема метаданных, defineScenario(), сборка catalog.json.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "NODE_OPTIONS=\"--import tsx\" node --test src/__tests__/*.test.ts",
+    "build": "tsx src/build.ts"
+  },
+  "dependencies": {
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "tsx": "^4.19.2",
+    "typescript": "~5.9.3"
+  }
+}
