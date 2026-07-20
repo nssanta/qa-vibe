@@ -1,0 +1,107 @@
+import cron from "node-cron";
+import { loadConfig } from "./config.js";
+import { Store } from "./store/mongo.js";
+import { Runner } from "./runner/runner.js";
+import { HitlBroker } from "./hitl/broker.js";
+import { Vault } from "./vault/vault.js";
+import { HttpLlmClient } from "./llm/client.js";
+import { LiveHub } from "./live/hub.js";
+import { createApp } from "./app.js";
+import { log } from "./log.js";
+import { resolve } from "node:path";
+
+/**
+ * Точка входа control-plane: Mongo → Runner → HTTP → cron; graceful shutdown.
+ */
+async function main(): Promise<void> {
+  // Страховка от одиночной ошибки сокета (см. код-ревью MAJOR 3): try/catch +
+  // Последний рубеж — ТОЛЬКО логирование необработанных промис-реджектов
+  // (безопасно, процесс не валим). uncaughtException НАМЕРЕННО не перехватываем:
+  // Node рекомендует падать после него (состояние процесса непредсказуемо), а
+  // глушить — опасно. Реальный сценарий-мотиватор (ошибка записи в разорванный
+  // SSE-сокет) закрыт адресно на res-уровне: res.on('error') + try/catch в
+  // live/hub.ts и http/api.ts — глобальный костыль поверх не нужен.
+  process.on("unhandledRejection", (reason) => {
+    log.error("unhandled rejection — залогировано, процесс не валим", {
+      reason: String(reason),
+    });
+  });
+
+  const config = loadConfig();
+  const store = new Store(config.mongoUri, config.dbName);
+  await store.connect();
+
+  const catalogPath = resolve(config.e2eDir, "..", "catalog", "catalog.json");
+  // Реестр живых кадров (CDP screencast, вариант A): раннер публикует кадры
+  // и завершает live-сессию, HTTP-роуты (api.ts) отдают SSE панели.
+  const liveHub = new LiveHub();
+  const runner = new Runner(store, {
+    e2eDir: config.e2eDir,
+    artifactsDir: config.artifactsDir,
+    retentionRuns: config.retentionRuns,
+    catalogPath,
+    controlPort: config.port,
+    internalSecret: config.internalSecret,
+    hub: liveHub,
+  });
+  runner.start();
+
+  const hitl = new HitlBroker(store, config.hitlTimeoutMs);
+  hitl.start();
+  const vault = new Vault(store, config.vaultKey);
+
+  // LLM-клиент для ai/* ручек — только если сконфигурирован (иначе фичи 503).
+  const llm = HttpLlmClient.isConfigured(config.llm)
+    ? new HttpLlmClient(config.llm)
+    : undefined;
+  if (llm) {
+    log.info("llm configured", { model: config.llm.model });
+  } else {
+    log.info("llm not configured — ai/* ручки вернут 503");
+  }
+
+  const app = createApp({
+    config,
+    store,
+    runner,
+    catalogPath,
+    hitl,
+    vault,
+    live: liveHub,
+    ...(llm ? { llm } : {}),
+  });
+  const server = app.listen(config.port, () => {
+    log.info("qa-control listening", { port: config.port });
+  });
+
+  // Ежедневный прогон по расписанию (если настроен).
+  if (config.dailyCron !== "") {
+    cron.schedule(config.dailyCron, () => {
+      void runner.enqueue({
+        suite: "daily",
+        env: config.dailyEnv,
+        trigger: { type: "cron" },
+      });
+    });
+    log.info("daily cron scheduled", {
+      cron: config.dailyCron,
+      env: config.dailyEnv,
+    });
+  }
+
+  const shutdown = (): void => {
+    log.info("shutting down");
+    server.close();
+    void Promise.all([runner.shutdown(), hitl.shutdown()]).then(() =>
+      store.close(),
+    );
+    setTimeout(() => process.exit(0), 10_000).unref();
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}
+
+main().catch((err) => {
+  log.error("fatal", { err: String(err) });
+  process.exit(1);
+});
