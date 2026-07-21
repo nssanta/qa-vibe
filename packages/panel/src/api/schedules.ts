@@ -1,0 +1,217 @@
+import { apiFetch } from "../api";
+import { pluralizeRu } from "../format";
+
+/**
+ * API-модуль раздела «Расписания»: cron-автозапуск прогонов.
+ *
+ * ВНИМАНИЕ: бэк-эндпоинты /schedules могут отвечать 404/501, пока бэкенд-агент
+ * их не реализует. Вызывающий код трактует 404/501 как «модуль ещё не готов».
+ */
+
+/** Состояние браузера прогона (сброс кук/кэша, подмена ua/локали и т.п.). */
+export interface ScheduleBrowserState {
+  clearCookies?: boolean;
+  clearCache?: boolean;
+  userAgent?: string;
+  locale?: string;
+  timezone?: string;
+  /** Формат `"<ширина>x<высота>"`, напр. `"1280x800"`. */
+  viewport?: string;
+}
+
+/** Расписание автозапуска прогона (ответ GET /schedules). */
+export interface Schedule {
+  _id?: string;
+  name: string;
+  /** Cron-выражение периодичности (напр. `"0 6 * * *"`). */
+  cron: string;
+  suite?: string;
+  env: string;
+  scenarios?: string[];
+  accountId?: string;
+  browserState?: ScheduleBrowserState;
+  enabled: boolean;
+  webhookUrl?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastRunAt?: string;
+  lastRunSeq?: number;
+}
+
+/** Тело создания/обновления расписания. */
+export interface ScheduleInput {
+  name: string;
+  cron: string;
+  suite?: string;
+  env: string;
+  scenarios?: string[];
+  accountId?: string;
+  browserState?: ScheduleBrowserState;
+  enabled?: boolean;
+  webhookUrl?: string;
+}
+
+/** GET /schedules — список расписаний. */
+export function listSchedules(
+  signal?: AbortSignal,
+): Promise<{ schedules: Schedule[] }> {
+  return apiFetch<{ schedules: Schedule[] }>("/schedules", { signal });
+}
+
+/** POST /schedules — создать расписание. */
+export function createSchedule(
+  body: ScheduleInput,
+): Promise<{ schedule: Schedule }> {
+  return apiFetch<{ schedule: Schedule }>("/schedules", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** PUT /schedules/:id — обновить расписание. */
+export function updateSchedule(
+  id: string,
+  body: Partial<ScheduleInput>,
+): Promise<{ schedule: Schedule }> {
+  return apiFetch<{ schedule: Schedule }>(
+    `/schedules/${encodeURIComponent(id)}`,
+    { method: "PUT", body: JSON.stringify(body) },
+  );
+}
+
+/** DELETE /schedules/:id — удалить расписание. */
+export function deleteSchedule(id: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/schedules/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+// ── Человекочитаемая расшифровка cron ────────────────────────────────────────
+//
+// Свой лёгкий разборщик вместо внешней библиотеки (в панели её нет и заводить
+// ради одной фичи не хочется) — покрывает типовые случаи (ежеминутно/ежечасно/
+// ежедневно/по дням недели/ежемесячно), для экзотики — честный fallback.
+
+const DOW_DATIVE_PL = [
+  "воскресеньям",
+  "понедельникам",
+  "вторникам",
+  "средам",
+  "четвергам",
+  "пятницам",
+  "субботам",
+];
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`;
+}
+
+/** Число из "звёздочка-слэш-N" — шаг повтора поля (напр. "каждые 4" → 4), иначе null. */
+function stepOf(field: string): number | null {
+  const m = /^\*\/(\d+)$/.exec(field);
+  return m !== null ? Number(m[1] ?? "0") : null;
+}
+
+/** Голое число поля (напр. "6" → 6), иначе null. */
+function numOf(field: string): number | null {
+  return /^\d+$/.test(field) ? Number(field) : null;
+}
+
+/**
+ * Разобрать поле "день недели" cron (0/7=вс, 1=пн, …), поддерживает список
+ * через запятую и диапазоны ("1-5"). Возвращает отсортированный список дней
+ * (0..6) или null, если синтаксис не распознан (шаги, имена дней и т.п.).
+ */
+function parseDowField(field: string): number[] | null {
+  if (field === "*") return null;
+  const days = new Set<number>();
+  for (const part of field.split(",")) {
+    const range = /^(\d)-(\d)$/.exec(part);
+    if (range !== null) {
+      const a = Number(range[1] ?? "0") % 7;
+      const b = Number(range[2] ?? "0") % 7;
+      if (a <= b) {
+        for (let d = a; d <= b; d++) days.add(d);
+      } else {
+        return null; // экзотичный wrap-around диапазон — не гадаем
+      }
+      continue;
+    }
+    if (/^\d$/.test(part)) {
+      days.add(Number(part) % 7);
+      continue;
+    }
+    return null;
+  }
+  return days.size > 0 ? Array.from(days).sort((a, b) => a - b) : null;
+}
+
+/** Описать список дней недели по-русски (будни/выходные/конкретные дни). */
+function describeDays(days: number[]): string {
+  const sameSet = (a: number[], b: number[]): boolean =>
+    a.length === b.length && a.every((v, i) => v === b[i]);
+  if (sameSet(days, [1, 2, 3, 4, 5])) return "будним дням (пн–пт)";
+  if (sameSet(days, [0, 6])) return "выходным (сб–вс)";
+  if (days.length === 7) return "всем дням";
+  return days.map((d) => DOW_DATIVE_PL[d]).join(" и ");
+}
+
+/**
+ * Человекочитаемая расшифровка cron-выражения на русском (для конструктора
+ * расписаний). Разбирает типовые схемы (интервал минут/часов, ежедневно,
+ * по дням недели, ежемесячно); для нераспознанной комбинации — честный
+ * fallback без выдумывания смысла.
+ *
+ * @param cronRaw Cron-выражение из 5 полей (минута час день месяц день-недели).
+ */
+export function describeCron(cronRaw: string): string {
+  const cron = cronRaw.trim();
+  if (cron === "") return "введите cron-выражение";
+
+  const fields = cron.split(/\s+/);
+  if (fields.length !== 5) {
+    return "не похоже на cron — нужно 5 полей (минута час день месяц день-недели)";
+  }
+  const min = fields[0]!;
+  const hour = fields[1]!;
+  const dom = fields[2]!;
+  const month = fields[3]!;
+  const dow = fields[4]!;
+
+  if (dom === "*" && month === "*") {
+    const minStep = stepOf(min);
+    const hourStep = stepOf(hour);
+    const minNum = numOf(min);
+    const hourNum = numOf(hour);
+
+    if (minStep !== null && hour === "*" && dow === "*") {
+      return `каждые ${minStep} ${pluralizeRu(minStep, ["минуту", "минуты", "минут"])}`;
+    }
+    if (minNum !== null && hour === "*" && dow === "*") {
+      return minNum === 0
+        ? "каждый час"
+        : `каждый час, в :${pad2(minNum)} каждого часа`;
+    }
+    if (minNum !== null && hourStep !== null && dow === "*") {
+      const suffix = minNum !== 0 ? ` (в :${pad2(minNum)} каждого раза)` : "";
+      return `каждые ${hourStep} ${pluralizeRu(hourStep, ["час", "часа", "часов"])}${suffix}`;
+    }
+    if (minNum !== null && hourNum !== null) {
+      const time = `${pad2(hourNum)}:${pad2(minNum)}`;
+      if (dow === "*") return `каждый день в ${time}`;
+      const days = parseDowField(dow);
+      if (days !== null) return `по ${describeDays(days)} в ${time}`;
+    }
+  }
+
+  if (month === "*" && dow === "*") {
+    const domNum = numOf(dom);
+    const minNum = numOf(min);
+    const hourNum = numOf(hour);
+    if (domNum !== null && minNum !== null && hourNum !== null) {
+      return `ежемесячно, ${domNum}-го числа в ${pad2(hourNum)}:${pad2(minNum)}`;
+    }
+  }
+
+  return `нестандартное выражение «${cron}» — сработает по стандартным правилам cron`;
+}

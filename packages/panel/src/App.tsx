@@ -13,6 +13,9 @@ import { CreateSection } from "./sections/CreateSection";
 import { TrendsSection } from "./sections/TrendsSection";
 import { HitlSection } from "./sections/HitlSection";
 import { HelpSection } from "./sections/HelpSection";
+import { AccountsSection } from "./sections/AccountsSection";
+import { AnalyticsSection } from "./sections/AnalyticsSection";
+import { SchedulesSection } from "./sections/SchedulesSection";
 
 /** Флаг «онбординг-тур уже показывали» — чтобы не открывать его при каждом входе. */
 const TOUR_DONE_KEY = "qa-panel-tour-done";
@@ -100,6 +103,9 @@ export function App(): JSX.Element {
           {route.name === "trends" && <TrendsSection />}
           {route.name === "hitl" && <HitlSection />}
           {route.name === "help" && <HelpSection />}
+          {route.name === "accounts" && <AccountsSection />}
+          {route.name === "analytics" && <AnalyticsSection />}
+          {route.name === "schedules" && <SchedulesSection />}
         </main>
       </div>
       <Tour open={tourOpen} onClose={closeTour} />

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 /**
  * Кастомный dropdown в фосфор-стиле ВМЕСТО нативного <select>: у нативного
@@ -6,16 +7,35 @@ import { useEffect, useId, useRef, useState } from "react";
  * темы, нечитаемый текст). Здесь список — наш: тёмный, augmented-ui рамка,
  * hover-подсветка, работает во всех 7 темах.
  *
+ * Раскрытый список рендерится ПОРТАЛОМ в document.body с position:fixed по
+ * координатам триггера — иначе его обрезали бы родительские контейнеры формы
+ * (overflow / augmented-ui clip-path), и длинные списки не пролистывались бы.
+ * При нехватке места список получает max-height и собственную прокрутку.
+ *
  * Доступность: trigger role=combobox (aria-haspopup=listbox, aria-expanded,
  * aria-activedescendant), список role=listbox, пункты role=option/aria-selected.
  * Клавиатура: ↑/↓ перебор, Home/End края, Enter/Space выбор, Esc закрыть.
- * Клик вне — закрывает.
+ * Клик вне (или прокрутка/resize окна) — закрывает.
  */
 
 /** Опция селекта: значение + человекочитаемая подпись. */
 export interface SelectOption {
   value: string;
   label: string;
+}
+
+/** Вычисленная позиция раскрытого списка (fixed, в координатах вьюпорта). */
+interface MenuPos {
+  left: number;
+  width: number;
+  /** Раскрытие вверх (не хватило места снизу). */
+  up: boolean;
+  /** Верхняя граница (для раскрытия вниз). */
+  top?: number;
+  /** Нижняя граница (для раскрытия вверх). */
+  bottom?: number;
+  /** Максимальная высота списка — при нехватке места включается прокрутка. */
+  maxHeight: number;
 }
 
 export function Select({
@@ -36,33 +56,61 @@ export function Select({
   triggerClassName?: string;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
-  const [openUp, setOpenUp] = useState(false);
+  const [pos, setPos] = useState<MenuPos | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLUListElement>(null);
   const baseId = useId();
 
   const selectedIdx = options.findIndex((o) => o.value === value);
   const current = selectedIdx >= 0 ? options[selectedIdx] : undefined;
 
-  // Клик вне компонента — закрыть.
+  // Клик вне триггера И вне списка — закрыть. Прокрутка/resize окна — тоже
+  // закрыть (позиция портала вычислена на момент открытия и уехала бы).
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent): void => {
-      if (wrapRef.current !== null && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      const t = e.target as Node;
+      const inWrap = wrapRef.current !== null && wrapRef.current.contains(t);
+      const inMenu = menuRef.current !== null && menuRef.current.contains(t);
+      if (!inWrap && !inMenu) setOpen(false);
     };
+    const onScrollResize = (): void => setOpen(false);
     window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
+    // capture=true — ловим прокрутку любого контейнера, не только окна.
+    window.addEventListener("scroll", onScrollResize, true);
+    window.addEventListener("resize", onScrollResize);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("scroll", onScrollResize, true);
+      window.removeEventListener("resize", onScrollResize);
+    };
   }, [open]);
 
   const openMenu = (): void => {
     const el = wrapRef.current;
-    if (placement === "auto" && el !== null) {
+    if (el !== null) {
       const r = el.getBoundingClientRect();
-      setOpenUp(window.innerHeight - r.bottom < 260);
-    } else {
-      setOpenUp(placement === "up");
+      const gap = 4;
+      const margin = 12;
+      const spaceBelow = window.innerHeight - r.bottom;
+      const spaceAbove = r.top;
+      const up =
+        placement === "auto"
+          ? spaceBelow < 260 && spaceAbove > spaceBelow
+          : placement === "up";
+      setPos({
+        left: r.left,
+        width: r.width,
+        up,
+        ...(up
+          ? { bottom: window.innerHeight - r.top + gap }
+          : { top: r.bottom + gap }),
+        maxHeight: Math.max(
+          120,
+          (up ? spaceAbove : spaceBelow) - gap - margin,
+        ),
+      });
     }
     setActiveIdx(selectedIdx >= 0 ? selectedIdx : 0);
     setOpen(true);
@@ -132,38 +180,53 @@ export function Select({
           ▾
         </span>
       </button>
-      {open && (
-        <ul
-          className={`ui-select__menu ${openUp ? "ui-select__menu--up" : ""}`.trim()}
-          role="listbox"
-          aria-label={ariaLabel}
-          data-augmented-ui="tl-clip br-clip border"
-        >
-          {options.map((o, i) => (
-            <li
-              key={o.value}
-              id={`${baseId}-opt-${i}`}
-              role="option"
-              aria-selected={o.value === value}
-              className={
-                "ui-select__option" +
-                (i === activeIdx ? " is-active" : "") +
-                (o.value === value ? " is-selected" : "")
-              }
-              onMouseEnter={() => setActiveIdx(i)}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                commit(i);
-              }}
-            >
-              <span className="ui-select__check" aria-hidden="true">
-                {o.value === value ? "▸" : ""}
-              </span>
-              <span className="ui-select__opt-label">{o.label}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {open &&
+        pos !== null &&
+        createPortal(
+          <ul
+            ref={menuRef}
+            className={`ui-select__menu ${pos.up ? "ui-select__menu--up" : ""}`.trim()}
+            role="listbox"
+            aria-label={ariaLabel}
+            data-augmented-ui="tl-clip br-clip border"
+            style={{
+              position: "fixed",
+              left: `${pos.left}px`,
+              width: `${pos.width}px`,
+              ...(pos.up
+                ? { bottom: `${pos.bottom ?? 0}px` }
+                : { top: `${pos.top ?? 0}px` }),
+              maxHeight: `${pos.maxHeight}px`,
+              overflowY: "auto",
+              zIndex: 4000,
+            }}
+          >
+            {options.map((o, i) => (
+              <li
+                key={o.value}
+                id={`${baseId}-opt-${i}`}
+                role="option"
+                aria-selected={o.value === value}
+                className={
+                  "ui-select__option" +
+                  (i === activeIdx ? " is-active" : "") +
+                  (o.value === value ? " is-selected" : "")
+                }
+                onMouseEnter={() => setActiveIdx(i)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  commit(i);
+                }}
+              >
+                <span className="ui-select__check" aria-hidden="true">
+                  {o.value === value ? "▸" : ""}
+                </span>
+                <span className="ui-select__opt-label">{o.label}</span>
+              </li>
+            ))}
+          </ul>,
+          document.body,
+        )}
     </div>
   );
 }

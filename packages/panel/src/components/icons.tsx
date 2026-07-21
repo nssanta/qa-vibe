@@ -53,6 +53,38 @@ export function IconHitl({ size = 18 }: IconProps): JSX.Element {
   );
 }
 
+export function IconAccounts({ size = 18 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <circle cx="9" cy="8" r="3.2" />
+      <path d="M3.5 20a5.5 5.5 0 0 1 11 0" />
+      <circle cx="18" cy="9" r="2" />
+      <path d="M18 11v5M15.5 13.5h5" />
+    </svg>
+  );
+}
+
+export function IconAnalytics({ size = 18 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <path d="M4 4v16h16" />
+      <rect x="7" y="12" width="3" height="5" rx="0.6" />
+      <rect x="12.5" y="8" width="3" height="9" rx="0.6" />
+      <rect x="18" y="5" width="3" height="12" rx="0.6" />
+    </svg>
+  );
+}
+
+export function IconSchedule({ size = 18 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <rect x="3.5" y="5" width="17" height="15" rx="2" />
+      <path d="M3.5 9h17M8 3v4M16 3v4" />
+      <path d="M12 12.5v3l2 1.2" />
+    </svg>
+  );
+}
+
 export function IconSun({ size = 18 }: IconProps): JSX.Element {
   return (
     <svg width={size} height={size} {...base}>

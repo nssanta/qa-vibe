@@ -1,271 +1,30 @@
 import { useMemo, useState } from "react";
-import { createRun, deleteCustomScenario, getCatalog, putCatalogOverride } from "../api";
+import { ApiError, createRun, deleteCustomScenario, getCatalog, parseAccountKeyForRun, putCatalogOverride } from "../api";
+import {
+  copyBuiltinScenario,
+  copyCustomScenario,
+  listCatalogGroups,
+  moveScenario,
+} from "../api/catalogGroups";
+import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
-import { Chip, KindBadge } from "../components/Chip";
+import { CATALOG_NO_GROUP_ID, CatalogFolderBoard, catalogFolderIdOf } from "../components/CatalogFolderBoard";
+import { CatalogScenarioCard, effectiveOverride, type CatalogDragHandle, type OverridesPatch } from "../components/CatalogScenarioCard";
 import { confirmDialog } from "../components/ConfirmModal";
 import { LiveDot } from "../components/LiveDot";
+import { Select, type SelectOption } from "../components/Select";
 import { SelectionBar } from "../components/SelectionBar";
 import { SkeletonRows } from "../components/Skeleton";
-import { Switch } from "../components/Switch";
 import { IconChevron } from "../components/icons";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
-import { takeCatalogSearchIntent, useFetch, useSelectedEnv, type Route } from "../hooks";
-import { describeDraftStep, stepGlyph } from "../steps";
+import { takeCatalogSearchIntent, useFetch, useSelectedAccount, useSelectedEnv, type Route } from "../hooks";
 import type { CatalogOverride, ScenarioMeta } from "../types";
+import "../styles/catalog-extra.css";
 
-/** Локальные оптимистичные правки override поверх последних данных с сервера. */
-type OverridesPatch = Record<string, Partial<CatalogOverride>>;
-
-function effectiveOverride(scenario: ScenarioMeta, patch: OverridesPatch): CatalogOverride {
-  const base: CatalogOverride = {
-    enabled: scenario.override?.enabled ?? true,
-    quarantined: scenario.override?.quarantined ?? false,
-    note: scenario.override?.note ?? "",
-  };
-  return { ...base, ...patch[scenario.id] };
-}
-
-/** Всплывающая заметка: маленькая карточка редактирования текста поверх кнопки. */
-function NotePopover({
-  scenarioId,
-  initialNote,
-  onSave,
-}: {
-  scenarioId: string;
-  initialNote: string;
-  onSave: (note: string) => void;
-}): JSX.Element {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState(initialNote);
-
-  return (
-    <div className="note-popover-wrap">
-      <button
-        className="link-button"
-        onClick={(e) => {
-          e.stopPropagation();
-          setText(initialNote);
-          setOpen(!open);
-        }}
-      >
-        {initialNote.trim() !== "" ? `заметка: ${initialNote.slice(0, 24)}${initialNote.length > 24 ? "…" : ""}` : "+ заметка"}
-      </button>
-      {open && (
-        <div className="note-popover" onClick={(e) => e.stopPropagation()}>
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={`почему сценарий ${scenarioId} выключен/в карантине…`}
-            rows={3}
-          />
-          <div className="note-popover__actions">
-            <button
-              className="link-button"
-              onClick={() => {
-                setOpen(false);
-                setText(initialNote);
-              }}
-            >
-              отмена
-            </button>
-            <button
-              onClick={() => {
-                onSave(text);
-                setOpen(false);
-              }}
-            >
-              сохранить
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Одна карточка сценария внутри группы suite. */
-function ScenarioRow({
-  scenario,
-  patch,
-  selected,
-  running,
-  archiving,
-  onToggle,
-  onNoteSave,
-  onToggleSelected,
-  onRunSingle,
-  onEdit,
-  onArchive,
-}: {
-  scenario: ScenarioMeta;
-  patch: OverridesPatch;
-  selected: boolean;
-  running: boolean;
-  archiving: boolean;
-  onToggle: (field: "enabled" | "quarantined", next: boolean) => void;
-  onNoteSave: (note: string) => void;
-  onToggleSelected: () => void;
-  onRunSingle: () => void;
-  onEdit: () => void;
-  onArchive: () => void;
-}): JSX.Element {
-  const [open, setOpen] = useState(false);
-  const eff = effectiveOverride(scenario, patch);
-  const isCustom = scenario.kind === "custom";
-  const steps = scenario.steps ?? [];
-  const hasPlatforms = scenario.platforms.length > 0;
-  const hasRequires = scenario.requires.length > 0;
-
-  return (
-    <div className={"scenario-card" + (isCustom ? " scenario-card--custom" : "")}>
-      <div
-        className="scenario-card__header"
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            setOpen(!open);
-          }
-        }}
-      >
-        <div className="scenario-card__title-row">
-          <input
-            type="checkbox"
-            className="scenario-card__checkbox"
-            checked={selected}
-            onClick={(e) => e.stopPropagation()}
-            onChange={onToggleSelected}
-            title="Выбрать для массового запуска"
-          />
-          <span className="scenario-card__chev">
-            <IconChevron open={open} />
-          </span>
-          <span className="scenario-card__title-text">
-            <strong>{scenario.title}</strong>
-            <span className="hint scenario-card__id">{scenario.id}</span>
-          </span>
-        </div>
-        <div className="scenario-card__tags">
-          <KindBadge kind={scenario.kind} />
-          {eff.quarantined === true && <span className="tag tag--warn">карантин</span>}
-          {eff.enabled === false && <span className="tag tag--err">выключен</span>}
-          <button
-            type="button"
-            className="btn-sm scenario-card__run"
-            disabled={running}
-            title="Запустить только этот сценарий (env — из глобального селектора в сайдбаре)"
-            onClick={(e) => {
-              e.stopPropagation();
-              onRunSingle();
-            }}
-          >
-            {running ? "Запускаю…" : "▶ Запустить"}
-          </button>
-        </div>
-      </div>
-
-      {open && (
-        <div className="scenario-card__body">
-          {scenario.description !== undefined && scenario.description !== "" && (
-            <p className="scenario-card__desc">{scenario.description}</p>
-          )}
-
-          {/* Досье: для custom — его шаги человекочитаемо (как в мастере),
-              для встроенных — проверки из меты сценария. */}
-          {isCustom && steps.length > 0 ? (
-            <>
-              <div className="test-detail__label">Шаги теста</div>
-              <ol className="step-recap">
-                {steps.map((st, i) => (
-                  <li key={i} className="step-recap__item">
-                    <span className="step-recap__glyph" aria-hidden="true">
-                      {stepGlyph(st.type)}
-                    </span>
-                    <span className="step-recap__text">{describeDraftStep(st)}</span>
-                  </li>
-                ))}
-              </ol>
-            </>
-          ) : (
-            scenario.checks.length > 0 && (
-              <>
-                <div className="test-detail__label">Что проверяет</div>
-                <ul className="checks-list">
-                  {scenario.checks.map((c, i) => (
-                    <li key={c.id ?? i}>{c.text}</li>
-                  ))}
-                </ul>
-              </>
-            )
-          )}
-
-          {(hasPlatforms || hasRequires) && (
-            <div className="chip-row">
-              {scenario.platforms.map((p) => (
-                <Chip key={`p-${p}`}>{p}</Chip>
-              ))}
-              {scenario.requires.map((r) => (
-                <Chip key={`r-${r}`} tone="muted">
-                  {r}
-                </Chip>
-              ))}
-            </div>
-          )}
-
-          {(scenario.relatedServices ?? []).length > 0 && (
-            <p className="hint">Связанные сервисы: {(scenario.relatedServices ?? []).join(", ")}</p>
-          )}
-
-          {/* Редактирование: custom правится в мастере (заметные кнопки), встроенные —
-              код-сценарии (честно объясняем, что кнопки правки нет). */}
-          <div className="scenario-card__manage" onClick={(e) => e.stopPropagation()}>
-            {isCustom ? (
-              <div className="scenario-card__edit">
-                <button
-                  type="button"
-                  className="scenario-card__edit-btn"
-                  title="Изменить этот тест в мастере (с предзаполнением)"
-                  onClick={onEdit}
-                >
-                  ✎ Изменить тест
-                </button>
-                <button
-                  type="button"
-                  className="btn-sm btn-sm--danger"
-                  disabled={archiving}
-                  title="Убрать тест из каталога (в архив, без удаления истории)"
-                  onClick={onArchive}
-                >
-                  {archiving ? "Архивирую…" : "В архив"}
-                </button>
-              </div>
-            ) : (
-              <p className="scenario-card__code-note">
-                🔒 Код-сценарий — шаги правятся в коде или пересоздаются как свой тест (➕ Новый тест, с ИИ).
-                Управление ниже доступно для всех.
-              </p>
-            )}
-
-            <div className="override-form">
-              <Switch checked={eff.enabled ?? true} onChange={(v) => onToggle("enabled", v)} label="Включён" />
-              <Switch
-                checked={eff.quarantined ?? false}
-                onChange={(v) => onToggle("quarantined", v)}
-                label="Карантин"
-              />
-              <NotePopover scenarioId={scenario.id} initialNote={eff.note ?? ""} onSave={onNoteSave} />
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Страница каталога: аккордеоны по suite, чипы, счётчики, инлайн-override, запуск. */
+/**
+ * Страница каталога: аккордеоны по suite, чипы, счётчики, инлайн-override,
+ * запуск + «Мои папки» (свои папки кастомных сценариев, drag&drop, копирование).
+ */
 export function CatalogSection({ navigate }: { navigate: (route: Route) => void }): JSX.Element {
   const { data, error, loading, refresh, updatedAt } = useFetch((signal) => getCatalog(signal), {
     intervalMs: 30000,
@@ -279,15 +38,47 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
 
   // ── Запуск: точечный (▶ на карточке) и массовый (плавающая панель) ─────────
   const [globalEnv] = useSelectedEnv();
+  // Глобальный выбор аккаунта — один AccountPicker в шапке страницы (см. ниже),
+  // без дублирования пикера на каждой строке/в плавающей панели.
+  const [account] = useSelectedAccount();
+  const parsedAccount = parseAccountKeyForRun(account);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [singleRunning, setSingleRunning] = useState<Set<string>>(new Set());
   const [bulkEnv, setBulkEnv] = useState(globalEnv);
   const [bulkPlatforms, setBulkPlatforms] = useState<Set<string>>(new Set());
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
 
+  // ── Мои папки: CRUD/DnD поверх кастомных сценариев (см. CatalogFolderBoard) ─
+  //
+  // /catalog-groups может ещё не быть примонтирован бэкенд-агентом — 404/501
+  // трактуем как «модуль скоро появится» (groupsNotReady), НЕ как поломку.
+  const groupsFetch = useFetch((signal) => listCatalogGroups(signal), { intervalMs: 30000 });
+  const groupsNotReady =
+    groupsFetch.error instanceof ApiError && (groupsFetch.error.status === 404 || groupsFetch.error.status === 501);
+  const groups = groupsFetch.data?.groups ?? [];
+  const groupsOtherError = groupsNotReady ? null : groupsFetch.error;
+  const [copyingIds, setCopyingIds] = useState<Set<string>>(new Set());
+  const [movingIds, setMovingIds] = useState<Set<string>>(new Set());
+  const [bulkMoveTarget, setBulkMoveTarget] = useState("");
+  const [bulkMoving, setBulkMoving] = useState(false);
+
   const scenarios = data?.scenarios ?? [];
 
   const customCount = useMemo(() => scenarios.filter((s) => s.kind === "custom").length, [scenarios]);
+
+  const groupOptions: SelectOption[] = useMemo(
+    () => [
+      { value: "", label: "Без папки" },
+      ...groups.filter((g) => g._id !== undefined).map((g) => ({ value: g._id as string, label: g.name })),
+    ],
+    [groups],
+  );
+
+  /** Значение фолбэк-селекта «переместить в папку» для сценария (см. CatalogScenarioCard). */
+  const currentGroupValueFor = (s: ScenarioMeta): string => {
+    const cid = catalogFolderIdOf(s, groups);
+    return cid === CATALOG_NO_GROUP_ID ? "" : cid;
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -370,7 +161,14 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
   const runSingle = async (scenario: ScenarioMeta): Promise<void> => {
     setSingleRunning((prev) => new Set(prev).add(scenario.id));
     try {
-      const res = await createRun({ env: globalEnv, scenarios: [scenario.id], actor: "panel" });
+      const res = await createRun({
+        env: globalEnv,
+        scenarios: [scenario.id],
+        actor: "panel",
+        ...(parsedAccount !== null
+          ? { accountId: parsedAccount.accountId, role: parsedAccount.role }
+          : {}),
+      });
       pushSuccessToast(`Прогон #${res.seq} (${scenario.title}) поставлен в очередь — открыть →`, () =>
         navigate({ name: "run-detail", seq: res.seq }),
       );
@@ -412,6 +210,65 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
     }
   };
 
+  /**
+   * Копировать сценарий: свой (custom.*) → новая копия рядом в той же папке;
+   * встроенный (код-сценарий) → копия «как свой» в дефолтной папке `custom`.
+   */
+  const copyScenario = async (scenario: ScenarioMeta): Promise<void> => {
+    setCopyingIds((prev) => new Set(prev).add(scenario.id));
+    try {
+      const res =
+        scenario.kind === "custom" ? await copyCustomScenario(scenario.id) : await copyBuiltinScenario(scenario.id);
+      pushSuccessToast(`Копия «${res.scenario.title}» создана`, () => setSearch(res.scenario.title));
+      refresh();
+    } catch (err) {
+      pushErrorToast(`Не удалось скопировать «${scenario.title}»: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setCopyingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(scenario.id);
+        return next;
+      });
+    }
+  };
+
+  /** Переместить кастомный сценарий в папку (null — «Без папки») — DnD и фолбэк-селект ведут сюда. */
+  const moveScenarioToGroup = async (scenario: ScenarioMeta, groupId: string | null): Promise<void> => {
+    setMovingIds((prev) => new Set(prev).add(scenario.id));
+    try {
+      await moveScenario({ scenarioId: scenario.id, groupId });
+      pushSuccessToast(groupId === null ? `«${scenario.title}» — без папки` : `«${scenario.title}» перемещён`);
+      refresh();
+    } catch (err) {
+      pushErrorToast(`Не удалось переместить «${scenario.title}»: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMovingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(scenario.id);
+        return next;
+      });
+    }
+  };
+
+  /** Массово переместить выбранные (чекбоксами) свои тесты в папку bulkMoveTarget. */
+  const runBulkMove = async (): Promise<void> => {
+    const ids = Array.from(selectedIds).filter((id) => scenarios.find((s) => s.id === id)?.kind === "custom");
+    if (ids.length === 0) return;
+    setBulkMoving(true);
+    const targetGroupId = bulkMoveTarget === "" ? null : bulkMoveTarget;
+    try {
+      await Promise.all(ids.map((id) => moveScenario({ scenarioId: id, groupId: targetGroupId })));
+      pushSuccessToast(`Перемещено тестов: ${ids.length}`);
+      setSelectedIds(new Set());
+      refresh();
+    } catch (err) {
+      pushErrorToast(`Не удалось переместить часть тестов: ${err instanceof Error ? err.message : String(err)}`);
+      refresh();
+    } finally {
+      setBulkMoving(false);
+    }
+  };
+
   /** Запустить набор выбранных чекбоксами сценариев (плавающая панель). */
   const runBulk = async (): Promise<void> => {
     const ids = Array.from(selectedIds);
@@ -423,6 +280,9 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
         scenarios: ids,
         platforms: bulkPlatforms.size > 0 ? Array.from(bulkPlatforms).join(",") : undefined,
         actor: "panel",
+        ...(parsedAccount !== null
+          ? { accountId: parsedAccount.accountId, role: parsedAccount.role }
+          : {}),
       });
       pushSuccessToast(`Прогон #${res.seq} (${ids.length} сценариев) поставлен в очередь — открыть →`, () =>
         navigate({ name: "run-detail", seq: res.seq }),
@@ -434,6 +294,41 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
       setBulkSubmitting(false);
     }
   };
+
+  /** Единая точка рендера карточки сценария — используется и в аккордеонах suite, и в «Моих папках». */
+  const renderScenarioCard = (s: ScenarioMeta, dragHandle?: CatalogDragHandle): JSX.Element => (
+    <CatalogScenarioCard
+      key={s.id}
+      scenario={s}
+      patch={patch}
+      selected={selectedIds.has(s.id)}
+      running={singleRunning.has(s.id)}
+      archiving={archivingIds.has(s.id)}
+      copying={copyingIds.has(s.id)}
+      moving={movingIds.has(s.id)}
+      groupsReady={!groupsNotReady}
+      groupOptions={groupOptions}
+      currentGroupValue={currentGroupValueFor(s)}
+      onToggle={(field, value) => void applyOverride(s, { [field]: value })}
+      onNoteSave={(note) => {
+        void applyOverride(s, { note }).then((ok) => {
+          if (ok) pushSuccessToast(`Заметка для ${s.id} сохранена`);
+        });
+      }}
+      onToggleSelected={() => toggleSelected(s.id)}
+      onRunSingle={() => void runSingle(s)}
+      onEdit={() => navigate({ name: "create", editId: s.id })}
+      onArchive={() => void archiveCustom(s)}
+      onCopy={() => void copyScenario(s)}
+      onMoveToGroup={(groupId) => void moveScenarioToGroup(s, groupId)}
+      dragHandle={dragHandle}
+    />
+  );
+
+  const selectedCustomCount = useMemo(
+    () => Array.from(selectedIds).filter((id) => scenarios.find((s) => s.id === id)?.kind === "custom").length,
+    [selectedIds, scenarios],
+  );
 
   return (
     <div className="page">
@@ -466,6 +361,10 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+          </label>
+          <label>
+            Запускать под
+            <AccountPicker ariaLabel="Аккаунт запуска (точечный и массовый)" />
           </label>
           <button
             type="button"
@@ -521,35 +420,43 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
                     {list.length} сценариев{quarantinedInSuite > 0 ? `, ${quarantinedInSuite} в карантине` : ""}
                   </span>
                 </button>
-                {isOpen && (
-                  <div className="scenario-list">
-                    {list.map((s) => (
-                      <ScenarioRow
-                        key={s.id}
-                        scenario={s}
-                        patch={patch}
-                        selected={selectedIds.has(s.id)}
-                        running={singleRunning.has(s.id)}
-                        archiving={archivingIds.has(s.id)}
-                        onToggle={(field, value) => void applyOverride(s, { [field]: value })}
-                        onNoteSave={(note) => {
-                          void applyOverride(s, { note }).then((ok) => {
-                            if (ok) pushSuccessToast(`Заметка для ${s.id} сохранена`);
-                          });
-                        }}
-                        onToggleSelected={() => toggleSelected(s.id)}
-                        onRunSingle={() => void runSingle(s)}
-                        onEdit={() => navigate({ name: "create", editId: s.id })}
-                        onArchive={() => void archiveCustom(s)}
-                      />
-                    ))}
-                  </div>
-                )}
+                {isOpen && <div className="scenario-list">{list.map((s) => renderScenarioCard(s))}</div>}
               </div>
             );
           })}
         </div>
       </section>
+
+      <CatalogFolderBoard
+        scenarios={scenarios}
+        groups={groups}
+        groupsLoading={groupsFetch.loading}
+        groupsNotReady={groupsNotReady}
+        groupsOtherError={groupsOtherError}
+        refreshGroups={groupsFetch.refresh}
+        movingIds={movingIds}
+        onMoveToGroup={(s, groupId) => void moveScenarioToGroup(s, groupId)}
+        renderCard={renderScenarioCard}
+        navigate={navigate}
+      />
+
+      {selectedIds.size > 0 && !groupsNotReady && selectedCustomCount > 0 && (
+        <div className="catalog-bulk-move-bar">
+          <span className="hint">
+            Переместить {selectedCustomCount} свои{selectedCustomCount === 1 ? "й" : "х"} в
+          </span>
+          <Select
+            value={bulkMoveTarget}
+            onChange={setBulkMoveTarget}
+            options={groupOptions}
+            ariaLabel="Папка для массового перемещения"
+            placement="up"
+          />
+          <button type="button" className="btn-sm" disabled={bulkMoving} onClick={() => void runBulkMove()}>
+            {bulkMoving ? "Перемещаю…" : "Переместить"}
+          </button>
+        </div>
+      )}
 
       {selectedIds.size > 0 && (
         <SelectionBar

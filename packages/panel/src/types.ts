@@ -76,6 +76,9 @@ export interface RunProgress {
   current: RunProgressCurrent | null;
   done: number;
   total: number;
+  /** Текущий шаг активного теста (действие playwright/именованный test.step) —
+   *  живой лог «куда кликает». Может отсутствовать (старые прогоны/без репортинга). */
+  currentStep?: string | null;
 }
 
 /**

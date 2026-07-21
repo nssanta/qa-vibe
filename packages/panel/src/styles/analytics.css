@@ -1,0 +1,450 @@
+/* Стили раздела «Аналитика». Использовать ТОЛЬКО CSS-переменные тем (var(--...)), не хардкодить цвета.
+   Все классы — с префиксом `an-`, чтобы не сталкиваться с классами других разделов. */
+
+/* ── Тулбар выбора прогона/фильтров ─────────────────────────────────────── */
+
+.an-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px;
+  margin-top: 6px;
+}
+
+.an-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+  min-width: 220px;
+}
+
+.an-field--wide {
+  min-width: 320px;
+  flex: 1 1 320px;
+}
+
+.an-field--num {
+  min-width: 120px;
+}
+
+.an-num-input {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: 3px;
+  font-size: 13px;
+  font-family: var(--font-mono);
+  width: 100%;
+  transition:
+    border-color 0.15s ease-out,
+    box-shadow 0.15s ease-out;
+}
+
+.an-num-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--glow-focus);
+}
+
+/* ── Отчёт прогона: hero pass-rate + квадро-бар ─────────────────────────── */
+
+.an-report-head {
+  margin: -4px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.an-print-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.an-hero {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  flex-wrap: wrap;
+  padding: 14px 4px 20px;
+}
+
+.an-hero__figure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 160px;
+}
+
+.an-hero__pct {
+  font-size: 56px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--c-ok);
+  text-shadow: var(--ts-accent);
+  letter-spacing: -0.02em;
+}
+
+.an-hero__pct--warn {
+  color: var(--c-warn);
+}
+
+.an-hero__pct--bad {
+  color: var(--c-err);
+  text-shadow: none;
+}
+
+.an-hero__sub {
+  font-size: 13px;
+}
+
+.an-hero__meter {
+  flex: 1 1 260px;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── Метр (AnalyticsMeter): полоса-индикатор доли/оценки ────────────────── */
+
+.an-meter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 100px;
+}
+
+.an-meter__track {
+  flex: 1;
+  height: 5px;
+  background: var(--bg-elevated);
+  border-radius: 2px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.an-meter--lg .an-meter__track {
+  height: 9px;
+  border-radius: 3px;
+}
+
+.an-meter__fill {
+  height: 100%;
+  border-radius: inherit;
+  transition: width 0.2s ease-out;
+}
+
+.an-meter__caption {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+
+/* ── Квадро-полоска passed/failed/flaky/skipped ─────────────────────────── */
+
+.an-quad {
+  display: flex;
+  height: 9px;
+  width: 100%;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
+.an-quad--empty {
+  opacity: 0.4;
+}
+
+.an-quad__seg {
+  transition: width 0.2s ease-out;
+}
+
+.an-quad__seg--ok {
+  background: var(--c-ok);
+}
+
+.an-quad__seg--err {
+  background: var(--c-err);
+}
+
+.an-quad__seg--warn {
+  background: var(--c-warn);
+}
+
+.an-quad__seg--muted {
+  background: var(--c-muted);
+}
+
+/* ── Стат-карточки отчёта/диффа: чуть плотнее общего grid ───────────────── */
+
+.an-report-stats,
+.an-diff-stats {
+  margin-top: 4px;
+}
+
+/* ── Топ-падений ─────────────────────────────────────────────────────────── */
+
+.an-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin: 18px 0 8px;
+}
+
+/* ── Списки тестов (общие для отчёта/диффа) ─────────────────────────────── */
+
+.an-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.an-list__item {
+  padding: 8px 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.an-list__item--fail {
+  border-left: 2px solid var(--c-err);
+}
+
+.an-list__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.an-list__title {
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.an-list__meta {
+  display: block;
+  margin-top: 2px;
+}
+
+.an-list__error {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--c-err);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+  opacity: 0.9;
+}
+
+.an-list__empty {
+  padding: 10px 0;
+}
+
+/* ── Дифф: 4-колоночная сетка ────────────────────────────────────────────── */
+
+.an-diff-lead {
+  margin: -4px 0 12px;
+}
+
+.an-golden-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.an-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.an-diff-col {
+  min-width: 0;
+}
+
+.an-diff-col__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.an-diff-col__head--err {
+  color: var(--c-err);
+}
+
+.an-diff-col__head--ok {
+  color: var(--c-ok);
+}
+
+.an-diff-col__head--warn {
+  color: var(--c-warn);
+}
+
+.an-diff-col__head--muted {
+  color: var(--text-muted);
+}
+
+.an-diff-col__count {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+/* ── Известные проблемы ──────────────────────────────────────────────────── */
+
+.an-issue-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px;
+  margin: 10px 0 4px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.an-issue-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.an-issue-form__reason {
+  flex: 1 1 220px;
+}
+
+.an-issue-list {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.an-issue-item {
+  padding: 12px 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--c-warn);
+  border-radius: 4px;
+}
+
+.an-issue-item--inactive {
+  opacity: 0.55;
+  border-left-color: var(--c-muted);
+}
+
+.an-issue-item__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.an-issue-item__testid {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.an-issue-item__status {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.an-issue-item__status--active {
+  color: var(--c-warn);
+}
+
+.an-issue-item__head .btn-sm {
+  margin-left: auto;
+}
+
+.an-issue-item__reason {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.an-issue-item__foot {
+  margin-top: 6px;
+}
+
+/* ── Печать/экспорт отчёта: убираем хром панели, оставляем сам отчёт ────── */
+
+@media print {
+  .hud-bar,
+  .sidebar,
+  .toast-host {
+    display: none !important;
+  }
+
+  .an-report {
+    box-shadow: none !important;
+  }
+
+  .an-print-btn {
+    display: none !important;
+  }
+}
+
+/* ── Адаптив ─────────────────────────────────────────────────────────────── */
+
+@media (max-width: 860px) {
+  .an-hero {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+  }
+
+  .an-hero__pct {
+    font-size: 42px;
+  }
+}
+
+@media (max-width: 640px) {
+  .an-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .an-field,
+  .an-field--wide {
+    min-width: 0;
+  }
+
+  .an-diff-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .an-issue-item__head .btn-sm {
+    margin-left: 0;
+  }
+}

@@ -6,14 +6,17 @@ import {
   createRun,
   getCustomScenario,
   getStepTemplates,
+  parseAccountKeyForRun,
   updateCustomScenario,
 } from "../api";
+import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
 import { InfoTip } from "../components/InfoTip";
 import { SkeletonRows } from "../components/Skeleton";
 import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
-import { useFetch, type Route } from "../hooks";
+import { useFetch, useSelectedAccount, type Route } from "../hooks";
+import "../styles/browser-state.css";
 import {
   describeDraftStep,
   emptyStepFor,
@@ -237,56 +240,62 @@ function TimelineStep({
       </div>
 
       <div className="wizard-tl__card">
-        <button
-          type="button"
-          className="wizard-tl__summary"
-          aria-expanded={open}
-          onClick={onToggle}
-        >
-          <span className="wizard-tl__glyph" aria-hidden="true">
-            {stepGlyph(step.type)}
-          </span>
-          <span className="wizard-tl__text">{describeDraftStep(step)}</span>
-          {invalid && (
-            <span
-              className="wizard-tl__flag"
-              title="в шаге есть незаполненные поля"
-            >
-              исправить
+        {/* Хедер шага: раньше ▲▼✕ (wizard-tl__ctrls) лежали абсолютным слоем
+            поверх summary и налезали на бейдж «исправить»/шеврон (баг из
+            скрина) — теперь summary и ctrls в одном флекс-ряду с зазором,
+            см. фикс в styles/browser-state.css. */}
+        <div className="wizard-tl__header">
+          <button
+            type="button"
+            className="wizard-tl__summary"
+            aria-expanded={open}
+            onClick={onToggle}
+          >
+            <span className="wizard-tl__glyph" aria-hidden="true">
+              {stepGlyph(step.type)}
             </span>
-          )}
-          <span className="wizard-tl__chev" aria-hidden="true">
-            {open ? "▾" : "▸"}
-          </span>
-        </button>
+            <span className="wizard-tl__text">{describeDraftStep(step)}</span>
+            {invalid && (
+              <span
+                className="wizard-tl__flag"
+                title="в шаге есть незаполненные поля"
+              >
+                исправить
+              </span>
+            )}
+            <span className="wizard-tl__chev" aria-hidden="true">
+              {open ? "▾" : "▸"}
+            </span>
+          </button>
 
-        <div className="wizard-tl__ctrls">
-          <button
-            type="button"
-            className="btn-sm"
-            disabled={index === 0}
-            title="Выше"
-            onClick={() => onMove(-1)}
-          >
-            ▲
-          </button>
-          <button
-            type="button"
-            className="btn-sm"
-            disabled={index === total - 1}
-            title="Ниже"
-            onClick={() => onMove(1)}
-          >
-            ▼
-          </button>
-          <button
-            type="button"
-            className="btn-sm btn-sm--danger"
-            title="Удалить шаг"
-            onClick={onRemove}
-          >
-            ✕
-          </button>
+          <div className="wizard-tl__ctrls">
+            <button
+              type="button"
+              className="btn-sm"
+              disabled={index === 0}
+              title="Выше"
+              onClick={() => onMove(-1)}
+            >
+              ▲
+            </button>
+            <button
+              type="button"
+              className="btn-sm"
+              disabled={index === total - 1}
+              title="Ниже"
+              onClick={() => onMove(1)}
+            >
+              ▼
+            </button>
+            <button
+              type="button"
+              className="btn-sm btn-sm--danger"
+              title="Удалить шаг"
+              onClick={onRemove}
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         {!open && invalid && <p className="wizard-tl__err-hint">{errors[0]}</p>}
@@ -379,6 +388,9 @@ export function CreateSection({
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [dryRunning, setDryRunning] = useState(false);
   const [dryRunLive, setDryRunLive] = useState(false);
+  // Аккаунт для dry-run проверки (без входа бот быстро упирается в гостевой
+  // лимит сообщений) — глобальный выбор, тот же, что на Дашборде/в Каталоге.
+  const [account] = useSelectedAccount();
 
   // ── Режим правки: подгрузка существующего сценария ──────────────────────────
   const [editLoading, setEditLoading] = useState(editId !== undefined);
@@ -565,11 +577,15 @@ export function CreateSection({
     if (savedId === null) return;
     setDryRunning(true);
     try {
+      const parsedAccount = parseAccountKeyForRun(account);
       const res = await createRun({
         env: "dev",
         scenarios: [savedId],
         actor: "panel",
         live: dryRunLive ? true : undefined,
+        ...(parsedAccount !== null
+          ? { accountId: parsedAccount.accountId, role: parsedAccount.role }
+          : {}),
       });
       pushSuccessToast(`Прогон #${res.seq} запущен — открываю деталку…`);
       navigate({ name: "run-detail", seq: res.seq });
@@ -626,6 +642,13 @@ export function CreateSection({
             <strong>custom</strong> — теперь виден в Каталоге с бейджем «СВОЙ» и
             запускается как обычный сценарий.
           </p>
+          <div className="mission-form__live-field">
+            <span className="field-label-row">
+              Под каким аккаунтом
+              <InfoTip text="Без входа бот быстро упирается в лимит гостевых сообщений — выбери сохранённый в «Аккаунтах» аккаунт, чтобы проверка прошла как задумано. Общий выбор для всей панели." />
+            </span>
+            <AccountPicker ariaLabel="Аккаунт для проверки" />
+          </div>
           <div className="mission-form__live-field">
             <span className="field-label-row">
               Режим проверки

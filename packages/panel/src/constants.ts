@@ -64,13 +64,13 @@ export function targetHost(env: string): string {
 /** Расшифровки окружений для селекта. */
 export const ENV_LABELS: Record<string, string> = {
   dev: "dev — тестовый стенд (безопасно)",
-  prod: "prod — боевой, только быстрая проверка",
+  prod: "prod — боевой, полный режим (как dev)",
   local: "local — локальный стек разработчика",
 };
 
 /** Предупреждение под селектом окружения — показывается, когда выбран рискованный env. */
 export const ENV_WARNINGS: Partial<Record<EnvName, string>> = {
-  prod: "⚠️ prod — только safe smoke! Полный/деструктивный прогон на проде не запускать.",
+  prod: "⚠️ prod — БОЕВОЙ стенд, полный режим (как dev): деструктив и трата кредитов разрешены. Запуск подтверждается вручную.",
 };
 
 /**
@@ -82,4 +82,15 @@ export const PLATFORM_OPTIONS: { value: string; label: string }[] = [
   { value: "webkit", label: "webkit (Safari)" },
   { value: "mobile-chrome", label: "mobile-chrome" },
   { value: "mobile-safari", label: "mobile-safari" },
+];
+
+/**
+ * Пресеты cron для конструктора расписаний (раздел «Расписания»).
+ * Заготовка-каркас: фича-агент дополнит/переиспользует по мере наполнения.
+ */
+export const SCHEDULE_PRESETS: { cron: string; label: string }[] = [
+  { cron: "0 6 * * *", label: "каждый день в 06:00" },
+  { cron: "0 */4 * * *", label: "каждые 4 часа" },
+  { cron: "0 8 * * 1-5", label: "по будням в 08:00" },
+  { cron: "0 0 * * 0", label: "еженедельно (вс в 00:00)" },
 ];
