@@ -86,6 +86,92 @@ test("StepsSchema: пустой массив шагов отклоняется",
   assert.equal(StepsSchema.safeParse([]).success, false);
 });
 
+test("StepSchema: select_model требует непустой model", () => {
+  assert.equal(
+    StepSchema.safeParse({ type: "select_model", model: "Pro" }).success,
+    true,
+  );
+  assert.equal(
+    StepSchema.safeParse({ type: "select_model", model: "" }).success,
+    false,
+  );
+  assert.equal(StepSchema.safeParse({ type: "select_model" }).success, false);
+});
+
+test("StepSchema: expect_download требует extension, minSize опционален и неотрицателен", () => {
+  assert.equal(
+    StepSchema.safeParse({ type: "expect_download", extension: ".xlsx" })
+      .success,
+    true,
+  );
+  assert.equal(
+    StepSchema.safeParse({
+      type: "expect_download",
+      extension: ".xlsx",
+      minSize: 100,
+    }).success,
+    true,
+  );
+  assert.equal(
+    StepSchema.safeParse({
+      type: "expect_download",
+      extension: ".xlsx",
+      minSize: -1,
+    }).success,
+    false,
+  );
+  assert.equal(
+    StepSchema.safeParse({ type: "expect_download" }).success,
+    false,
+  );
+});
+
+test("StepSchema: expect_single_window без параметров", () => {
+  assert.equal(
+    StepSchema.safeParse({ type: "expect_single_window" }).success,
+    true,
+  );
+});
+
+test("StepSchema: visual_check требует name, maxDiffRatio в 0..1", () => {
+  assert.equal(
+    StepSchema.safeParse({ type: "visual_check", name: "chat-empty" }).success,
+    true,
+  );
+  assert.equal(
+    StepSchema.safeParse({
+      type: "visual_check",
+      name: "chat-empty",
+      maxDiffRatio: 0.1,
+    }).success,
+    true,
+  );
+  assert.equal(
+    StepSchema.safeParse({
+      type: "visual_check",
+      name: "chat-empty",
+      maxDiffRatio: 1.5,
+    }).success,
+    false,
+  );
+  assert.equal(StepSchema.safeParse({ type: "visual_check" }).success, false);
+});
+
+test("StepSchema: expect_not_frozen ограничен 10 секундами, seconds опционален", () => {
+  assert.equal(
+    StepSchema.safeParse({ type: "expect_not_frozen" }).success,
+    true,
+  );
+  assert.equal(
+    StepSchema.safeParse({ type: "expect_not_frozen", seconds: 3 }).success,
+    true,
+  );
+  assert.equal(
+    StepSchema.safeParse({ type: "expect_not_frozen", seconds: 11 }).success,
+    false,
+  );
+});
+
 test("STEP_TEMPLATES: покрывают все type из StepSchema", () => {
   const templateTypes = new Set(STEP_TEMPLATES.map((t) => t.type));
   const knownTypes = [
@@ -98,6 +184,11 @@ test("STEP_TEMPLATES: покрывают все type из StepSchema", () => {
     "chat_ask",
     "chat_expect_reply",
     "wait",
+    "select_model",
+    "expect_download",
+    "expect_single_window",
+    "visual_check",
+    "expect_not_frozen",
   ];
   for (const t of knownTypes) assert.equal(templateTypes.has(t as never), true);
   assert.equal(templateTypes.size, knownTypes.length);
@@ -108,6 +199,26 @@ test("describeStep: даёт человекочитаемое описание",
   assert.match(
     describeStep({ type: "click", name: "Кнопка", selector: "#b" }),
     /click: Кнопка/,
+  );
+  assert.match(
+    describeStep({ type: "select_model", model: "Pro" }),
+    /select_model: Pro/,
+  );
+  assert.match(
+    describeStep({ type: "expect_download", extension: ".xlsx" }),
+    /expect_download.*\.xlsx/,
+  );
+  assert.match(
+    describeStep({ type: "expect_single_window" }),
+    /expect_single_window/,
+  );
+  assert.match(
+    describeStep({ type: "visual_check", name: "chat-empty" }),
+    /visual_check: chat-empty/,
+  );
+  assert.match(
+    describeStep({ type: "expect_not_frozen" }),
+    /expect_not_frozen: 2s/,
   );
 });
 

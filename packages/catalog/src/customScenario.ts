@@ -25,10 +25,10 @@ export const CustomScenarioInputSchema = z.object({
   steps: StepsSchema,
   /** Наборы, в которые входит сценарий. По умолчанию — только «custom». */
   suites: z.array(z.string().trim().min(1)).min(1).default(["custom"]),
-  /** Политика прогона по окружениям. Дефолт: dev='full', prod='safe'. */
+  /** Политика прогона по окружениям. Дефолт: dev='full', prod='full'. */
   envPolicy: z
     .record(EnvNameSchema, EnvActionSchema)
-    .default({ dev: "full", prod: "safe" }),
+    .default({ dev: "full", prod: "full" }),
 });
 
 /** Тип входа CRUD (после дефолтов). */

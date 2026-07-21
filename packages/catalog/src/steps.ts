@@ -97,6 +97,65 @@ export const WaitStepSchema = z.object({
   seconds: z.number().positive().max(10),
 });
 
+/**
+ * Шаг `select_model` — выбрать модель/агента в переключателе чата (например
+ * «Pro» или «Air»). `model` — видимое название опции в диалоге «Change chat
+ * agent» (см. `ModelSwitcher`); соответствие названия конкретному боту/агенту
+ * целиком на стороне фронта, шаг лишь передаёт текст.
+ */
+export const SelectModelStepSchema = z.object({
+  type: z.literal("select_model"),
+  model: nonEmpty,
+});
+
+/**
+ * Шаг `expect_download` — дождаться скачивания файла с расширением
+ * `extension` (например «.xlsx») и проверить, что он не пустой: размер
+ * строго больше `minSize` байт (по умолчанию 0). Шаг сам не кликает —
+ * ожидается, что скачивание запускает предыдущий шаг сценария (обычно
+ * `click`); см. исполнитель в `packages/e2e/src/templates/registry.ts`.
+ */
+export const ExpectDownloadStepSchema = z.object({
+  type: z.literal("expect_download"),
+  extension: nonEmpty,
+  minSize: z.number().int().nonnegative().optional(),
+});
+
+/**
+ * Шаг `expect_single_window` — проверить, что в контексте браузера открыта
+ * ровно одна страница/вкладка (не появилось незапланированного попапа/окна).
+ * Параметров нет.
+ */
+export const ExpectSingleWindowStepSchema = z.object({
+  type: z.literal("expect_single_window"),
+});
+
+/**
+ * Шаг `visual_check` — визуальная проверка страницы против эталона `name`.
+ * Сам эталон и сравнение (diff-ratio) считает control-plane — e2e-исполнитель
+ * только отправляет скриншот на его internal-эндпоинт. `maxDiffRatio` —
+ * допустимая доля отличающихся пикселей (0..1), по умолчанию 0.05.
+ */
+export const VisualCheckStepSchema = z.object({
+  type: z.literal("visual_check"),
+  name: nonEmpty,
+  maxDiffRatio: z.number().min(0).max(1).optional(),
+});
+
+/**
+ * Шаг `expect_not_frozen` — детект «зависшего» экрана: снимает два скриншота
+ * с паузой `seconds` (по умолчанию 2с) между ними и проверяет, что кадры
+ * различаются. ОГРАНИЧЕНИЕ: это грубая эвристика (побайтовое сравнение
+ * PNG-кадров целиком), а не семантическая проверка прогресса — применять
+ * шаг ТОЛЬКО там, где страница ДОЛЖНА быть активна (идёт генерация/стрим);
+ * на заведомо статичной странице шаг закономерно упадёт как «завис», хотя
+ * реального зависания нет.
+ */
+export const ExpectNotFrozenStepSchema = z.object({
+  type: z.literal("expect_not_frozen"),
+  seconds: z.number().positive().max(10).optional(),
+});
+
 /** Дискриминированное объединение допустимых шагов (без cross-field проверок). */
 const StepUnionSchema = z.discriminatedUnion("type", [
   OpenPageStepSchema,
@@ -108,6 +167,11 @@ const StepUnionSchema = z.discriminatedUnion("type", [
   ChatAskStepSchema,
   ChatExpectReplyStepSchema,
   WaitStepSchema,
+  SelectModelStepSchema,
+  ExpectDownloadStepSchema,
+  ExpectSingleWindowStepSchema,
+  VisualCheckStepSchema,
+  ExpectNotFrozenStepSchema,
 ]);
 
 /**
@@ -312,6 +376,76 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
       },
     ],
   },
+  {
+    type: "select_model",
+    description: "Выбрать модель/агента в переключателе чата.",
+    params: [
+      {
+        name: "model",
+        type: "string",
+        required: true,
+        description:
+          "Видимое название модели/агента, например «Pro» или «Air».",
+      },
+    ],
+  },
+  {
+    type: "expect_download",
+    description:
+      "Дождаться скачивания файла с заданным расширением и проверить, что он не пустой.",
+    params: [
+      {
+        name: "extension",
+        type: "string",
+        required: true,
+        description: "Ожидаемое расширение файла, например «.xlsx».",
+      },
+      {
+        name: "minSize",
+        type: "number",
+        required: false,
+        description: "Минимальный размер файла в байтах (по умолчанию > 0).",
+      },
+    ],
+  },
+  {
+    type: "expect_single_window",
+    description: "Проверить, что открыто ровно одно окно/вкладка страницы.",
+    params: [],
+  },
+  {
+    type: "visual_check",
+    description:
+      "Визуальная проверка страницы против эталона (сравнение — на control-plane).",
+    params: [
+      {
+        name: "name",
+        type: "string",
+        required: true,
+        description: "Имя эталона визуальной проверки.",
+      },
+      {
+        name: "maxDiffRatio",
+        type: "number",
+        required: false,
+        description:
+          "Допустимая доля отличающихся пикселей 0..1 (по умолчанию 0.05).",
+      },
+    ],
+  },
+  {
+    type: "expect_not_frozen",
+    description:
+      "Проверить, что экран не «завис»: два скриншота с паузой должны отличаться.",
+    params: [
+      {
+        name: "seconds",
+        type: "number",
+        required: false,
+        description: "Пауза между скриншотами в секундах (по умолчанию 2).",
+      },
+    ],
+  },
 ];
 
 /**
@@ -340,6 +474,16 @@ export function describeStep(step: Step): string {
       return "chat_expect_reply: непустой ответ ассистента";
     case "wait":
       return `wait: ${step.seconds}s`;
+    case "select_model":
+      return `select_model: ${step.model}`;
+    case "expect_download":
+      return `expect_download: файл «${step.extension}»`;
+    case "expect_single_window":
+      return "expect_single_window: ровно одно окно";
+    case "visual_check":
+      return `visual_check: ${step.name}`;
+    case "expect_not_frozen":
+      return `expect_not_frozen: ${step.seconds ?? 2}s`;
     default: {
       // Исчерпывающая проверка: при добавлении шага TS подсветит недостающий case.
       const exhaustive: never = step;
