@@ -1,27 +1,139 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import type { Store } from "../store/mongo.js";
 import type {
+  RunBrowserState,
   RunDoc,
   RunTestAttachment,
   RunTestResult,
   RunTrigger,
+  VaultRole,
 } from "../store/types.js";
 import type { LiveHub } from "../live/hub.js";
+import { Vault } from "../vault/vault.js";
+import {
+  accountLockKey,
+  browserStateEnv,
+  makeRunnerId,
+  pickClaimable,
+} from "./leases.js";
+import { materializeSession } from "./sessionMaterialize.js";
 import { log } from "../log.js";
 
+/** Активный (исполняемый прямо сейчас) прогон в пуле раннера. */
+interface ActiveRun {
+  /** _id прогона (строкой). */
+  runId: string;
+  /** Текущий child-процесс стадии (null между стадиями/до спавна). */
+  child: ChildProcess | null;
+  /** Флаг запрошенной остановки прогона (stop/shutdown). */
+  stopping: boolean;
+  /** Ключ лока аккаунта прогона (null — гость, лока нет). */
+  lockKey: string | null;
+}
+
 /**
- * Раннер прогонов: очередь в Mongo (конкурентность 1), спавн
- * `npx playwright test` child-process'ом, сбор JSON-результатов, ретенция.
+ * Собирает pid'ы ВСЕГО дерева процессов (включая rootPid) по /proc — снимок ДО
+ * отправки сигнала. Нужен потому, что playwright запускает браузер
+ * (chrome-headless-shell) в СВОЕЙ сессии (setsid): браузер выходит из группы
+ * процессов npx, поэтому kill по группе (`-pid`) его НЕ достаёт, а после гибели
+ * npx браузер осиротел бы (reparent к init) и висел бы (реально наблюдалось).
+ * Снимок ловит браузер, пока его предок ещё указывает на root. Linux-only —
+ * наш раннер живёт в linux/docker; на не-linux вернём хотя бы сам root.
+ *
+ * @param rootPid Корневой pid (дочерний процесс стадии — обёртка npx).
+ * @returns Список pid дерева (root + все потомки).
+ */
+function collectProcessTree(rootPid: number): number[] {
+  const childrenOf = new Map<number, number[]>();
+  let names: string[];
+  try {
+    names = readdirSync("/proc");
+  } catch {
+    return [rootPid];
+  }
+  for (const name of names) {
+    const pid = Number(name);
+    if (!Number.isInteger(pid)) continue;
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      // Поля stat: pid (comm) state ppid …; comm в скобках и может содержать
+      // пробелы/скобки — берём хвост после ПОСЛЕДНЕЙ ')'.
+      const afterComm = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      const ppid = Number(afterComm[1]);
+      const list = childrenOf.get(ppid);
+      if (list) list.push(pid);
+      else childrenOf.set(ppid, [pid]);
+    } catch {
+      // процесс исчез между readdir и read — пропускаем
+    }
+  }
+  const tree: number[] = [];
+  const seen = new Set<number>();
+  const stack = [rootPid];
+  while (stack.length > 0) {
+    const p = stack.pop()!;
+    if (seen.has(p)) continue;
+    seen.add(p);
+    tree.push(p);
+    for (const c of childrenOf.get(p) ?? []) stack.push(c);
+  }
+  return tree;
+}
+
+/**
+ * Шлёт сигнал всему дереву процессов стадии: и по группе (`-rootPid`, для членов
+ * группы npx), и адресно каждому pid снимка (ловит браузер, ушедший в свою
+ * сессию). Так остановка не оставляет осиротевших playwright/браузеров. ESRCH
+ * (процесс уже мёртв) — глотаем. Целится ТОЛЬКО в дерево стадии: control —
+ * родитель (не потомок) и в другой группе, поэтому не задевается.
+ *
+ * @param rootPid Корневой pid стадии (для kill по группе).
+ * @param treePids Снимок pid дерева (см. {@link collectProcessTree}).
+ * @param signal Сигнал (SIGTERM — мягко, SIGKILL — добить).
+ */
+function signalProcessTree(
+  rootPid: number,
+  treePids: readonly number[],
+  signal: NodeJS.Signals,
+): void {
+  try {
+    process.kill(-rootPid, signal);
+  } catch {
+    /* группы нет/уже мертва */
+  }
+  for (const p of treePids) {
+    try {
+      process.kill(p, signal);
+    } catch {
+      /* уже завершён */
+    }
+  }
+}
+
+/**
+ * Раннер прогонов: очередь в Mongo, спавн `npx playwright test`
+ * child-process'ом, сбор JSON-результатов, ретенция.
+ *
+ * Параллельность: до `maxConcurrentRuns` прогонов одновременно (пул активных
+ * прогонов, keyed по seq). Claim через findOneAndUpdate атомарен; повторный
+ * запуск одного аккаунта (env+role+accountId) защищён in-process локом (см.
+ * {@link accountLockKey}) — гостевые прогоны параллелятся свободно.
  *
  * Suite → аргументы Playwright: known-суиты мапятся на grep по тегам/каталогам;
  * произвольное значение трактуется как путь/grep-паттерн.
  */
 export class Runner {
-  private current: ChildProcess | null = null;
-  private currentRunId: string | null = null;
-  private stopping = false;
+  /** Активные прогоны пула, keyed по seq. */
+  private readonly active = new Map<number, ActiveRun>();
+  /** Идентификатор инстанса раннера (аренда прогонов). */
+  private readonly runnerId = makeRunnerId();
+  /** Максимум одновременных прогонов (>=1). */
+  private readonly maxConcurrent: number;
+  /** Ленивый фолбэк-vault (если opts.vault не прокинут); null — недоступен. */
+  private vaultFallback: Vault | null | undefined;
   private loopTimer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -38,8 +150,24 @@ export class Runner {
       internalSecret?: string;
       /** Реестр живых кадров (CDP screencast) — для завершения live-сессий. */
       hub?: LiveHub;
+      /** Максимум одновременных прогонов; фолбэк — env QA_MAX_CONCURRENT_RUNS. */
+      maxConcurrentRuns?: number;
+      /** Vault для сессий/аккаунтов прогона; фолбэк — env QA_VAULT_KEY. */
+      vault?: Vault;
+      /**
+       * Колбэк после записи финального статуса прогона (для вебхуков и т.п.).
+       * Вызывается безопасно: ошибки колбэка логируются warn, прогон не валят.
+       */
+      onRunFinished?: (run: RunDoc) => void | Promise<void>;
     },
-  ) {}
+  ) {
+    // maxConcurrent: opts приоритетнее env-фолбэка; минимум 1 (некорректные
+    // значения нормализуем к 1, чтобы раннер всегда мог что-то исполнять).
+    const raw =
+      this.opts.maxConcurrentRuns ??
+      Number(process.env.QA_MAX_CONCURRENT_RUNS ?? "1");
+    this.maxConcurrent = Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1;
+  }
 
   /**
    * Выбирает storageState для прогона кастомных сценариев конструктора.
@@ -100,6 +228,12 @@ export class Runner {
     trigger: RunTrigger;
     /** Живой прогон (CDP screencast) — см. RunDoc.live. */
     live?: boolean;
+    /** Аккаунт vault, под которым гнать прогон (см. RunDoc.accountId). */
+    accountId?: string;
+    /** Роль выбранного аккаунта (user|admin). */
+    accountRole?: VaultRole;
+    /** Состояние браузера прогона (сброс кук/кэша, подмена ua/локали и т.п.). */
+    browserState?: RunBrowserState;
   }): Promise<RunDoc> {
     const scenarios = input.scenarios?.filter((s) => s.trim() !== "");
     const doc: RunDoc = {
@@ -112,6 +246,9 @@ export class Runner {
       createdAt: new Date(),
       ...(scenarios && scenarios.length > 0 ? { scenarios } : {}),
       ...(typeof input.live === "boolean" ? { live: input.live } : {}),
+      ...(input.accountId ? { accountId: input.accountId } : {}),
+      ...(input.accountRole ? { accountRole: input.accountRole } : {}),
+      ...(input.browserState ? { browserState: input.browserState } : {}),
     };
     const res = await this.store.runs.insertOne(doc);
     doc._id = res.insertedId;
@@ -125,13 +262,21 @@ export class Runner {
     return doc;
   }
 
-  /** Запускает фоновый цикл обработки очереди. */
+  /**
+   * Запускает фоновый цикл обработки очереди. На каждом тике доклеймивает
+   * прогоны, пока активных меньше {@link maxConcurrent} и в очереди есть
+   * подходящие (свободный аккаунт) — исполнение каждого идёт асинхронно, тик их
+   * не дожидается.
+   */
   start(pollMs = 3000): void {
     const tick = async (): Promise<void> => {
-      if (!this.current) {
-        await this.claimAndRun().catch((err) =>
-          log.error("runner tick failed", { err: String(err) }),
-        );
+      try {
+        while (this.active.size < this.maxConcurrent) {
+          const claimed = await this.claimAndRun();
+          if (!claimed) break; // очередь пуста или все аккаунты заняты
+        }
+      } catch (err) {
+        log.error("runner tick failed", { err: String(err) });
       }
       this.loopTimer = setTimeout(tick, pollMs);
     };
@@ -140,272 +285,549 @@ export class Runner {
 
   async shutdown(): Promise<void> {
     if (this.loopTimer) clearTimeout(this.loopTimer);
-    if (this.current) this.current.kill("SIGTERM");
+    for (const a of this.active.values()) {
+      a.stopping = true;
+      const pid = a.child?.pid;
+      if (pid !== undefined) {
+        signalProcessTree(pid, collectProcessTree(pid), "SIGTERM");
+      }
+    }
   }
 
-  /** Останавливает текущий прогон (по seq). Возвращает true, если остановлен. */
+  /**
+   * Останавливает активный прогон (по seq). Возвращает true, если прогон был в
+   * пуле (сигнал отправлен), false — если такого активного прогона нет.
+   *
+   * Сигнал шлётся ВСЕМУ дереву процессов стадии (см. {@link signalProcessTree}),
+   * включая браузер, ушедший в свою сессию (setsid) — иначе он осиротел бы и
+   * висел. Снимок дерева берём ДО SIGTERM. Если через 5 c что-то из снимка
+   * выжило (playwright/браузер проигнорировали SIGTERM) — добиваем тем же
+   * снимком SIGKILL. Отправка мёртвому pid (ESRCH) безвредна.
+   */
   async stop(seq: number): Promise<boolean> {
-    const run = await this.store.runs.findOne({ seq });
-    if (!run || !this.currentRunId || String(run._id) !== this.currentRunId)
-      return false;
-    this.stopping = true;
-    this.current?.kill("SIGTERM");
+    const active = this.active.get(seq);
+    if (!active) return false;
+    active.stopping = true;
+    const pid = active.child?.pid;
+    if (pid !== undefined) {
+      const tree = collectProcessTree(pid);
+      signalProcessTree(pid, tree, "SIGTERM");
+      const timer = setTimeout(
+        () => signalProcessTree(pid, tree, "SIGKILL"),
+        5000,
+      );
+      timer.unref();
+    }
     return true;
   }
 
-  /** Забирает один прогон из очереди и исполняет его. */
-  private async claimAndRun(): Promise<void> {
+  /**
+   * Сбрасывает «осиротевшие» running-прогоны прошлого процесса в status:"error".
+   *
+   * После жёсткого рестарта (SIGKILL/краш) в БД остаются прогоны со
+   * status:"running", которых уже никто не исполняет — «зомби». Вызывать ОДИН
+   * раз при старте, ДО {@link start} (пул `this.active` ещё пуст, поэтому все
+   * running гарантированно осиротевшие). Это освобождает место в пуле и лок
+   * аккаунта, иначе прогон завис бы running навсегда.
+   *
+   * По умолчанию (1 инстанс) безопасно сбрасывать ВСЕ running. Для мультиинстанса
+   * (если появится) фильтр стоит сузить по своему runnerId / устаревшему
+   * heartbeatAt, чтобы не трогать живые прогоны соседнего инстанса.
+   */
+  async reclaimStale(): Promise<void> {
+    const now = new Date();
+    const res = await this.store.runs.updateMany(
+      { status: "running" },
+      {
+        $set: {
+          status: "error",
+          finishedAt: now,
+          errorMessage: "прервано рестартом control-plane",
+        },
+      },
+    );
+    if (res.modifiedCount > 0) {
+      log.warn("reclaimed stale running runs on start", {
+        count: res.modifiedCount,
+      });
+    }
+  }
+
+  /** Vault для сессий: opts.vault приоритетнее, иначе ленивый фолбэк из env. */
+  private resolveVault(): Vault | null {
+    if (this.opts.vault) return this.opts.vault;
+    if (this.vaultFallback === undefined) {
+      try {
+        this.vaultFallback = new Vault(
+          this.store,
+          process.env.QA_VAULT_KEY ?? "",
+        );
+      } catch (err) {
+        // Невалидный ключ — фолбэк недоступен (прогон пойдёт с диска/гостя).
+        log.warn("vault fallback init failed", { err: String(err) });
+        this.vaultFallback = null;
+      }
+    }
+    return this.vaultFallback;
+  }
+
+  /**
+   * Резолвит storageState прогона: если задан аккаунт (accountId/accountRole) и
+   * в vault есть валидная сессия — материализует её во временный файл ВНЕ
+   * каталога артефактов (используется и для web-auth-стадий как
+   * QA_AUTH_STORAGE_STATE, и для custom-стадии как QA_CUSTOM_STORAGE_STATE).
+   * Иначе — фолбэк на диск (.auth/user.json → guest) как раньше.
+   *
+   * Выбор аккаунта — реальный: email берётся из `run.accountId` (accountId =
+   * email аккаунта) и прокидывается в vault, чтобы поднялась сессия ИМЕННО
+   * выбранного аккаунта, а не последняя по env+role среди всех.
+   *
+   * @param run Прогон (env + опциональные accountId/accountRole).
+   * @returns Пути storageState + очистка + флаг authed/источник (для лога).
+   */
+  private async resolveSessionState(run: RunDoc): Promise<{
+    /** Путь для QA_AUTH_STORAGE_STATE (только для vault-сессии; иначе null). */
+    authStoragePath: string | null;
+    /** Путь для QA_CUSTOM_STORAGE_STATE (vault-сессия или диск/гость). */
+    customStoragePath: string;
+    /** Очистка временного файла vault-сессии (null, если файла нет). */
+    cleanup: (() => Promise<void>) | null;
+    authed: boolean;
+    source: "vault" | "disk" | "guest";
+  }> {
+    if (run.accountId || run.accountRole) {
+      const vault = this.resolveVault();
+      const role: VaultRole = run.accountRole ?? "user";
+      if (vault) {
+        try {
+          // accountId = email выбранного аккаунта: прокидываем в vault, чтобы
+          // поднять сессию именно его (а не последнюю по env+role).
+          const session = await materializeSession(
+            vault,
+            run.env,
+            role,
+            run.accountId,
+          );
+          if (session) {
+            log.info("run session resolved", {
+              seq: run.seq,
+              source: "vault",
+              role,
+              authed: true,
+            });
+            return {
+              authStoragePath: session.path,
+              customStoragePath: session.path,
+              cleanup: session.cleanup,
+              authed: true,
+              source: "vault",
+            };
+          }
+        } catch (err) {
+          log.warn("vault session lookup failed — фолбэк на диск", {
+            seq: run.seq,
+            err: String(err),
+          });
+        }
+      }
+    }
+    // Фолбэк: захваченная сессия с диска (.auth/user.json) → гость.
+    const disk = await this.resolveCustomStorageState();
+    log.info("run session resolved", {
+      seq: run.seq,
+      source: disk.authed ? "disk" : "guest",
+      authed: disk.authed,
+    });
+    return {
+      authStoragePath: null,
+      customStoragePath: disk.path,
+      cleanup: null,
+      authed: disk.authed,
+      source: disk.authed ? "disk" : "guest",
+    };
+  }
+
+  /**
+   * Завершающие действия прогона (после записи финального статуса): закрытие
+   * live-сессии, безопасный вызов onRunFinished и ретенция. Вызывается ровно
+   * один раз на прогон (из finally executeRun); все шаги защищены от исключений.
+   *
+   * @param seq Номер завершённого прогона.
+   */
+  private async finishRun(seq: number): Promise<void> {
+    // Прогон покинул running — закрываем live-SSE (если был).
+    this.opts.hub?.end(seq);
+    if (this.opts.onRunFinished) {
+      try {
+        const run = await this.store.runs.findOne({ seq });
+        if (run) await this.opts.onRunFinished(run);
+      } catch (err) {
+        log.warn("onRunFinished callback failed", { seq, err: String(err) });
+      }
+    }
+    await this.applyRetention().catch((err) =>
+      log.warn("retention failed", { err: String(err) }),
+    );
+  }
+
+  /**
+   * Пробует заклеймить один прогон из очереди и запустить его исполнение
+   * (асинхронно, НЕ дожидаясь завершения). Возвращает true, если прогон
+   * заклеймлен и запущен; false — если клеймить нечего (очередь пуста, все
+   * подходящие прогоны заняты локом аккаунта или перехвачены другим инстансом).
+   *
+   * Порядок: собираем занятые ключи аккаунтов активных прогонов → берём из
+   * очереди кандидатов (FIFO) первый со свободным аккаунтом → атомарно клеймим
+   * ИМЕННО его по _id (несколько инстансов не заберут один документ). При
+   * проигрыше гонки возвращаем false (следующий тик попробует снова).
+   */
+  private async claimAndRun(): Promise<boolean> {
+    // Занятые аккаунты активных прогонов (in-process лок): гость (null) не в счёт.
+    const lockedKeys = new Set<string>();
+    for (const a of this.active.values()) {
+      if (a.lockKey !== null) lockedKeys.add(a.lockKey);
+    }
+    // Кандидаты очереди FIFO; выбираем первый со свободным аккаунтом.
+    const candidates = await this.store.runs
+      .find({ status: "queued" })
+      .sort({ createdAt: 1 })
+      .toArray();
+    const target = pickClaimable(candidates, lockedKeys);
+    if (!target) return false;
+
+    const now = new Date();
+    // Атомарный claim КОНКРЕТНОГО документа (гарда по _id + status:"queued") —
+    // при гонке двух инстансов победит один, второй получит null.
     const claimed = await this.store.runs.findOneAndUpdate(
-      { status: "queued" },
+      { _id: target._id, status: "queued" },
       {
         $set: {
           status: "running",
-          startedAt: new Date(),
+          startedAt: now,
+          runnerId: this.runnerId,
+          leasedAt: now,
+          heartbeatAt: now,
           // Обнуляем live-прогресс и инкрементальный perTest на старте прогона:
           // события репортера наполнят их заново, финальный парс JSON заменит.
           progress: { current: null, done: 0, total: 0 },
           perTest: [],
         },
       },
-      { sort: { createdAt: 1 }, returnDocument: "after" },
+      { returnDocument: "after" },
     );
-    if (!claimed) return;
+    if (!claimed) return false; // документ перехватил другой инстанс — не гонимся
 
-    const runId = String(claimed._id);
-    this.currentRunId = runId;
-    this.stopping = false;
+    this.active.set(claimed.seq, {
+      runId: String(claimed._id),
+      child: null,
+      stopping: false,
+      lockKey: accountLockKey(claimed),
+    });
+    // Live-прогон: открываем live-сессию в реестре кадров СРАЗУ после клейма —
+    // как только статус атомарно стал "running". Раньше begin() звался поздно
+    // (в executeRun, после резолва каталога/vault/стадий), и в этом окне
+    // подписка панели на GET /runs/:seq/live возвращала "inactive" (см.
+    // live/hub.ts) — экран навсегда застревал на «загрузке» (cold-start).
+    // begin идемпотентен и вызывается ровно здесь (единственный call для live).
+    if (claimed.live === true) this.opts.hub?.begin(claimed.seq);
+    // Исполнение — асинхронно; тик не блокируется на прогоне (пул параллелит).
+    void this.executeRun(claimed);
+    return true;
+  }
 
-    const artifacts = resolve(this.opts.artifactsDir, `run-${claimed.seq}`);
-    await mkdir(artifacts, { recursive: true });
+  /**
+   * Исполняет заклеймленный прогон: резолвит стадии, спавнит playwright по
+   * стадиям, пишет финальный статус. По завершении (в т.ч. при ошибке) чистит
+   * временный storageState, снимает прогон с пула (освобождая лок аккаунта) и
+   * вызывает завершающие действия (см. {@link finishRun}).
+   *
+   * @param claimed Заклеймленный прогон (status=running).
+   */
+  private async executeRun(claimed: RunDoc): Promise<void> {
+    const seq = claimed.seq;
+    const active = this.active.get(seq);
+    const artifacts = resolve(this.opts.artifactsDir, `run-${seq}`);
+    let cleanupSession: (() => Promise<void>) | null = null;
+    try {
+      await mkdir(artifacts, { recursive: true });
 
-    // Стадии: авторизованные спеки делят один аккаунт и НЕ параллелятся между
-    // собой (workers=1), гостевые проекты — параллельно, но щадяще для стенда
-    // (workers=4). --retries=1 впитывает сетевые флаки живого стенда.
-    //
-    // Приоритет — явный список сценариев (scenarios): резолвим его в файлы;
-    // иначе — обычная суита.
-    const catalog = await this.readCatalog();
-    let stages: RunStage[];
-    let unknownIds: string[] = [];
-    if (claimed.scenarios && claimed.scenarios.length > 0) {
-      const resolved = scenarioStages(claimed.scenarios, catalog);
-      stages = resolved.stages;
-      unknownIds = resolved.unknownIds;
-      // Кастомные сценарии: выгружаем из Mongo во временный файл и добавляем
-      // стадию с generic-спекой (workers=1 — щадяще для chat-шагов гостя).
-      if (resolved.customIds.length > 0) {
-        const found = await this.store.customScenarios
-          .find({ id: { $in: resolved.customIds }, archived: false })
-          .toArray();
-        const foundIds = new Set(found.map((c) => c.id));
-        for (const id of resolved.customIds) {
-          if (!foundIds.has(id)) unknownIds.push(id);
+      // storageState прогона: vault-сессия (мульти-аккаунт) или диск/гость.
+      // Vault-сессия материализуется во временный файл ВНЕ artifacts (её не
+      // должна раздавать статика /artifacts), см. resolveSessionState.
+      const session = await this.resolveSessionState(claimed);
+      cleanupSession = session.cleanup;
+
+      // Стадии: авторизованные спеки делят один аккаунт и НЕ параллелятся между
+      // собой (workers=1), гостевые проекты — параллельно, но щадяще для стенда
+      // (workers=4). --retries=1 впитывает сетевые флаки живого стенда.
+      //
+      // Приоритет — явный список сценариев (scenarios): резолвим его в файлы;
+      // иначе — обычная суита.
+      const catalog = await this.readCatalog();
+      let stages: RunStage[];
+      let unknownIds: string[] = [];
+      if (claimed.scenarios && claimed.scenarios.length > 0) {
+        const resolved = scenarioStages(claimed.scenarios, catalog);
+        stages = resolved.stages;
+        unknownIds = resolved.unknownIds;
+        // Кастомные сценарии: выгружаем из Mongo во временный файл и добавляем
+        // стадию с generic-спекой (workers=1 — щадяще для chat-шагов).
+        if (resolved.customIds.length > 0) {
+          const found = await this.store.customScenarios
+            .find({ id: { $in: resolved.customIds }, archived: false })
+            .toArray();
+          const foundIds = new Set(found.map((c) => c.id));
+          for (const id of resolved.customIds) {
+            if (!foundIds.has(id)) unknownIds.push(id);
+          }
+          if (found.length > 0) {
+            const file = join(artifacts, "custom-scenarios.json");
+            await writeFile(
+              file,
+              JSON.stringify(
+                found.map((c) => ({
+                  id: c.id,
+                  title: c.title,
+                  steps: c.steps,
+                })),
+                null,
+                2,
+              ),
+              "utf8",
+            );
+            // Кастомные сценарии конструктора гоняем под авторизованной сессией
+            // (vault-аккаунт или захваченная с диска), иначе бот упирается в
+            // дневной лимит гостя. Источник storageState — resolveSessionState.
+            stages.push(buildCustomStage(file, session.customStoragePath));
+            log.info("custom scenarios resolved", {
+              seq,
+              count: found.length,
+              authed: session.authed,
+              source: session.source,
+            });
+          }
         }
-        if (found.length > 0) {
-          const file = join(artifacts, "custom-scenarios.json");
-          await writeFile(
-            file,
-            JSON.stringify(
-              found.map((c) => ({ id: c.id, title: c.title, steps: c.steps })),
-              null,
-              2,
-            ),
-            "utf8",
+        if (unknownIds.length > 0) {
+          log.warn("run has unresolved scenarios", { seq, unknownIds });
+        }
+        // Ни одного валидного файла — завершаем прогон ошибкой, не спавним ничего.
+        if (stages.length === 0) {
+          const msg = `не удалось резолвить ни одного сценария (неизвестные/ручные: ${unknownIds.join(", ")})`;
+          await this.store.runs.updateOne(
+            { _id: claimed._id },
+            {
+              $set: {
+                status: "error",
+                finishedAt: new Date(),
+                stats: { passed: 0, failed: 0, skipped: 0, flaky: 0 },
+                errorMessage: msg,
+              },
+            },
           );
-          // Кастомные сценарии конструктора гоняем под захваченной
-          // авторизованной сессией (проект custom-auth), иначе бот упирается в
-          // дневной лимит гостя и не отвечает. Если сессии нет — фолбэк на
-          // гостя (см. resolveCustomStorageState / buildCustomStage).
-          const storage = await this.resolveCustomStorageState();
-          stages.push(buildCustomStage(file, storage.path));
-          log.info("custom scenarios resolved", {
-            seq: claimed.seq,
-            count: found.length,
-            authed: storage.authed,
+          log.error("run finished with no runnable scenarios", {
+            seq,
+            unknownIds,
           });
+          return; // finally почистит сессию/пул и вызовет finishRun
         }
+      } else {
+        stages = suiteStages(claimed.suite, catalog);
       }
-      if (unknownIds.length > 0) {
-        log.warn("run has unresolved scenarios", {
-          seq: claimed.seq,
-          unknownIds,
+
+      // Live-прогон (CDP screencast, вариант A): одна наблюдаемая сессия —
+      // без дробления на параллельные guest/auth стадии, workers=1.
+      if (claimed.live === true) {
+        // live-сессия в реестре кадров уже начата в claimAndRun сразу после
+        // клейма (см. там hub.begin) — здесь только схлопываем стадии.
+        stages = [collapseToLiveStage(stages)];
+      }
+
+      // Общие для всех стадий env прогона: состояние браузера (QA_BROWSER_*) и
+      // путь к vault-сессии (QA_AUTH_STORAGE_STATE — для проекта web-auth).
+      const runEnv: Record<string, string> = {
+        ...browserStateEnv(claimed.browserState),
+        ...(session.authStoragePath
+          ? { QA_AUTH_STORAGE_STATE: session.authStoragePath }
+          : {}),
+      };
+
+      let tail = "";
+      let anyExitNonZero = false;
+      const allPerTest: RunTestResult[] = [];
+
+      for (let i = 0; i < stages.length && !(active?.stopping ?? false); i++) {
+        const stage = stages[i]!;
+        // Heartbeat на старте каждой стадии: отмечает, что прогон жив (для
+        // детекта зависших аренд/мультиинстанса; при 1 инстансе — доп. страховка,
+        // reclaimStale и так сбросит running при рестарте). Не валим прогон, если
+        // запись heartbeat не удалась.
+        await this.store.runs
+          .updateOne(
+            { _id: claimed._id },
+            { $set: { heartbeatAt: new Date() } },
+          )
+          .catch(() => {});
+        const jsonOut = join(artifacts, `results-${i + 1}.json`);
+        const htmlDir = join(
+          artifacts,
+          i === 0 ? "html-report" : `html-report-${i + 1}`,
+        );
+        // Каждая стадия пишет медиа-артефакты (видео/скрин/trace) в свой output под
+        // каталогом прогона — тогда они раздаются статикой /artifacts и не стираются
+        // очисткой output соседней стадии.
+        const outputDir = join(artifacts, `test-results-${i + 1}`);
+        const args = [
+          "playwright",
+          "test",
+          ...stage.args,
+          `--workers=${stage.workers}`,
+          "--retries=1",
+          `--output=${outputDir}`,
+          // controlReporter шлёт live-события прогресса в control-plane
+          // (fire-and-forget; активен только при непустом QA_CONTROL_URL).
+          "--reporter=json,html,./src/reporters/controlReporter.ts",
+        ];
+        const env: NodeJS.ProcessEnv = {
+          ...process.env,
+          ...(stage.env ?? {}),
+          // runEnv (браузер/сессия) поверх stage.env, но НИЖЕ служебных QA_* —
+          // QA_CUSTOM_STORAGE_STATE из stage.env уже задан vault-путём, не трём.
+          ...runEnv,
+          QA_ENV: claimed.env,
+          QA_PLATFORMS: claimed.platforms || "",
+          QA_RUN_SEQ: String(seq),
+          // Адрес control-plane и секрет для controlReporter (см. reporters/).
+          QA_CONTROL_URL: this.opts.controlPort
+            ? `http://127.0.0.1:${this.opts.controlPort}`
+            : "",
+          QA_INTERNAL_SECRET: this.opts.internalSecret ?? "",
+          PLAYWRIGHT_JSON_OUTPUT_NAME: jsonOut,
+          PLAYWRIGHT_HTML_REPORT: htmlDir,
+          PLAYWRIGHT_HTML_OPEN: "never",
+          PW_TEST_REPORTER: "",
+          // Признак live-режима для теста/фикстур (см. QA-контракт): включает
+          // отправку кадров CDP screencast в control-plane.
+          ...(claimed.live === true ? { QA_LIVE: "1" } : {}),
+        };
+
+        log.info("run stage started", {
+          seq,
+          stage: `${i + 1}/${stages.length}`,
+          args: args.join(" "),
         });
+        const child = spawn("npx", args, {
+          cwd: resolve(this.opts.e2eDir),
+          env,
+          stdio: ["ignore", "pipe", "pipe"],
+          // Своя группа процессов: остановка шлёт сигнал ВСЕЙ группе
+          // (npx + playwright + воркеры + браузер) через killStageTree,
+          // иначе SIGTERM ушёл бы только в npx и не дошёл бы до playwright.
+          detached: true,
+        });
+        if (active) active.child = child;
+        const keepTail = (chunk: Buffer): void => {
+          tail = (tail + chunk.toString()).slice(-8000);
+        };
+        child.stdout?.on("data", keepTail);
+        child.stderr?.on("data", keepTail);
+
+        const exitCode: number = await new Promise((resolveExit) => {
+          child.on("close", (code) => resolveExit(code ?? -1));
+        });
+        if (active) active.child = null;
+        if (exitCode !== 0) anyExitNonZero = true;
+
+        const parsed = await parseResults(
+          jsonOut,
+          resolve(this.opts.artifactsDir),
+        );
+        allPerTest.push(...parsed.perTest);
       }
-      // Ни одного валидного файла — завершаем прогон ошибкой, не спавним ничего.
-      if (stages.length === 0) {
-        const msg = `не удалось резолвить ни одного сценария (неизвестные/ручные: ${unknownIds.join(", ")})`;
-        this.currentRunId = null;
-        await this.store.runs.updateOne(
-          { _id: claimed._id },
+
+      // Итоговые статы — суммой по всем стадиям (по perTest, не по сырым stats).
+      const stats =
+        allPerTest.length > 0
+          ? {
+              passed: allPerTest.filter((t) => t.status === "passed").length,
+              failed: allPerTest.filter((t) => t.status === "failed").length,
+              skipped: allPerTest.filter((t) => t.status === "skipped").length,
+              flaky: allPerTest.filter((t) => t.status === "flaky").length,
+            }
+          : null;
+      const perTest = allPerTest;
+      const stopping = active?.stopping ?? false;
+      const status: RunDoc["status"] = stopping
+        ? "stopped"
+        : stats
+          ? stats.failed > 0
+            ? "failed"
+            : "passed"
+          : anyExitNonZero
+            ? "error"
+            : "passed";
+
+      // Сообщение об ошибке/предупреждении: неизвестные сценарии отмечаем даже при
+      // успехе (прогон не падает, если остался хоть один валидный файл).
+      const unknownNote =
+        unknownIds.length > 0
+          ? `неизвестные/ручные сценарии пропущены: ${unknownIds.join(", ")}`
+          : "";
+      const errorMessage =
+        status === "error"
+          ? [unknownNote, tail.slice(-2000)].filter(Boolean).join("\n")
+          : unknownNote;
+
+      await this.store.runs.updateOne(
+        { _id: claimed._id },
+        {
+          $set: {
+            status,
+            finishedAt: new Date(),
+            stats: stats ?? { passed: 0, failed: 0, skipped: 0, flaky: 0 },
+            // Финальный парс JSON-репорта — источник истины: заменяет
+            // инкрементальный perTest целиком (снимает дубли от ретраев).
+            perTest: perTest.slice(0, 500),
+            "progress.current": null,
+            artifactsPath: artifacts,
+            ...(errorMessage ? { errorMessage } : {}),
+          },
+        },
+      );
+      log.info("run finished", {
+        seq,
+        status,
+        anyExitNonZero,
+        unknownIds: unknownIds.length,
+      });
+    } catch (err) {
+      // Непредвиденный сбой исполнения — помечаем прогон ошибкой (если ещё
+      // running) и НЕ валим цикл раннера (остальные прогоны пула живут).
+      log.error("run execution failed", { seq, err: String(err) });
+      await this.store.runs
+        .updateOne(
+          { _id: claimed._id, status: "running" },
           {
             $set: {
               status: "error",
               finishedAt: new Date(),
               stats: { passed: 0, failed: 0, skipped: 0, flaky: 0 },
-              errorMessage: msg,
+              errorMessage: String(err).slice(0, 2000),
             },
           },
+        )
+        .catch(() => {});
+    } finally {
+      // Тщательная очистка временного storageState vault-сессии (в т.ч. при
+      // ошибке), снятие прогона с пула (освобождает лок аккаунта) и общие
+      // завершающие действия (live-end, onRunFinished, ретенция) — ровно раз.
+      if (cleanupSession) {
+        await cleanupSession().catch((e) =>
+          log.warn("session cleanup failed", { seq, err: String(e) }),
         );
-        log.error("run finished with no runnable scenarios", {
-          seq: claimed.seq,
-          unknownIds,
-        });
-        this.opts.hub?.end(claimed.seq);
-        return;
       }
-    } else {
-      stages = suiteStages(claimed.suite, catalog);
+      this.active.delete(seq);
+      await this.finishRun(seq);
     }
-
-    // Live-прогон (CDP screencast, вариант A): одна наблюдаемая сессия —
-    // без дробления на параллельные guest/auth стадии, workers=1.
-    if (claimed.live === true) {
-      stages = [collapseToLiveStage(stages)];
-      // Явное начало live-сессии в реестре кадров (см. begin() в
-      // live/hub.ts) — ДО этого publishFrame/subscribe для seq игнорируются
-      // хабом, чтобы не плодить «зомби»-записи на не-live/незапущенные seq.
-      this.opts.hub?.begin(claimed.seq);
-    }
-
-    let tail = "";
-    let anyExitNonZero = false;
-    const allPerTest: RunTestResult[] = [];
-
-    for (let i = 0; i < stages.length && !this.stopping; i++) {
-      const stage = stages[i]!;
-      const jsonOut = join(artifacts, `results-${i + 1}.json`);
-      const htmlDir = join(
-        artifacts,
-        i === 0 ? "html-report" : `html-report-${i + 1}`,
-      );
-      // Каждая стадия пишет медиа-артефакты (видео/скрин/trace) в свой output под
-      // каталогом прогона — тогда они раздаются статикой /artifacts и не стираются
-      // очисткой output соседней стадии.
-      const outputDir = join(artifacts, `test-results-${i + 1}`);
-      const args = [
-        "playwright",
-        "test",
-        ...stage.args,
-        `--workers=${stage.workers}`,
-        "--retries=1",
-        `--output=${outputDir}`,
-        // controlReporter шлёт live-события прогресса в control-plane
-        // (fire-and-forget; активен только при непустом QA_CONTROL_URL).
-        "--reporter=json,html,./src/reporters/controlReporter.ts",
-      ];
-      const env: NodeJS.ProcessEnv = {
-        ...process.env,
-        ...(stage.env ?? {}),
-        QA_ENV: claimed.env,
-        QA_PLATFORMS: claimed.platforms || "",
-        QA_RUN_SEQ: String(claimed.seq),
-        // Адрес control-plane и секрет для controlReporter (см. reporters/).
-        QA_CONTROL_URL: this.opts.controlPort
-          ? `http://127.0.0.1:${this.opts.controlPort}`
-          : "",
-        QA_INTERNAL_SECRET: this.opts.internalSecret ?? "",
-        PLAYWRIGHT_JSON_OUTPUT_NAME: jsonOut,
-        PLAYWRIGHT_HTML_REPORT: htmlDir,
-        PLAYWRIGHT_HTML_OPEN: "never",
-        PW_TEST_REPORTER: "",
-        // Признак live-режима для теста/фикстур (см. QA-контракт): включает
-        // отправку кадров CDP screencast в control-plane.
-        ...(claimed.live === true ? { QA_LIVE: "1" } : {}),
-      };
-
-      log.info("run stage started", {
-        seq: claimed.seq,
-        stage: `${i + 1}/${stages.length}`,
-        args: args.join(" "),
-      });
-      const child = spawn("npx", args, {
-        cwd: resolve(this.opts.e2eDir),
-        env,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      this.current = child;
-      const keepTail = (chunk: Buffer): void => {
-        tail = (tail + chunk.toString()).slice(-8000);
-      };
-      child.stdout?.on("data", keepTail);
-      child.stderr?.on("data", keepTail);
-
-      const exitCode: number = await new Promise((resolveExit) => {
-        child.on("close", (code) => resolveExit(code ?? -1));
-      });
-      this.current = null;
-      if (exitCode !== 0) anyExitNonZero = true;
-
-      const parsed = await parseResults(
-        jsonOut,
-        resolve(this.opts.artifactsDir),
-      );
-      allPerTest.push(...parsed.perTest);
-    }
-    this.currentRunId = null;
-
-    // Итоговые статы — суммой по всем стадиям (по perTest, не по сырым stats).
-    const stats =
-      allPerTest.length > 0
-        ? {
-            passed: allPerTest.filter((t) => t.status === "passed").length,
-            failed: allPerTest.filter((t) => t.status === "failed").length,
-            skipped: allPerTest.filter((t) => t.status === "skipped").length,
-            flaky: allPerTest.filter((t) => t.status === "flaky").length,
-          }
-        : null;
-    const perTest = allPerTest;
-    const status: RunDoc["status"] = this.stopping
-      ? "stopped"
-      : stats
-        ? stats.failed > 0
-          ? "failed"
-          : "passed"
-        : anyExitNonZero
-          ? "error"
-          : "passed";
-
-    // Сообщение об ошибке/предупреждении: неизвестные сценарии отмечаем даже при
-    // успехе (прогон не падает, если остался хоть один валидный файл).
-    const unknownNote =
-      unknownIds.length > 0
-        ? `неизвестные/ручные сценарии пропущены: ${unknownIds.join(", ")}`
-        : "";
-    const errorMessage =
-      status === "error"
-        ? [unknownNote, tail.slice(-2000)].filter(Boolean).join("\n")
-        : unknownNote;
-
-    await this.store.runs.updateOne(
-      { _id: claimed._id },
-      {
-        $set: {
-          status,
-          finishedAt: new Date(),
-          stats: stats ?? { passed: 0, failed: 0, skipped: 0, flaky: 0 },
-          // Финальный парс JSON-репорта — источник истины: заменяет
-          // инкрементальный perTest целиком (снимает дубли от ретраев).
-          perTest: perTest.slice(0, 500),
-          "progress.current": null,
-          artifactsPath: artifacts,
-          ...(errorMessage ? { errorMessage } : {}),
-        },
-      },
-    );
-    log.info("run finished", {
-      seq: claimed.seq,
-      status,
-      anyExitNonZero,
-      unknownIds: unknownIds.length,
-    });
-
-    // Прогон покинул running (успех/провал/стоп) — закрываем live-SSE
-    // (если он был), панель переключается на видео-артефакт.
-    this.opts.hub?.end(claimed.seq);
-
-    await this.applyRetention().catch((err) =>
-      log.warn("retention failed", { err: String(err) }),
-    );
   }
 
   /** Удаляет артефакты прогонов сверх лимита ретенции (записи в Mongo остаются). */

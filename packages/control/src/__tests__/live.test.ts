@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import type { Response } from "express";
-import { LiveHub, parseLiveFrame } from "../live/hub.js";
+import { LiveHub, parseLiveFrame, parseLiveInput } from "../live/hub.js";
 import {
   collapseToLiveStage,
   Runner,
@@ -581,6 +581,226 @@ test("MAJOR 1 (HTTP): POST .../frame после hub.end() отвечает ok, �
     // репортера) — отвечает 200 как обычно, но LiveHub кадр дропает.
     assert.equal(postRes.status, 200);
     assert.equal(api.live.subscriberCount(31), 0);
+  } finally {
+    await api.close();
+  }
+});
+
+// ── parseLiveInput: валидация команд обратного канала ввода (take-control) ──
+
+test("parseLiveInput: mouse — валидный клик, координаты клампятся в [0,1]", () => {
+  assert.deepEqual(
+    parseLiveInput({ type: "mouse", action: "click", x: 0.5, y: 0.25 }),
+    { type: "mouse", action: "click", x: 0.5, y: 0.25 },
+  );
+  // Координаты за пределами [0,1] клампятся.
+  assert.deepEqual(
+    parseLiveInput({ type: "mouse", action: "move", x: 1.7, y: -0.3 }),
+    { type: "mouse", action: "move", x: 1, y: 0 },
+  );
+  // Кнопка пробрасывается, если валидна.
+  assert.deepEqual(
+    parseLiveInput({
+      type: "mouse",
+      action: "down",
+      x: 0.1,
+      y: 0.2,
+      button: "right",
+    }),
+    { type: "mouse", action: "down", x: 0.1, y: 0.2, button: "right" },
+  );
+});
+
+test("parseLiveInput: mouse — невалидные тела → null", () => {
+  assert.equal(
+    parseLiveInput({ type: "mouse", action: "nope", x: 0.5, y: 0.5 }),
+    null,
+  );
+  assert.equal(
+    parseLiveInput({ type: "mouse", action: "click", x: "0.5", y: 0.5 }),
+    null,
+  );
+  assert.equal(
+    parseLiveInput({ type: "mouse", action: "click", x: 0.5 }),
+    null,
+  );
+});
+
+test("parseLiveInput: key — text либо key, хотя бы одно непустое", () => {
+  assert.deepEqual(parseLiveInput({ type: "key", text: "a" }), {
+    type: "key",
+    text: "a",
+  });
+  assert.deepEqual(parseLiveInput({ type: "key", key: "Enter" }), {
+    type: "key",
+    key: "Enter",
+  });
+  assert.equal(parseLiveInput({ type: "key" }), null);
+  assert.equal(parseLiveInput({ type: "key", text: "", key: "" }), null);
+});
+
+test("parseLiveInput: scroll — deltaY обязателен, deltaX опционален; координаты клампятся", () => {
+  assert.deepEqual(
+    parseLiveInput({ type: "scroll", x: 0.5, y: 0.5, deltaY: 120 }),
+    { type: "scroll", x: 0.5, y: 0.5, deltaY: 120 },
+  );
+  assert.deepEqual(
+    parseLiveInput({
+      type: "scroll",
+      x: 0.5,
+      y: 0.5,
+      deltaY: 120,
+      deltaX: -40,
+    }),
+    { type: "scroll", x: 0.5, y: 0.5, deltaY: 120, deltaX: -40 },
+  );
+  assert.equal(parseLiveInput({ type: "scroll", x: 0.5, y: 0.5 }), null);
+});
+
+test("parseLiveInput: неизвестный тип / не-объект → null", () => {
+  assert.equal(parseLiveInput({ type: "wat" }), null);
+  assert.equal(parseLiveInput(null), null);
+  assert.equal(parseLiveInput("mouse"), null);
+});
+
+// ── LiveHub: буфер команд ввода (pushInput/drainInput) ─────────────────────
+
+test("LiveHub: pushInput без активной сессии (нет begin) → false, drainInput пуст", () => {
+  const hub = new LiveHub();
+  const seq = 601;
+  assert.equal(hub.pushInput(seq, { type: "key", text: "a" }), false);
+  assert.deepEqual(hub.drainInput(seq), []);
+});
+
+test("LiveHub: pushInput после begin копит команды; drainInput возвращает и очищает", () => {
+  const hub = new LiveHub();
+  const seq = 602;
+  hub.begin(seq);
+  assert.equal(
+    hub.pushInput(seq, { type: "mouse", action: "click", x: 0.1, y: 0.2 }),
+    true,
+  );
+  assert.equal(hub.pushInput(seq, { type: "key", text: "x" }), true);
+  const drained = hub.drainInput(seq);
+  assert.equal(drained.length, 2);
+  assert.deepEqual(drained[0], {
+    type: "mouse",
+    action: "click",
+    x: 0.1,
+    y: 0.2,
+  });
+  // Повторный дренаж — буфер уже пуст.
+  assert.deepEqual(hub.drainInput(seq), []);
+});
+
+test("LiveHub: end(seq) очищает буфер ввода — pushInput снова false", () => {
+  const hub = new LiveHub();
+  const seq = 603;
+  hub.begin(seq);
+  hub.pushInput(seq, { type: "key", text: "a" });
+  hub.end(seq);
+  assert.equal(hub.pushInput(seq, { type: "key", text: "b" }), false);
+  assert.deepEqual(hub.drainInput(seq), []);
+});
+
+test("LiveHub: буфер ввода ограничен сверху (дропаются старые команды)", () => {
+  const hub = new LiveHub();
+  const seq = 604;
+  hub.begin(seq);
+  // Кладём заведомо больше лимита (MAX_INPUT_QUEUE=500).
+  for (let i = 0; i < 700; i++) {
+    hub.pushInput(seq, { type: "scroll", x: 0.5, y: 0.5, deltaY: i });
+  }
+  const drained = hub.drainInput(seq);
+  assert.equal(drained.length, 500, "буфер не должен превышать лимит");
+  // Остаться должны САМЫЕ СВЕЖИЕ: последняя команда — deltaY=699.
+  const last = drained[drained.length - 1];
+  assert.equal(last?.type === "scroll" ? last.deltaY : null, 699);
+});
+
+// ── HTTP: POST .../runs/:seq/input и GET .../internal/runs/:seq/input ───────
+
+test("POST .../input: без токена → 401", async () => {
+  const api = await startLiveApi("s3cr3t");
+  try {
+    const res = await fetch(`${api.url}/api/v1/qa/runs/1/input`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "key", text: "a" }),
+    });
+    assert.equal(res.status, 401);
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST .../input: с токеном, невалидная команда → 400", async () => {
+  const api = await startLiveApi("s3cr3t");
+  try {
+    const res = await fetch(`${api.url}/api/v1/qa/runs/1/input?token=s3cr3t`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "wat" }),
+    });
+    assert.equal(res.status, 400);
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST .../input (?token=) кладёт команду; GET .../internal/.../input (secret) дренит её", async () => {
+  const api = await startLiveApi("s3cr3t");
+  try {
+    api.live.begin(55);
+
+    const postRes = await fetch(
+      `${api.url}/api/v1/qa/runs/55/input?token=s3cr3t`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          type: "mouse",
+          action: "click",
+          x: 0.4,
+          y: 0.6,
+        }),
+      },
+    );
+    assert.equal(postRes.status, 200);
+    assert.deepEqual(await postRes.json(), { ok: true });
+
+    const getRes = await fetch(`${api.url}/api/v1/qa/internal/runs/55/input`, {
+      headers: { "x-internal-secret": "s3cr3t" },
+    });
+    assert.equal(getRes.status, 200);
+    assert.deepEqual(await getRes.json(), {
+      commands: [{ type: "mouse", action: "click", x: 0.4, y: 0.6 }],
+    });
+
+    // Повторный дренаж — буфер уже пуст.
+    const getRes2 = await fetch(`${api.url}/api/v1/qa/internal/runs/55/input`, {
+      headers: { "x-internal-secret": "s3cr3t" },
+    });
+    assert.deepEqual(await getRes2.json(), { commands: [] });
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST .../input: нет активной live-сессии → ok:false (управление недоступно)", async () => {
+  const api = await startLiveApi("s3cr3t");
+  try {
+    // begin(seq) НЕ вызывали — сессии нет.
+    const postRes = await fetch(
+      `${api.url}/api/v1/qa/runs/77/input?token=s3cr3t`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "key", text: "a" }),
+      },
+    );
+    assert.equal(postRes.status, 200);
+    assert.deepEqual(await postRes.json(), { ok: false });
   } finally {
     await api.close();
   }

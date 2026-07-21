@@ -144,3 +144,21 @@ test("vault: сессии — save/get/list/invalidate/delete", async () => {
   assert.equal(await vault.deleteSession(id), true);
   assert.equal(sessions.docs.length, 0);
 });
+
+test("vault: getSession с email выбирает сессию ИМЕННО этого аккаунта (мульти-аккаунт)", async () => {
+  const { vault } = makeVault(KEY);
+  const stateA = JSON.stringify({ who: "a" });
+  const stateB = JSON.stringify({ who: "b" });
+  // Два аккаунта одной (env, role), но разные email.
+  await vault.saveSession("dev", "user", "a@x.io", stateA);
+  await vault.saveSession("dev", "user", "b@x.io", stateB);
+
+  // email задан → поднимается сессия ровно этого аккаунта.
+  assert.equal(await vault.getSession("dev", "user", "a@x.io"), stateA);
+  assert.equal(await vault.getSession("dev", "user", "b@x.io"), stateB);
+  // Неизвестный email → null (чужую сессию НЕ подменяем).
+  assert.equal(await vault.getSession("dev", "user", "nobody@x.io"), null);
+  // Без email (и пустой email) → прежнее поведение: валидная по env+role (не null).
+  assert.ok(await vault.getSession("dev", "user"));
+  assert.ok(await vault.getSession("dev", "user", ""));
+});

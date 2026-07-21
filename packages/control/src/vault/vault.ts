@@ -135,6 +135,20 @@ export class Vault {
   }
 
   /**
+   * Удаляет аккаунт по тройке env+role+email.
+   *
+   * @returns true, если аккаунт был удалён.
+   */
+  async deleteAccount(
+    env: string,
+    role: VaultRole,
+    email: string,
+  ): Promise<boolean> {
+    const res = await this.store.vaultAccounts.deleteOne({ env, role, email });
+    return res.deletedCount > 0;
+  }
+
+  /**
    * Сохраняет сессию (storageState Playwright), заменяя предыдущую для той же тройки.
    *
    * @param storageStateJson JSON storageState (строка).
@@ -163,13 +177,30 @@ export class Vault {
   }
 
   /**
-   * Возвращает расшифрованный storageState последней валидной сессии для env+role.
+   * Возвращает расшифрованный storageState валидной сессии для env+role.
    *
+   * Если задан непустой `email` — ищется валидная сессия ИМЕННО этого аккаунта
+   * (env+role+email); при её отсутствии возвращается null (чужую сессию не
+   * подменяем — иначе прогон под выбранным аккаунтом молча уехал бы на другой).
+   * Если `email` не задан (или пуст) — прежнее поведение: последняя валидная
+   * сессия по env+role среди всех аккаунтов.
+   *
+   * @param env   Окружение сессии.
+   * @param role  Роль аккаунта (user|admin).
+   * @param email Email аккаунта (опционально); непустой сужает поиск до него.
    * @returns JSON storageState или null, если валидной сессии нет.
    */
-  async getSession(env: string, role: VaultRole): Promise<string | null> {
+  async getSession(
+    env: string,
+    role: VaultRole,
+    email?: string,
+  ): Promise<string | null> {
+    const filter =
+      email !== undefined && email !== ""
+        ? { env, role, email, invalid: { $ne: true } }
+        : { env, role, invalid: { $ne: true } };
     const doc = await this.store.vaultSessions
-      .find({ env, role, invalid: { $ne: true } })
+      .find(filter)
       .sort({ createdAt: -1 })
       .limit(1)
       .next();

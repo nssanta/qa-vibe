@@ -14,7 +14,7 @@ export type RunStatus =
 
 /** Кто/что инициировал прогон. */
 export interface RunTrigger {
-  type: "panel" | "bot" | "cron" | "api";
+  type: "panel" | "bot" | "cron" | "api" | "schedule" | "webhook";
   /** Идентификатор инициатора (tg user id, имя пользователя панели и т.п.). */
   actor?: string;
 }
@@ -55,6 +55,25 @@ export interface RunProgress {
   current: RunProgressCurrent | null;
   done: number;
   total: number;
+  /** Текущий шаг активного теста (действие playwright или именованный test.step)
+   *  — живой лог «куда кликает». Обновляется событием `step`, сбрасывается на
+   *  каждом `test-begin`. */
+  currentStep?: string;
+}
+
+/**
+ * Состояние браузера, с которым запускается прогон (сброс кук/кэша, подмена
+ * user-agent/локали/таймзоны/viewport). Пустые поля — использовать дефолт
+ * профиля e2e. `viewport` в формате `"<ширина>x<высота>"` (напр. `"1280x800"`).
+ */
+export interface RunBrowserState {
+  clearCookies?: boolean;
+  clearCache?: boolean;
+  userAgent?: string;
+  locale?: string;
+  timezone?: string;
+  /** Формат `"<ширина>x<высота>"`, напр. `"1280x800"`. */
+  viewport?: string;
 }
 
 /** Документ прогона в qa_db.runs. */
@@ -97,6 +116,18 @@ export interface RunDoc {
    * одного golden=true одновременно (см. POST /runs/:seq/golden).
    */
   golden?: boolean;
+  /** Аккаунт vault, под которым гнать прогон (id/email; резолв — раннером). */
+  accountId?: string;
+  /** Роль выбранного аккаунта (user|admin). */
+  accountRole?: VaultRole;
+  /** Состояние браузера прогона (сброс кук/кэша, подмена ua/локали и т.п.). */
+  browserState?: RunBrowserState;
+  /** Идентификатор раннера, взявшего прогон в работу (для параллельного раннера). */
+  runnerId?: string;
+  /** Момент захвата прогона раннером (аренда — для параллельного раннера). */
+  leasedAt?: Date;
+  /** Последний heartbeat раннера по прогону (для детекта зависших аренд). */
+  heartbeatAt?: Date;
 }
 
 /**
@@ -116,7 +147,16 @@ export type RunEvent =
       scenarioId?: string;
       status: RunTestResult["status"];
       durationMs: number;
+      /** Индекс попытки (0 — первая, >0 — ретрай). Ретраи не инкрементят done. */
+      retry?: number;
       error?: string;
+    }
+  | {
+      /** Текущий шаг активного теста (клик/ввод/навигация или именованный
+       *  test.step) — для живого лога «куда кликает». */
+      type: "step";
+      title: string;
+      testTitle: string;
     };
 
 /** Правка каталога поверх кода (qa_db.catalog_overrides). */
@@ -246,4 +286,86 @@ export interface AiDiagnosisDoc {
   diagnosis: string;
   model: string;
   createdAt: Date;
+}
+
+// ── Расписания и вебхуки ───────────────────────────────────────────────────────
+
+/**
+ * Расписание автозапуска прогона (qa_db.schedules). Cron-выражение задаёт
+ * периодичность; suite ИЛИ scenarios определяют, что гонять (см. RunDoc).
+ * `webhookUrl` (если задан) — куда постить результат прогона по завершении.
+ */
+export interface ScheduleDoc {
+  _id?: ObjectId;
+  name: string;
+  /** Cron-выражение периодичности (напр. `"0 6 * * *"`). */
+  cron: string;
+  suite?: string;
+  env: string;
+  scenarios?: string[];
+  accountId?: string;
+  browserState?: RunBrowserState;
+  enabled: boolean;
+  /** URL для постинга результата прогона (опционально). */
+  webhookUrl?: string;
+  createdAt: Date;
+  updatedAt: Date;
+  /** Момент последнего автозапуска по расписанию. */
+  lastRunAt?: Date;
+  /** seq последнего запущенного по расписанию прогона. */
+  lastRunSeq?: number;
+}
+
+/** Подписка на вебхуки (qa_db.webhooks): куда и по каким событиям слать нотификации. */
+export interface WebhookDoc {
+  _id?: ObjectId;
+  url: string;
+  /** Список событий, на которые подписан вебхук (напр. `["run.finished"]`). */
+  events: string[];
+  /** Секрет для подписи payload (опционально). */
+  secret?: string;
+  enabled: boolean;
+  createdAt: Date;
+}
+
+// ── Визуальные эталоны (visual baselines) ──────────────────────────────────────
+
+/**
+ * Эталонный скриншот для визуального сравнения (qa_db.visual_baselines).
+ * Картинка хранится base64. Уникальность — по (name, env).
+ */
+export interface VisualBaselineDoc {
+  _id?: ObjectId;
+  name: string;
+  env?: string;
+  /** PNG/JPEG в base64. */
+  dataBase64: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// ── Пользовательские папки каталога ────────────────────────────────────────────
+
+/**
+ * Пользовательская папка (группа) каталога сценариев (qa_db.catalog_groups).
+ * Позволяет раскладывать сценарии по своим папкам поверх структуры кода.
+ * Уникальность — по name.
+ */
+export interface CatalogGroupDoc {
+  _id?: ObjectId;
+  name: string;
+  note?: string;
+  createdAt: Date;
+}
+
+// ── Атомарные счётчики ─────────────────────────────────────────────────────────
+
+/**
+ * Атомарный счётчик (qa_db.counters). Используется для монотонной выдачи
+ * номеров прогонов (`_id:"runSeq"`) через findOneAndUpdate+$inc — без гонок
+ * при параллельной постановке в очередь (см. Store.nextRunSeq).
+ */
+export interface SeqCounterDoc {
+  _id: string;
+  value: number;
 }

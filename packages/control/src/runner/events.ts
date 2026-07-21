@@ -54,11 +54,16 @@ export function parseRunEvent(body: unknown): RunEvent | null {
         project: b.project,
         status: b.status as RunTestResult["status"],
         durationMs: b.durationMs,
+        ...(typeof b.retry === "number" ? { retry: b.retry } : {}),
         ...(typeof b.scenarioId === "string"
           ? { scenarioId: b.scenarioId }
           : {}),
         ...(typeof b.error === "string" ? { error: b.error } : {}),
       };
+    case "step":
+      return typeof b.title === "string" && typeof b.testTitle === "string"
+        ? { type: "step", title: b.title, testTitle: b.testTitle }
+        : null;
     default:
       return null;
   }
@@ -104,6 +109,8 @@ export async function applyRunEvent(
               project: event.project,
               ...(event.scenarioId ? { scenarioId: event.scenarioId } : {}),
             },
+            // Новый тест начался — сбрасываем текущий шаг (наполнят события `step`).
+            "progress.currentStep": "",
           },
         },
       );
@@ -117,14 +124,27 @@ export async function applyRunEvent(
         ...(event.scenarioId ? { scenarioId: event.scenarioId } : {}),
         ...(event.error ? { error: event.error } : {}),
       };
+      // Ретраи (retry>0) НЕ увеличивают done: total считает каждый тест один раз
+      // (suite.allTests().length), а test-end прилетает на КАЖДУЮ попытку — без
+      // этой развилки done превышал бы total (баг «94/90»). perTest копим по всем
+      // попыткам (живой лог показывает ретрай); финальный perTest перезапишется
+      // парсом JSON-репорта в runner при завершении прогона.
+      const isRetry = (event.retry ?? 0) > 0;
       await store.runs.updateOne(
         { seq, status: "running" },
         {
-          $inc: { "progress.done": 1 },
+          ...(isRetry ? {} : { $inc: { "progress.done": 1 } }),
           $push: { perTest: { $each: [result], $slice: -500 } },
         },
       );
       return "ok";
     }
+    case "step":
+      // Живой лог «куда кликает»: обновляем текущий шаг активного теста.
+      await store.runs.updateOne(
+        { seq, status: "running" },
+        { $set: { "progress.currentStep": event.title } },
+      );
+      return "ok";
   }
 }

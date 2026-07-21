@@ -10,6 +10,7 @@ import type {
   CustomScenarioDoc,
   HitlKind,
   KnownIssueDoc,
+  RunBrowserState,
   RunDoc,
   VaultRole,
 } from "../store/types.js";
@@ -19,13 +20,19 @@ import { diffRuns } from "../analytics/diff.js";
 import { computeFlaky } from "../analytics/flaky.js";
 import { testKey } from "../analytics/key.js";
 import type { LiveHub } from "../live/hub.js";
-import { parseLiveFrame } from "../live/hub.js";
+import { parseLiveFrame, parseLiveInput } from "../live/hub.js";
 import { log } from "../log.js";
 import { CustomScenarioInputSchema, STEP_TEMPLATES } from "@qa/catalog";
 import type { LlmClient } from "../llm/client.js";
 import { LlmError } from "../llm/client.js";
 import { DraftError, draftScenario } from "../llm/draft.js";
 import { diagnoseTest } from "../llm/diagnose.js";
+import { schedulesRouter } from "./routes/schedules.js";
+import { webhooksRouter } from "./routes/webhooks.js";
+import { accountsRouter } from "./routes/accounts.js";
+import { catalogGroupsRouter } from "./routes/catalogGroups.js";
+import { visualRouter } from "./routes/visual.js";
+import type { ScheduleManager } from "../schedules/manager.js";
 
 /** Допустимые виды HITL-запросов (валидация тела POST /hitl). */
 const HITL_KINDS: readonly HitlKind[] = [
@@ -87,6 +94,8 @@ export function apiRouter(deps: {
   live: LiveHub;
   /** LLM-клиент для ai/* ручек (undefined = LLM-фичи выключены → 503). */
   llm?: LlmClient;
+  /** Менеджер cron-расписаний (для перерегистрации при CRUD /schedules). */
+  scheduleManager?: ScheduleManager;
 }): Router {
   const r = Router();
   r.use(json({ limit: "2mb" }));
@@ -261,13 +270,27 @@ export function apiRouter(deps: {
 
   // ── Прогоны ────────────────────────────────────────────────────────────────
   r.post("/runs", async (req, res) => {
-    const { suite, env, platforms, scenarios, actor, live } = req.body as {
+    const {
+      suite,
+      env,
+      platforms,
+      scenarios,
+      actor,
+      live,
+      accountId,
+      role,
+      browserState,
+    } = req.body as {
       suite?: string;
       env?: string;
       platforms?: string;
       scenarios?: unknown;
       actor?: string;
       live?: boolean;
+      accountId?: string;
+      /** Роль выбранного аккаунта (маппится в enqueue как accountRole). */
+      role?: string;
+      browserState?: RunBrowserState;
     };
     if (!env) {
       res.status(400).json({ error: "env обязателен" });
@@ -293,6 +316,11 @@ export function apiRouter(deps: {
       platforms,
       ...(scenarioList.length > 0 ? { scenarios: scenarioList } : {}),
       ...(typeof live === "boolean" ? { live } : {}),
+      ...(accountId ? { accountId } : {}),
+      ...(role && VAULT_ROLES.includes(role as VaultRole)
+        ? { accountRole: role as VaultRole }
+        : {}),
+      ...(browserState ? { browserState } : {}),
       trigger: { type: "api", actor },
     });
     res.status(201).json({ seq: run.seq, status: run.status });
@@ -419,6 +447,43 @@ export function apiRouter(deps: {
       clearInterval(heartbeat);
       deps.live.unsubscribe(seq, res);
     });
+  });
+
+  // ── Обратный канал ввода живого экрана (take-control) ───────────────────────
+  // Панель шлёт сюда команды ввода (клик/движение/клавиша/скролл) поверх живой
+  // трансляции; они копятся в in-memory буфере hub по seq и забираются раннером
+  // (e2e-фикстурой) через GET .../internal/runs/:seq/input. Это ПОЛЬЗОВАТЕЛЬСКИЙ
+  // поток из панели — как и /live, internalAuth пускает его и по ?token= (fetch
+  // из браузера шлёт и заголовок X-Internal-Secret, и токен — работает любой).
+  // Тело — одна команда (см. parseLiveInput). Ограничение: интерактив
+  // применяется только к Chromium live-прогонам (CDP Input.dispatch*).
+  r.post("/runs/:seq/input", (req, res) => {
+    const seq = Number(req.params.seq);
+    if (!Number.isInteger(seq)) {
+      res.status(400).json({ error: "невалидный seq" });
+      return;
+    }
+    const cmd = parseLiveInput(req.body);
+    if (!cmd) {
+      res.status(400).json({ error: "невалидная команда ввода" });
+      return;
+    }
+    // ok=false, если live-сессии для seq нет (не начата/уже завершена) — панель
+    // трактует это как «управление недоступно» и молча игнорирует.
+    const accepted = deps.live.pushInput(seq, cmd);
+    res.json({ ok: accepted });
+  });
+
+  // Выдача накопленных команд ввода раннеру (e2e-фикстуре): дренаж буфера.
+  // Под тем же internalAuth (X-Internal-Secret), что и /frame и /events.
+  r.get("/internal/runs/:seq/input", (req, res) => {
+    const seq = Number(req.params.seq);
+    if (!Number.isInteger(seq)) {
+      res.status(400).json({ error: "невалидный seq" });
+      return;
+    }
+    const commands = deps.live.drainInput(seq);
+    res.json({ commands });
   });
 
   r.get("/runs", async (req, res) => {
@@ -566,11 +631,31 @@ export function apiRouter(deps: {
     res.json({ ok: true, seq, golden });
   });
 
+  // ── Bulk-выдача закэшированных LLM-диагнозов прогона ─────────────────────────
+  r.get("/runs/:seq/diagnoses", async (req, res) => {
+    const seq = Number(req.params.seq);
+    if (!Number.isInteger(seq)) {
+      res.status(400).json({ error: "невалидный seq" });
+      return;
+    }
+    const diagnoses = await deps.store.aiDiagnoses
+      .find({ runSeq: seq })
+      .sort({ createdAt: -1 })
+      .toArray();
+    res.json({ seq, diagnoses });
+  });
+
   // ── Тренды (сводка по сценариям) ───────────────────────────────────────────
-  r.get("/trends", async (_req, res) => {
+  r.get("/trends", async (req, res) => {
+    // Необязательные фильтры: ?env= и ?suite= (иначе — последние 50 глобально).
+    const env = req.query.env ? String(req.query.env) : undefined;
+    const suite = req.query.suite ? String(req.query.suite) : undefined;
+    const match: Record<string, unknown> = { perTest: { $exists: true } };
+    if (env) match.env = env;
+    if (suite) match.suite = suite;
     const agg = await deps.store.runs
       .aggregate([
-        { $match: { perTest: { $exists: true } } },
+        { $match: match },
         { $sort: { seq: -1 } },
         { $limit: 50 },
         { $unwind: "$perTest" },
@@ -595,7 +680,7 @@ export function apiRouter(deps: {
         { $sort: { passed: 1 } },
       ])
       .toArray();
-    res.json({ trends: agg });
+    res.json({ env: env ?? null, suite: suite ?? null, trends: agg });
   });
 
   // ── Флаки-радар ──────────────────────────────────────────────────────────
@@ -936,6 +1021,22 @@ export function apiRouter(deps: {
     }
   });
 
+  // ── Точки расширения (accounts/schedules/webhooks/catalog-groups/visual/live-input) монтирует бэкенд-агент здесь ──
+  r.use(
+    schedulesRouter({
+      store: deps.store,
+      ...(deps.scheduleManager
+        ? { scheduleManager: deps.scheduleManager }
+        : {}),
+    }),
+  );
+  r.use(webhooksRouter({ store: deps.store }));
+  r.use(accountsRouter({ vault: deps.vault }));
+  r.use(
+    catalogGroupsRouter({ store: deps.store, catalogPath: deps.catalogPath }),
+  );
+  r.use(visualRouter({ store: deps.store }));
+
   return r;
 }
 
@@ -949,7 +1050,10 @@ export function apiRouter(deps: {
  * @param title Заголовок сценария.
  * @returns Уникальный id.
  */
-async function uniqueCustomId(store: Store, title: string): Promise<string> {
+export async function uniqueCustomId(
+  store: Store,
+  title: string,
+): Promise<string> {
   const base =
     title
       .toLowerCase()
