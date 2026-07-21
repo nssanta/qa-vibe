@@ -6,8 +6,11 @@ import { HitlBroker } from "./hitl/broker.js";
 import { Vault } from "./vault/vault.js";
 import { HttpLlmClient } from "./llm/client.js";
 import { LiveHub } from "./live/hub.js";
+import { ScheduleManager } from "./schedules/manager.js";
+import { WebhookSender } from "./webhooks/sender.js";
 import { createApp } from "./app.js";
 import { log } from "./log.js";
+import type { RunDoc } from "./store/types.js";
 import { resolve } from "node:path";
 
 /**
@@ -35,6 +38,18 @@ async function main(): Promise<void> {
   // Реестр живых кадров (CDP screencast, вариант A): раннер публикует кадры
   // и завершает live-сессию, HTTP-роуты (api.ts) отдают SSE панели.
   const liveHub = new LiveHub();
+  // Доставка вебхуков по завершении прогона (подписки + per-schedule webhookUrl).
+  const webhookSender = new WebhookSender(store);
+  // Колбэк раннера на завершение прогона (контракт `opts.onRunFinished`):
+  // раннер вызывает его ровно раз при финализации прогона — доставляем вебхуки.
+  const onRunFinished = (run: RunDoc): void => {
+    void webhookSender.deliverForRun(run).catch((err) =>
+      log.warn("webhook delivery failed", {
+        seq: run.seq,
+        err: String(err),
+      }),
+    );
+  };
   const runner = new Runner(store, {
     e2eDir: config.e2eDir,
     artifactsDir: config.artifactsDir,
@@ -43,8 +58,19 @@ async function main(): Promise<void> {
     controlPort: config.port,
     internalSecret: config.internalSecret,
     hub: liveHub,
+    // Параллельность из config (фолбэк на env оставлен внутри Runner).
+    maxConcurrentRuns: config.maxConcurrentRuns,
+    onRunFinished,
   });
+  // Сброс «зомби» running-прогонов прошлого процесса (после SIGKILL/краша) —
+  // ДО start(), пока пул пуст (все running гарантированно осиротевшие).
+  await runner.reclaimStale();
   runner.start();
+
+  // Менеджер расписаний: поднимает включённые расписания из БД и держит
+  // cron-задачи в синхроне с БД при CRUD /schedules.
+  const scheduleManager = new ScheduleManager({ store, runner });
+  const registeredSchedules = await scheduleManager.loadAll();
 
   const hitl = new HitlBroker(store, config.hitlTimeoutMs);
   hitl.start();
@@ -68,14 +94,16 @@ async function main(): Promise<void> {
     hitl,
     vault,
     live: liveHub,
+    scheduleManager,
     ...(llm ? { llm } : {}),
   });
   const server = app.listen(config.port, () => {
     log.info("qa-control listening", { port: config.port });
   });
 
-  // Ежедневный прогон по расписанию (если настроен).
-  if (config.dailyCron !== "") {
+  // Легаси-совместимость: единый ежедневный прогон из QA_DAILY_CRON оставляем
+  // ТОЛЬКО если в БД ещё нет расписаний (иначе источник истины — менеджер).
+  if (config.dailyCron !== "" && registeredSchedules === 0) {
     cron.schedule(config.dailyCron, () => {
       void runner.enqueue({
         suite: "daily",
@@ -83,7 +111,7 @@ async function main(): Promise<void> {
         trigger: { type: "cron" },
       });
     });
-    log.info("daily cron scheduled", {
+    log.info("daily cron scheduled (legacy fallback)", {
       cron: config.dailyCron,
       env: config.dailyEnv,
     });
@@ -92,6 +120,7 @@ async function main(): Promise<void> {
   const shutdown = (): void => {
     log.info("shutting down");
     server.close();
+    scheduleManager.stopAll();
     void Promise.all([runner.shutdown(), hitl.shutdown()]).then(() =>
       store.close(),
     );

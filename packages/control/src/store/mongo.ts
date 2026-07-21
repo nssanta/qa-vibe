@@ -1,13 +1,18 @@
 import { MongoClient, type Collection, type Db } from "mongodb";
 import type {
   AiDiagnosisDoc,
+  CatalogGroupDoc,
   CatalogOverrideDoc,
   CustomScenarioDoc,
   HitlPromptDoc,
   KnownIssueDoc,
   RunDoc,
+  ScheduleDoc,
+  SeqCounterDoc,
   VaultAccountDoc,
   VaultSessionDoc,
+  VisualBaselineDoc,
+  WebhookDoc,
 } from "./types.js";
 import { log } from "../log.js";
 
@@ -52,6 +57,13 @@ export class Store {
       { runSeq: 1, testId: 1 },
       { unique: true },
     );
+    await this.schedules.createIndex({ enabled: 1 });
+    await this.webhooks.createIndex({ enabled: 1 });
+    await this.visualBaselines.createIndex(
+      { name: 1, env: 1 },
+      { unique: true },
+    );
+    await this.catalogGroups.createIndex({ name: 1 }, { unique: true });
     log.info("mongo connected", { db: this.dbName });
   }
 
@@ -91,9 +103,55 @@ export class Store {
     return this.db.collection<AiDiagnosisDoc>("ai_diagnoses");
   }
 
-  /** Следующий человекочитаемый номер прогона. */
+  get schedules(): Collection<ScheduleDoc> {
+    return this.db.collection<ScheduleDoc>("schedules");
+  }
+
+  get webhooks(): Collection<WebhookDoc> {
+    return this.db.collection<WebhookDoc>("webhooks");
+  }
+
+  get visualBaselines(): Collection<VisualBaselineDoc> {
+    return this.db.collection<VisualBaselineDoc>("visual_baselines");
+  }
+
+  get catalogGroups(): Collection<CatalogGroupDoc> {
+    return this.db.collection<CatalogGroupDoc>("catalog_groups");
+  }
+
+  get counters(): Collection<SeqCounterDoc> {
+    return this.db.collection<SeqCounterDoc>("counters");
+  }
+
+  /**
+   * Следующий человекочитаемый номер прогона — атомарным счётчиком (без гонок
+   * при параллельной постановке в очередь).
+   *
+   * Счётчик живёт в коллекции `counters` (`_id:"runSeq"`) и инкрементируется
+   * через findOneAndUpdate+$inc. При ПЕРВОЙ инициализации стартует не с 1, а с
+   * max(seq) существующих прогонов: иначе номера новых прогонов столкнулись бы
+   * со старыми записями в `runs` (счётчик добавлен позже самих прогонов).
+   *
+   * @returns Следующий номер прогона (>= 1).
+   */
   async nextRunSeq(): Promise<number> {
-    const last = await this.runs.find().sort({ seq: -1 }).limit(1).next();
-    return (last?.seq ?? 0) + 1;
+    // Ленивая инициализация: если счётчика ещё нет — заводим его на max(seq)
+    // существующих прогонов ($setOnInsert идемпотентен при гонке двух init).
+    const existing = await this.counters.findOne({ _id: "runSeq" });
+    if (!existing) {
+      const last = await this.runs.find().sort({ seq: -1 }).limit(1).next();
+      const base = last?.seq ?? 0;
+      await this.counters.updateOne(
+        { _id: "runSeq" },
+        { $setOnInsert: { value: base } },
+        { upsert: true },
+      );
+    }
+    const res = await this.counters.findOneAndUpdate(
+      { _id: "runSeq" },
+      { $inc: { value: 1 } },
+      { upsert: true, returnDocument: "after" },
+    );
+    return res?.value ?? 1;
   }
 }

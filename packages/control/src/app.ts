@@ -7,6 +7,7 @@ import type { HitlBroker } from "./hitl/broker.js";
 import type { Vault } from "./vault/vault.js";
 import type { LlmClient } from "./llm/client.js";
 import type { LiveHub } from "./live/hub.js";
+import type { ScheduleManager } from "./schedules/manager.js";
 import { apiRouter } from "./http/api.js";
 import { internalAuth } from "./http/internalAuth.js";
 
@@ -25,6 +26,8 @@ export function createApp(deps: {
   live: LiveHub;
   /** LLM-клиент для ai/* ручек (undefined = LLM-фичи выключены). */
   llm?: LlmClient;
+  /** Менеджер cron-расписаний (для перерегистрации при CRUD /schedules). */
+  scheduleManager?: ScheduleManager;
 }): Express {
   const app = express();
   app.disable("x-powered-by");
@@ -53,6 +56,9 @@ export function createApp(deps: {
       vault: deps.vault,
       live: deps.live,
       ...(deps.llm ? { llm: deps.llm } : {}),
+      ...(deps.scheduleManager
+        ? { scheduleManager: deps.scheduleManager }
+        : {}),
     }),
   );
 

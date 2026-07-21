@@ -27,6 +27,8 @@ export interface Config {
   hitlTimeoutMs: number;
   /** Каталог собранной веб-панели (dist @qa/panel); пусто = не раздавать. */
   panelDir: string;
+  /** Максимум одновременных прогонов раннера (параллельность; default 1). */
+  maxConcurrentRuns: number;
   /** LLM для QA-фич (черновик сценария, диагноз падений). */
   llm: LlmConfig;
 }
@@ -76,6 +78,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     vaultKey: str(env, "QA_VAULT_KEY", ""),
     hitlTimeoutMs: Number(str(env, "QA_HITL_TIMEOUT_MS", "300000")),
     panelDir: str(env, "QA_PANEL_DIR", "../panel/dist"),
+    maxConcurrentRuns: Number(str(env, "QA_MAX_CONCURRENT_RUNS", "1")),
     llm: {
       baseUrl: str(env, "QA_LLM_BASE_URL", ""),
       apiKey: str(env, "QA_LLM_API_KEY", ""),
