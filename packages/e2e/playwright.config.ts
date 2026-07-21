@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { defineConfig, devices, type Project } from '@playwright/test';
-import { urls, storageState, flags } from './src/config';
+import { readFileSync } from "node:fs";
+import { defineConfig, devices, type Project } from "@playwright/test";
+import { urls, storageState, flags } from "./src/config";
 
 /**
  * Спеки, которые НЕ должны исполняться в гостевых web-проектах:
@@ -13,7 +13,7 @@ import { urls, storageState, flags } from './src/config';
  * должна резолвиться РОВНО в один проект (custom-auth) по testDir, а не
  * задваиваться ещё и на web-guest.
  */
-const WEB_TEST_IGNORE = ['**/auth/**', '**/custom/**'];
+const WEB_TEST_IGNORE = ["**/auth/**", "**/custom/**"];
 
 /**
  * Проверяет, есть ли захваченный ПОЛНЫЙ storageState пользователя (куки +
@@ -24,13 +24,31 @@ const WEB_TEST_IGNORE = ['**/auth/**', '**/custom/**'];
  */
 function hasCapturedUserState(): boolean {
   try {
-    const parsed = JSON.parse(readFileSync(storageState.user, 'utf8')) as {
+    const parsed = JSON.parse(readFileSync(storageState.user, "utf8")) as {
       origins?: unknown[];
     };
     return Array.isArray(parsed.origins) && parsed.origins.length > 0;
   } catch {
     return false;
   }
+}
+
+/**
+ * storageState для проекта `web-auth` (обычные авторизованные веб-тесты).
+ *
+ * Мульти-аккаунт: если раннер control-plane материализовал storageState
+ * КОНКРЕТНОГО аккаунта из vault (файл на диске, путь передан через
+ * `QA_AUTH_STORAGE_STATE`) — используем его; иначе — обычная захваченная
+ * сессия единственного QA-аккаунта (`storageState.user`, как раньше). Тот же
+ * паттерн, что `customStorageState()` ниже для `custom-auth`/
+ * `QA_CUSTOM_STORAGE_STATE` — не путать одно с другим, у проектов разное
+ * назначение (обычные тесты vs. кастомные сценарии конструктора).
+ *
+ * @returns Путь к storageState для проекта web-auth.
+ */
+function authStorageState(): string {
+  const forced = (process.env.QA_AUTH_STORAGE_STATE ?? "").trim();
+  return forced !== "" ? forced : storageState.user;
 }
 
 /**
@@ -45,8 +63,8 @@ function hasCapturedUserState(): boolean {
  * @returns Путь к storageState для проекта custom-auth.
  */
 function customStorageState(): string {
-  const forced = (process.env.QA_CUSTOM_STORAGE_STATE ?? '').trim();
-  if (forced !== '') return forced;
+  const forced = (process.env.QA_CUSTOM_STORAGE_STATE ?? "").trim();
+  if (forced !== "") return forced;
   return hasCapturedUserState() ? storageState.user : storageState.guest;
 }
 
@@ -63,12 +81,13 @@ function customStorageState(): string {
  * (раннер control-plane передаёт её для ежедневных прогонов).
  */
 function extraPlatforms(): Set<string> {
-  const raw = (process.env.QA_PLATFORMS ?? '').trim();
-  if (raw === '') return new Set();
-  if (raw === 'all') return new Set(['firefox', 'webkit', 'mobile-chrome', 'mobile-safari']);
+  const raw = (process.env.QA_PLATFORMS ?? "").trim();
+  if (raw === "") return new Set();
+  if (raw === "all")
+    return new Set(["firefox", "webkit", "mobile-chrome", "mobile-safari"]);
   return new Set(
     raw
-      .split(',')
+      .split(",")
       .map((s) => s.trim())
       .filter(Boolean),
   );
@@ -78,79 +97,111 @@ function buildProjects(): Project[] {
   const extras = extraPlatforms();
   const projects: Project[] = [
     {
-      name: 'web-guest',
-      testDir: './tests/web',
+      name: "web-guest",
+      testDir: "./tests/web",
       testIgnore: WEB_TEST_IGNORE,
-      use: { ...devices['Desktop Chrome'], baseURL: urls.web, storageState: storageState.guest },
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: urls.web,
+        storageState: storageState.guest,
+      },
     },
     {
-      name: 'web-auth',
-      testDir: './tests/web/auth',
-      use: { ...devices['Desktop Chrome'], baseURL: urls.web, storageState: storageState.user },
+      name: "web-auth",
+      testDir: "./tests/web/auth",
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: urls.web,
+        storageState: authStorageState(),
+      },
     },
     {
       // Кастомные сценарии конструктора: тот же веб-фронт, но под захваченной
       // авторизованной сессией (storageState — см. customStorageState), чтобы
       // бот отвечал под логином, а не упирался в дневной лимит гостя. Фолбэк на
       // гостя, если сессии нет. Запускается раннером при scenarios=["custom.*"].
-      name: 'custom-auth',
-      testDir: './tests/web/custom',
+      name: "custom-auth",
+      testDir: "./tests/web/custom",
       use: {
-        ...devices['Desktop Chrome'],
+        ...devices["Desktop Chrome"],
         baseURL: urls.web,
         storageState: customStorageState(),
       },
     },
     {
-      name: 'admin',
-      testDir: './tests/admin',
-      use: { ...devices['Desktop Chrome'], baseURL: urls.admin, storageState: storageState.admin },
+      name: "admin",
+      testDir: "./tests/admin",
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: urls.admin,
+        storageState: storageState.admin,
+      },
     },
     {
       // Pixel 5 = мобильная эмуляция на Chromium (единый движок в базовом наборе).
-      name: 'telegram',
-      testDir: './tests/telegram',
-      use: { ...devices['Pixel 5'], baseURL: urls.telegram, storageState: storageState.guest },
+      name: "telegram",
+      testDir: "./tests/telegram",
+      use: {
+        ...devices["Pixel 5"],
+        baseURL: urls.telegram,
+        storageState: storageState.guest,
+      },
     },
   ];
 
-  if (extras.has('firefox')) {
+  if (extras.has("firefox")) {
     projects.push({
-      name: 'web-guest-firefox',
-      testDir: './tests/web',
+      name: "web-guest-firefox",
+      testDir: "./tests/web",
       testIgnore: WEB_TEST_IGNORE,
-      use: { ...devices['Desktop Firefox'], baseURL: urls.web, storageState: storageState.guest },
+      use: {
+        ...devices["Desktop Firefox"],
+        baseURL: urls.web,
+        storageState: storageState.guest,
+      },
     });
   }
-  if (extras.has('webkit')) {
+  if (extras.has("webkit")) {
     projects.push({
-      name: 'web-guest-webkit',
-      testDir: './tests/web',
+      name: "web-guest-webkit",
+      testDir: "./tests/web",
       testIgnore: WEB_TEST_IGNORE,
-      use: { ...devices['Desktop Safari'], baseURL: urls.web, storageState: storageState.guest },
+      use: {
+        ...devices["Desktop Safari"],
+        baseURL: urls.web,
+        storageState: storageState.guest,
+      },
     });
   }
-  if (extras.has('mobile-chrome')) {
+  if (extras.has("mobile-chrome")) {
     projects.push({
-      name: 'web-guest-mobile-chrome',
-      testDir: './tests/web',
+      name: "web-guest-mobile-chrome",
+      testDir: "./tests/web",
       testIgnore: WEB_TEST_IGNORE,
-      use: { ...devices['Pixel 7'], baseURL: urls.web, storageState: storageState.guest },
+      use: {
+        ...devices["Pixel 7"],
+        baseURL: urls.web,
+        storageState: storageState.guest,
+      },
     });
   }
-  if (extras.has('mobile-safari')) {
+  if (extras.has("mobile-safari")) {
     projects.push({
-      name: 'web-guest-mobile-safari',
-      testDir: './tests/web',
+      name: "web-guest-mobile-safari",
+      testDir: "./tests/web",
       testIgnore: WEB_TEST_IGNORE,
-      use: { ...devices['iPhone 14'], baseURL: urls.web, storageState: storageState.guest },
+      use: {
+        ...devices["iPhone 14"],
+        baseURL: urls.web,
+        storageState: storageState.guest,
+      },
     });
   }
   return projects;
 }
 
 export default defineConfig({
-  testDir: './tests',
+  testDir: "./tests",
   fullyParallel: true,
   forbidOnly: flags.ci,
   retries: flags.ci ? 2 : 0,
@@ -160,20 +211,21 @@ export default defineConfig({
   timeout: 90_000,
   expect: { timeout: 10_000 },
   reporter: flags.ci
-    ? [['github'], ['html', { open: 'never' }], ['list']]
-    : [['list'], ['html', { open: 'never' }]],
-  globalSetup: './src/global-setup.ts',
+    ? [["github"], ["html", { open: "never" }], ["list"]]
+    : [["list"], ["html", { open: "never" }]],
+  globalSetup: "./src/global-setup.ts",
   use: {
-    trace: 'on-first-retry',
-    screenshot: 'only-on-failure',
-    video: 'on',
+    trace: "on-first-retry",
+    screenshot: "only-on-failure",
+    video: "on",
     actionTimeout: 15_000,
     navigationTimeout: 30_000,
-    locale: 'ru-RU',
-    timezoneId: 'Europe/Moscow',
+    locale: "ru-RU",
+    timezoneId: "Europe/Moscow",
   },
   // Тесты с тегом @quarantine исключаются из прогона по умолчанию; вернуть их
   // можно флагом QA_INCLUDE_QUARANTINE=1 (для точечной перепроверки).
-  grepInvert: process.env.QA_INCLUDE_QUARANTINE === '1' ? undefined : /@quarantine/,
+  grepInvert:
+    process.env.QA_INCLUDE_QUARANTINE === "1" ? undefined : /@quarantine/,
   projects: buildProjects(),
 });

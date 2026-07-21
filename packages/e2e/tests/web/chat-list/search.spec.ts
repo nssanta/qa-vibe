@@ -28,6 +28,10 @@ test.describe("web · поиск по чатам (гость)", () => {
     await expect(app.sidebarSearchInput()).toHaveValue(
       "несуществующий чат xyz",
     );
+    // Поиск РЕАЛЬНО отработал: по несуществующему запросу у гостя 0 строк чатов
+    // и показано пустое состояние «Ничего не найдено» (а не просто «текст введён»).
+    await expect(app.chat.sidebar.chatRows()).toHaveCount(0);
+    await expect(app.chat.sidebar.noChatSearchResults()).toBeVisible();
     // Композер остаётся рабочим независимо от результатов поиска.
     await expect(app.composer()).toBeVisible();
     await expect(app.composer()).toBeEditable();

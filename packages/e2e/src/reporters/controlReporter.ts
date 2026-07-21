@@ -4,6 +4,7 @@ import type {
   Suite,
   TestCase,
   TestResult,
+  TestStep,
 } from "@playwright/test/reporter";
 
 /**
@@ -33,8 +34,11 @@ type ControlEvent =
       scenarioId?: string;
       status: TestResult["status"];
       durationMs: number;
+      /** Индекс попытки (0 — первая, >0 — ретрай). Нужен control для счётчика done. */
+      retry: number;
       error?: string;
-    };
+    }
+  | { type: "step"; title: string; testTitle: string };
 
 export default class ControlReporter implements Reporter {
   /** Последовательная очередь отправок (чтобы не спамить параллельно). */
@@ -66,10 +70,20 @@ export default class ControlReporter implements Reporter {
       ...(scenarioId(test) ? { scenarioId: scenarioId(test) } : {}),
       status: result.status,
       durationMs: result.duration,
+      retry: result.retry,
       ...(result.error?.message
         ? { error: result.error.message.slice(0, 500) }
         : {}),
     });
+  }
+
+  onStepBegin(test: TestCase, _result: TestResult, step: TestStep): void {
+    if (!this.active) return;
+    // Живой лог «куда кликает»: шлём именованные test.step и вызовы playwright
+    // API (pw:api — click/fill/goto/press/waitFor…; их title содержит действие и
+    // часто селектор). Категории expect/hook/fixture пропускаем, чтобы не спамить.
+    if (step.category !== "test.step" && step.category !== "pw:api") return;
+    this.enqueue({ type: "step", title: step.title, testTitle: test.title });
   }
 
   async onEnd(): Promise<void> {

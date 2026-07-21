@@ -18,6 +18,10 @@ test.describe("web · guest chat interactions", () => {
     for (const tab of ["Агенты", "Папки", "Чаты"] as const) {
       await app.sidebarTab(tab).click();
       await expect(app.sidebarTab(tab)).toBeVisible();
+      // Клик реально переключил вкладку (активность — по URL ?tab=, см.
+      // Sidebar.isTabActive); без этой проверки тест был бы зелёным, даже если
+      // переключение не работает.
+      await expect.poll(() => app.isSidebarTabActive(tab)).toBe(true);
     }
     // Composer stays available after tab churn.
     await expect(app.composer()).toBeVisible();
@@ -31,7 +35,8 @@ test.describe("web · guest chat interactions", () => {
     await expect(dialog).toBeVisible();
     // The "Models" section is always present; "Agents" is conditional on availability.
     await expect(dialog.getByText("Модели", { exact: true })).toBeVisible();
-    await expect(dialog.getByRole("button").first()).toBeVisible();
+    // Список моделей реально непустой (а не «видна какая-то первая кнопка»).
+    expect(await app.modelOptions().count()).toBeGreaterThan(0);
 
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
@@ -42,6 +47,8 @@ test.describe("web · guest chat interactions", () => {
     await app.newChatButton().click();
     await expect(app.composer()).toBeVisible();
     await expect(app.composer()).toBeEditable();
+    // Последствие клика реально проверено: «Новый чат» сбросил ввод composer.
+    await expect(app.composer()).toHaveValue("");
   });
 
   test("guest sees a login call-to-action", async ({ page }) => {
@@ -77,5 +84,9 @@ test.describe("web · guest chat interactions", () => {
     await expect(page.locator('[data-state="send"]')).toBeVisible({
       timeout: 60_000,
     });
+    // Ассистент реально отрисовал непустой ответ (флип состояния сам по себе мог
+    // бы пройти и без ответа — проверяем текст последнего сообщения).
+    const reply = (await app.lastMessage().innerText()).trim();
+    expect(reply.length).toBeGreaterThan(0);
   });
 });

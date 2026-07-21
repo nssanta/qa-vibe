@@ -1,0 +1,203 @@
+/**
+ * Юнит-тесты состояния браузера из env (`../fixtures/browserState`).
+ *
+ * Запуск: `npm run test:unit --workspace @qa/e2e`.
+ * `Page`/`BrowserContext`/CDP-клиент — фейковые: настоящий браузер тут не нужен.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { Page } from "@playwright/test";
+import {
+  applyBrowserStateEnv,
+  resolveBrowserStateEnv,
+} from "../fixtures/browserState";
+
+// ── resolveBrowserStateEnv ──────────────────────────────────────────────────
+
+test("resolveBrowserStateEnv: пустой env — все флаги выключены", () => {
+  const env = resolveBrowserStateEnv({});
+  assert.deepEqual(env, {
+    clearCookies: false,
+    userAgent: "",
+    locale: "",
+    timezone: "",
+    viewport: null,
+    viewportInvalid: false,
+  });
+});
+
+test("resolveBrowserStateEnv: QA_BROWSER_CLEAR_COOKIES=1 включает clearCookies, другие значения — нет", () => {
+  assert.equal(
+    resolveBrowserStateEnv({ QA_BROWSER_CLEAR_COOKIES: "1" }).clearCookies,
+    true,
+  );
+  assert.equal(
+    resolveBrowserStateEnv({ QA_BROWSER_CLEAR_COOKIES: "0" }).clearCookies,
+    false,
+  );
+  assert.equal(
+    resolveBrowserStateEnv({ QA_BROWSER_CLEAR_COOKIES: "true" }).clearCookies,
+    false,
+  );
+});
+
+test("resolveBrowserStateEnv: QA_BROWSER_VIEWPORT парсится в width/height", () => {
+  assert.deepEqual(
+    resolveBrowserStateEnv({ QA_BROWSER_VIEWPORT: "1280x800" }).viewport,
+    { width: 1280, height: 800 },
+  );
+  assert.equal(
+    resolveBrowserStateEnv({ QA_BROWSER_VIEWPORT: "1280x800" }).viewportInvalid,
+    false,
+  );
+});
+
+test("resolveBrowserStateEnv: нераспознанный QA_BROWSER_VIEWPORT — viewport=null, viewportInvalid=true", () => {
+  const env = resolveBrowserStateEnv({ QA_BROWSER_VIEWPORT: "large" });
+  assert.equal(env.viewport, null);
+  assert.equal(env.viewportInvalid, true);
+});
+
+test("resolveBrowserStateEnv: значения триммятся, UA/locale/timezone читаются как есть", () => {
+  const env = resolveBrowserStateEnv({
+    QA_BROWSER_USER_AGENT: "  CustomUA/1.0 ",
+    QA_BROWSER_LOCALE: " en-US ",
+    QA_BROWSER_TIMEZONE: " America/New_York ",
+  });
+  assert.equal(env.userAgent, "CustomUA/1.0");
+  assert.equal(env.locale, "en-US");
+  assert.equal(env.timezone, "America/New_York");
+});
+
+// ── applyBrowserStateEnv ─────────────────────────────────────────────────────
+
+/** Фейковая страница: считает вызовы clearCookies/setViewportSize/newCDPSession. */
+function fakePage() {
+  const sent: Array<{ method: string; params?: unknown }> = [];
+  let clearCookiesCalls = 0;
+  let newCDPSessionCalls = 0;
+  const context = {
+    clearCookies: async () => {
+      clearCookiesCalls += 1;
+    },
+    newCDPSession: async () => {
+      newCDPSessionCalls += 1;
+      return {
+        send: async (method: string, params?: unknown) => {
+          sent.push({ method, params });
+          return {};
+        },
+      };
+    },
+  };
+  let viewport: { width: number; height: number } | undefined;
+  const page = {
+    context: () => context,
+    setViewportSize: async (v: { width: number; height: number }) => {
+      viewport = v;
+    },
+  } as unknown as Page;
+
+  return {
+    page,
+    sent,
+    get clearCookiesCalls() {
+      return clearCookiesCalls;
+    },
+    get newCDPSessionCalls() {
+      return newCDPSessionCalls;
+    },
+    get viewport() {
+      return viewport;
+    },
+  };
+}
+
+test("applyBrowserStateEnv: ничего не задано — ни один вызов не делается", async () => {
+  const fake = fakePage();
+  await applyBrowserStateEnv(fake.page, "chromium", resolveBrowserStateEnv({}));
+  assert.equal(fake.clearCookiesCalls, 0);
+  assert.equal(fake.newCDPSessionCalls, 0);
+  assert.equal(fake.viewport, undefined);
+});
+
+test("applyBrowserStateEnv: clearCookies=true вызывает context.clearCookies()", async () => {
+  const fake = fakePage();
+  await applyBrowserStateEnv(
+    fake.page,
+    "chromium",
+    resolveBrowserStateEnv({ QA_BROWSER_CLEAR_COOKIES: "1" }),
+  );
+  assert.equal(fake.clearCookiesCalls, 1);
+});
+
+test("applyBrowserStateEnv: viewport применяется через page.setViewportSize()", async () => {
+  const fake = fakePage();
+  await applyBrowserStateEnv(
+    fake.page,
+    "chromium",
+    resolveBrowserStateEnv({ QA_BROWSER_VIEWPORT: "1280x800" }),
+  );
+  assert.deepEqual(fake.viewport, { width: 1280, height: 800 });
+});
+
+test("applyBrowserStateEnv: невалидный viewport не применяется (не роняет вызов)", async () => {
+  const fake = fakePage();
+  await assert.doesNotReject(
+    applyBrowserStateEnv(
+      fake.page,
+      "chromium",
+      resolveBrowserStateEnv({ QA_BROWSER_VIEWPORT: "huge" }),
+    ),
+  );
+  assert.equal(fake.viewport, undefined);
+});
+
+test("applyBrowserStateEnv: userAgent в chromium открывает CDP-сессию и шлёт Network.setUserAgentOverride", async () => {
+  const fake = fakePage();
+  await applyBrowserStateEnv(
+    fake.page,
+    "chromium",
+    resolveBrowserStateEnv({ QA_BROWSER_USER_AGENT: "CustomUA/1.0" }),
+  );
+  assert.equal(fake.newCDPSessionCalls, 1);
+  assert.deepEqual(fake.sent, [
+    {
+      method: "Network.setUserAgentOverride",
+      params: { userAgent: "CustomUA/1.0" },
+    },
+  ]);
+});
+
+test("applyBrowserStateEnv: userAgent вне chromium — CDP-сессия НЕ открывается", async () => {
+  const fake = fakePage();
+  await applyBrowserStateEnv(
+    fake.page,
+    "firefox",
+    resolveBrowserStateEnv({ QA_BROWSER_USER_AGENT: "CustomUA/1.0" }),
+  );
+  assert.equal(fake.newCDPSessionCalls, 0);
+});
+
+test("applyBrowserStateEnv: locale/timezone не трогают page — нет соответствующего API", async (t) => {
+  const logs: unknown[][] = [];
+  t.mock.method(console, "log", (...args: unknown[]) => {
+    logs.push(args);
+  });
+  const fake = fakePage();
+  await applyBrowserStateEnv(
+    fake.page,
+    "chromium",
+    resolveBrowserStateEnv({
+      QA_BROWSER_LOCALE: "en-US",
+      QA_BROWSER_TIMEZONE: "America/New_York",
+    }),
+  );
+  assert.equal(fake.clearCookiesCalls, 0);
+  assert.equal(fake.newCDPSessionCalls, 0);
+  assert.ok(
+    logs.some((args) => String(args[0]).includes("QA_BROWSER_LOCALE")),
+    "должен залогировать, что locale не применён",
+  );
+});

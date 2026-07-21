@@ -80,10 +80,18 @@ test.describe("web · страница поддержки", () => {
     const app = new WebApp(page);
     await app.gotoSupportSettings();
 
-    // window.location.href = "mailto:..." не является реальной навигацией —
-    // браузер передаёт её внешнему почтовому клиенту, страница остаётся на месте.
-    await app.supportContactButton("Email").click();
+    const emailButton = app.supportContactButton("Email");
+    // Кнопка присутствует и интерактивна (не удалена, не disabled).
+    await expect(emailButton).toBeVisible();
+    await expect(emailButton).toBeEnabled();
+
+    // Клик по Email во фронте реализован как window.location.href="mailto:…"
+    // (кнопка, НЕ <a href>), т.е. это не навигация SPA — браузер отдаёт mailto
+    // внешнему почтовому клиенту, страница остаётся на месте. ОГРАНИЧЕНИЕ: раз
+    // это JS-переход без href, в headless-браузере факт открытия почты наблюдать
+    // нечем — достоверно проверяем лишь, что SPA не увело со страницы поддержки.
+    await emailButton.click();
     await expect(page).toHaveURL(/\/settings\?section=support/);
-    await expect(app.supportContactButton("Email")).toBeVisible();
+    await expect(emailButton).toBeVisible();
   });
 });

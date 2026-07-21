@@ -7,8 +7,15 @@ annotateScenario(test, meta);
 
 test.describe("web · public routes & navigation", () => {
   test("root redirects to /chat", async ({ page }) => {
+    const app = new WebApp(page);
     await page.goto("/", { waitUntil: "domcontentloaded" });
     await expect(page).toHaveURL(/\/chat/);
+    // Не ограничиваемся сменой URL: дожидаемся реального рендера чата (composer
+    // виден и интерактивен). Иначе passed мог бы ставиться на ещё белом/
+    // недогруженном экране (замечание QA про «OK на белом экране»).
+    await app.acceptCookies();
+    await app.waitForChatReady();
+    await expect(app.composer()).toBeEditable();
   });
 
   for (const path of ["/terms", "/privacy", "/rules"]) {
@@ -16,6 +23,9 @@ test.describe("web · public routes & navigation", () => {
       const app = new WebApp(page);
       await page.goto(path, { waitUntil: "domcontentloaded" });
       await app.acceptCookies();
+      // Остались на нужном маршруте (редирект на /chat не прошёл незаметно —
+      // иначе большой innerText чата ложно засчитал бы проверку).
+      await expect(page).toHaveURL(new RegExp(`${path}(?:[/?#]|$)`));
       // A legal page has real prose — assert a substantial amount of visible text.
       await expect
         .poll(

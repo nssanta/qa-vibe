@@ -66,8 +66,11 @@ const FULL_CAPABILITIES: readonly EnvCapability[] = [
  * поломать общий синглтон.
  */
 const BUILTIN_FACTORIES: Record<EnvName, () => EnvProfile> = {
-  // Прод RU-стенд. Дефолт — сохраняет прежнее поведение конфига. Никаких
-  // возможностей и предохранителей: только чтение публичных поверхностей.
+  // Прод RU-стенд. По решению владельца прод работает В ПОЛНОМ режиме (как dev):
+  // тесты МОГУТ тратить кредиты и выполнять деструктивные действия — они и должны
+  // искать баги на боевом. Инфра-доступ (прямой Mongo/seeding) на проде всё равно
+  // недоступен, поэтому capabilities пусты и codeRetrieval — только через env.
+  // Дополнительная страховка от случайного запуска — подтверждение в UI (панель).
   prod: () => ({
     name: "prod",
     urls: {
@@ -79,7 +82,7 @@ const BUILTIN_FACTORIES: Record<EnvName, () => EnvProfile> = {
     sessionCookieDomain: "maracuya.ru",
     capabilities: [],
     codeRetrieval: "env",
-    safety: { allowCreditSpend: false, allowDestructive: false },
+    safety: { allowCreditSpend: true, allowDestructive: true },
   }),
 
   // Dev-стенд maracuya.dev. Полный набор возможностей: можно ходить в Mongo,

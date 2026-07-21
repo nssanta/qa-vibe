@@ -23,17 +23,20 @@ test.describe("web · сайдбар списка чатов (гость)", () =
     }
   });
 
-  test("вкладки переключаются и помечают активную атрибутом data-mc-solid", async ({
+  test("вкладки переключаются и помечают активную (URL ?tab=)", async ({
     page,
   }) => {
     const app = new WebApp(page);
     for (const tab of ["Агенты", "Папки", "Чаты"] as const) {
       await app.sidebarTab(tab).click();
       await expect(app.sidebarTab(tab)).toBeVisible();
-      expect(
-        await app.isSidebarTabActive(tab),
-        `вкладка «${tab}» должна быть активной (data-mc-solid) после клика`,
-      ).toBe(true);
+      // Активность отражается в URL (см. Sidebar.isTabActive); poll — на случай
+      // асинхронного обновления роутера после клика.
+      await expect
+        .poll(() => app.isSidebarTabActive(tab), {
+          message: `вкладка «${tab}» должна стать активной (URL ?tab=) после клика`,
+        })
+        .toBe(true);
 
       for (const other of ["Чаты", "Агенты", "Папки"] as const) {
         if (other === tab) continue;

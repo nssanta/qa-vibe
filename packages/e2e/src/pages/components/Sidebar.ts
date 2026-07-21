@@ -20,14 +20,23 @@ export class Sidebar {
     return this.page.getByRole("button", { name: "Настройки" }).first();
   }
 
-  /** Вкладка сайдбара. Активная помечена атрибутом `data-mc-solid`. */
+  /** Вкладка сайдбара (Чаты/Агенты/Папки). */
   tab(name: "Чаты" | "Агенты" | "Папки"): Locator {
     return this.page.getByRole("button", { name, exact: true }).first();
   }
 
-  /** Активна ли вкладка (атрибут `data-mc-solid` только у активной). */
+  /**
+   * Активна ли вкладка. Активную вкладку фронт отражает в URL: `?tab=agents` /
+   * `?tab=folders`; «Чаты» — вкладка по умолчанию (без query-параметра).
+   * Прежний маркер-атрибут `data-mc-solid` на кнопке больше НЕ проставляется
+   * (проверено на dev 2026-07-21: кнопки вкладок идентичны, отличается только
+   * URL), поэтому надёжный признак переключения — query `tab`.
+   */
   async isTabActive(name: "Чаты" | "Агенты" | "Папки"): Promise<boolean> {
-    return (await this.tab(name).getAttribute("data-mc-solid")) !== null;
+    const tab = new URL(this.page.url()).searchParams.get("tab");
+    if (name === "Агенты") return tab === "agents";
+    if (name === "Папки") return tab === "folders";
+    return tab === null || tab === "chats"; // «Чаты» — вкладка по умолчанию
   }
 
   /** Поле поиска по чатам (всегда в DOM, интерактивно после раскрытия). */

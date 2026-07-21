@@ -10,7 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolveProfile } from "../env";
 
-test("дефолт = prod (без QA_ENV сохраняется прежнее поведение)", () => {
+test("дефолт = prod (полный режим, как dev — по решению владельца)", () => {
   const p = resolveProfile({});
   assert.equal(p.name, "prod");
   assert.equal(p.urls.web, "https://chat.maracuya.ru");
@@ -21,8 +21,8 @@ test("дефолт = prod (без QA_ENV сохраняется прежнее �
   assert.deepEqual(p.capabilities, []);
   assert.equal(p.codeRetrieval, "env");
   assert.deepEqual(p.safety, {
-    allowCreditSpend: false,
-    allowDestructive: false,
+    allowCreditSpend: true,
+    allowDestructive: true,
   });
 });
 
