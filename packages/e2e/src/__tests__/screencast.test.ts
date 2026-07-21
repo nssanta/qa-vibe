@@ -453,3 +453,41 @@ test("withScreencast: QA_LIVE=1 + Chromium — цепляет screencast ПЕР�
   );
   assert.equal(fake.detachCalls, 1, "CDP-сессия должна быть закрыта (detach)");
 });
+
+test("withScreencast: use() бросает — stop() всё равно вызывается (нет утечки input-поллера), ошибка пробрасывается", async (t) => {
+  mockFetch(t);
+  const fake = fakeClient();
+  const page = {
+    context: () => ({
+      newCDPSession: async () => fake.client,
+    }),
+  } as unknown as Page;
+
+  const boom = new Error("тест упал");
+  await assert.rejects(
+    () =>
+      withScreencast(
+        page,
+        "chromium",
+        async () => {
+          throw boom;
+        },
+        ENV,
+      ),
+    (err) => err === boom,
+    "исходная ошибка теста должна пробрасываться наружу",
+  );
+
+  // Несмотря на throw в use(), screencast остановлен и слушатель снят —
+  // input-поллер (take-control) не течёт в следующий спек того же worker'а.
+  assert.ok(
+    fake.sent.some((s) => s.method === "Page.stopScreencast"),
+    "stop() должен быть вызван даже при падении теста",
+  );
+  assert.equal(fake.detachCalls, 1, "CDP-сессия должна быть закрыта (detach)");
+  assert.equal(
+    fake.listenerCount("Page.screencastFrame"),
+    0,
+    "слушатель кадров должен быть снят (нет висящего поллинга)",
+  );
+});

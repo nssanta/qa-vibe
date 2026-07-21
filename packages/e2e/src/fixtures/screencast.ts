@@ -147,6 +147,206 @@ async function postFrame(
   }
 }
 
+// ── Обратный канал ввода (take-control) ─────────────────────────────────────
+//
+// Пока идёт screencast, параллельно поллим накопленные команды ввода
+// (`GET .../internal/runs/:seq/input`) и применяем их к ТОЙ ЖЕ CDP-сессии через
+// домен `Input`. Ограничение (как и у screencast): только Chromium live-прогон.
+// Всё fire-and-forget — ошибки глотаем, тест не роняем.
+
+/** Интервал опроса буфера команд ввода, мс (баланс отзывчивость/нагрузка). */
+const INPUT_POLL_INTERVAL_MS = 300;
+
+/** Таймаут одного GET-поллинга команд — не держим подвисший сокет вечно. */
+const INPUT_POLL_TIMEOUT_MS = 2000;
+
+/** Кнопка мыши (зеркалит контракт control-plane, см. live/hub.ts). */
+type LiveMouseButton = "left" | "right" | "middle";
+
+/** Команда мыши (координaты нормализованы 0..1 относительно кадра). */
+interface LiveMouseCmd {
+  type: "mouse";
+  action: "click" | "move" | "down" | "up";
+  x: number;
+  y: number;
+  button?: LiveMouseButton;
+}
+
+/** Команда клавиатуры (печатаемый текст либо именованная клавиша). */
+interface LiveKeyCmd {
+  type: "key";
+  key?: string;
+  text?: string;
+}
+
+/** Команда прокрутки колесом (координаты нормализованы 0..1, дельты — CSS-px). */
+interface LiveScrollCmd {
+  type: "scroll";
+  x: number;
+  y: number;
+  deltaY: number;
+  deltaX?: number;
+}
+
+/** Любая команда обратного канала ввода. */
+type LiveInputCmd = LiveMouseCmd | LiveKeyCmd | LiveScrollCmd;
+
+/** Размеры вьюпорта кадра (CSS-px) — масштаб нормализованных координат. */
+interface ViewportDims {
+  width: number;
+  height: number;
+}
+
+/** Битовая маска зажатых кнопок для `Input.dispatchMouseEvent.buttons`. */
+function buttonMask(button: LiveMouseButton): number {
+  if (button === "right") return 2;
+  if (button === "middle") return 4;
+  return 1;
+}
+
+/** Параметры именованной клавиши для `Input.dispatchKeyEvent`. */
+interface KeyDef {
+  key: string;
+  code: string;
+  windowsVirtualKeyCode: number;
+  text?: string;
+}
+
+/** Небольшой словарь распространённых спец-клавиш (code + virtual key code). */
+const SPECIAL_KEYS: Record<
+  string,
+  { code: string; vk: number; text?: string }
+> = {
+  Enter: { code: "Enter", vk: 13, text: "\r" },
+  Backspace: { code: "Backspace", vk: 8 },
+  Tab: { code: "Tab", vk: 9 },
+  Escape: { code: "Escape", vk: 27 },
+  Delete: { code: "Delete", vk: 46 },
+  ArrowUp: { code: "ArrowUp", vk: 38 },
+  ArrowDown: { code: "ArrowDown", vk: 40 },
+  ArrowLeft: { code: "ArrowLeft", vk: 37 },
+  ArrowRight: { code: "ArrowRight", vk: 39 },
+  Home: { code: "Home", vk: 36 },
+  End: { code: "End", vk: 35 },
+  PageUp: { code: "PageUp", vk: 33 },
+  PageDown: { code: "PageDown", vk: 34 },
+};
+
+/**
+ * Разбирает имя клавиши в параметры `Input.dispatchKeyEvent`. Для известных
+ * спец-клавиш — точный `code`/`windowsVirtualKeyCode`; для прочего одиночного
+ * символа — как text (обычно печать приходит через `text`, это лишь фолбэк).
+ *
+ * @param key Имя клавиши (DOM `KeyboardEvent.key`).
+ * @returns Параметры для dispatchKeyEvent.
+ */
+function keyDef(key: string): KeyDef {
+  const s = SPECIAL_KEYS[key];
+  if (s) {
+    return {
+      key,
+      code: s.code,
+      windowsVirtualKeyCode: s.vk,
+      ...(s.text !== undefined ? { text: s.text } : {}),
+    };
+  }
+  return {
+    key,
+    code: "",
+    windowsVirtualKeyCode: 0,
+    ...(key.length === 1 ? { text: key } : {}),
+  };
+}
+
+/**
+ * Применяет одну команду ввода к CDP-сессии (`Input.*`). Нормализованные
+ * координаты умножаются на размеры вьюпорта кадра. Ошибку одной команды
+ * глотаем (страница могла закрыться/навигироваться) — не роняем ни поллинг,
+ * ни тест.
+ *
+ * @param client CDP-сессия текущей страницы.
+ * @param cmd Команда ввода.
+ * @param dims Размеры вьюпорта кадра (CSS-px) для масштабирования.
+ */
+async function applyInputCommand(
+  client: ScreencastClient,
+  cmd: LiveInputCmd,
+  dims: ViewportDims,
+): Promise<void> {
+  try {
+    if (cmd.type === "mouse") {
+      const x = cmd.x * dims.width;
+      const y = cmd.y * dims.height;
+      const button = cmd.button ?? "left";
+      if (cmd.action === "move") {
+        await client.send("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x,
+          y,
+          button: "none",
+        });
+      } else if (cmd.action === "down") {
+        await client.send("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          x,
+          y,
+          button,
+          buttons: buttonMask(button),
+          clickCount: 1,
+        });
+      } else if (cmd.action === "up") {
+        await client.send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x,
+          y,
+          button,
+          buttons: 0,
+          clickCount: 1,
+        });
+      } else {
+        // click — press+release в одной точке.
+        await client.send("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          x,
+          y,
+          button,
+          buttons: buttonMask(button),
+          clickCount: 1,
+        });
+        await client.send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x,
+          y,
+          button,
+          buttons: 0,
+          clickCount: 1,
+        });
+      }
+    } else if (cmd.type === "scroll") {
+      await client.send("Input.dispatchMouseEvent", {
+        type: "mouseWheel",
+        x: cmd.x * dims.width,
+        y: cmd.y * dims.height,
+        deltaX: cmd.deltaX ?? 0,
+        deltaY: cmd.deltaY,
+      });
+    } else {
+      if (typeof cmd.text === "string" && cmd.text !== "") {
+        await client.send("Input.insertText", { text: cmd.text });
+      } else if (typeof cmd.key === "string" && cmd.key !== "") {
+        const def = keyDef(cmd.key);
+        await client.send("Input.dispatchKeyEvent", {
+          type: "keyDown",
+          ...def,
+        });
+        await client.send("Input.dispatchKeyEvent", { type: "keyUp", ...def });
+      }
+    }
+  } catch {
+    // Ошибку применения одной команды глотаем — take-control не роняет тест.
+  }
+}
+
 /**
  * Подключить CDP screencast к уже созданной CDP-сессии и стримить кадры.
  *
@@ -155,7 +355,8 @@ async function postFrame(
  *
  * @param client CDP-сессия (реальная либо фейковая в тестах).
  * @param env Конфигурация фикстуры (URL/секрет control-plane).
- * @returns Функция остановки захвата (стоп + отписка + `Page.stopScreencast` + detach).
+ * @returns Функция остановки захвата (стоп + отписка + `Page.stopScreencast` +
+ *   detach + остановка поллинга команд ввода take-control).
  */
 export async function attachScreencastToClient(
   client: ScreencastClient,
@@ -166,11 +367,37 @@ export async function attachScreencastToClient(
   // текущего времени (в т.ч. если часы замоканы и Date.now() стартует с 0).
   let lastSentAt = -Infinity;
 
-  const onFrame = (payload: { data: string; sessionId: number }): void => {
+  // Размеры вьюпорта для масштабирования нормализованных координат ввода.
+  // Стартовый фолбэк — параметры screencast; уточняются из metadata первого же
+  // кадра (deviceWidth/deviceHeight в CSS-px) до того, как пользователь успеет
+  // взять управление (интерактив доступен только когда виден кадр).
+  const dims: ViewportDims = {
+    width: SCREENCAST_PARAMS.maxWidth,
+    height: SCREENCAST_PARAMS.maxHeight,
+  };
+
+  const onFrame = (payload: {
+    data: string;
+    sessionId: number;
+    metadata?: { deviceWidth?: number; deviceHeight?: number };
+  }): void => {
     // Ack — сразу и безусловно: CDP останавливает поток, если не подтверждать кадры.
     client
       .send("Page.screencastFrameAck", { sessionId: payload.sessionId })
       .catch(() => {});
+
+    // Уточняем реальные размеры вьюпорта из metadata кадра (для масштаба ввода).
+    const md = payload.metadata;
+    if (
+      md !== undefined &&
+      typeof md.deviceWidth === "number" &&
+      md.deviceWidth > 0 &&
+      typeof md.deviceHeight === "number" &&
+      md.deviceHeight > 0
+    ) {
+      dims.width = md.deviceWidth;
+      dims.height = md.deviceHeight;
+    }
 
     const now = Date.now();
     if (now - lastSentAt < MIN_FRAME_INTERVAL_MS) return; // троттлинг: лишний кадр дропаем
@@ -194,7 +421,43 @@ export async function attachScreencastToClient(
     return NOOP_STOP;
   }
 
+  // Обратный канал ввода (take-control): поллим накопленные команды и применяем
+  // к этой же CDP-сессии. Стартует ТОЛЬКО после успешного screencast, чтобы
+  // путь раннего выхода (startScreencast упал) не оставлял висящий таймер.
+  let stopped = false;
+  const pollInput = async (): Promise<void> => {
+    if (stopped) return;
+    try {
+      const headers: Record<string, string> = {};
+      if (env.internalSecret !== "") {
+        headers["x-internal-secret"] = env.internalSecret;
+      }
+      const res = await fetch(
+        `${env.controlUrl}/api/v1/qa/internal/runs/${env.runSeq}/input`,
+        { headers, signal: AbortSignal.timeout(INPUT_POLL_TIMEOUT_MS) },
+      );
+      if (!res.ok) return;
+      const body = (await res.json()) as { commands?: unknown };
+      const commands = Array.isArray(body.commands)
+        ? (body.commands as LiveInputCmd[])
+        : [];
+      for (const cmd of commands) {
+        if (stopped) break;
+        await applyInputCommand(client, cmd, dims);
+      }
+    } catch {
+      // Сеть/таймаут/битый JSON — глотаем (как postFrame); повторим на след. тике.
+    }
+  };
+  const inputTimer = setInterval(() => {
+    void pollInput();
+  }, INPUT_POLL_INTERVAL_MS);
+  // Не держим процесс воркера живым только из-за таймера (страховка от утечки).
+  (inputTimer as { unref?: () => void }).unref?.();
+
   return async () => {
+    stopped = true;
+    clearInterval(inputTimer);
     client.off("Page.screencastFrame", onFrame);
     try {
       await client.send("Page.stopScreencast");
@@ -260,8 +523,15 @@ export async function withScreencast(
   env: ScreencastEnv = resolveScreencastEnv(),
 ): Promise<void> {
   const stop = await attachScreencast(page, browserName, env);
-  await use(page);
-  await stop();
+  // try/finally ОБЯЗАТЕЛЕН: при падении теста (throw в use) без него stop() не
+  // вызвался бы, и setInterval input-поллинга (take-control) утёк бы в
+  // следующий спек того же worker'а — два поллера начали бы дренажить один seq
+  // и ломать take-control. stop() идемпотентна, повторный вызов безопасен.
+  try {
+    await use(page);
+  } finally {
+    await stop();
+  }
 }
 
 export { test, expect } from "@playwright/test";
