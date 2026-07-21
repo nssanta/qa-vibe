@@ -26,7 +26,7 @@ test("применяет дефолты для необязательных по
   assert.deepEqual(meta.requires, []);
   assert.deepEqual(meta.relatedServices, []);
   assert.equal(meta.destructive, false);
-  assert.deepEqual(meta.envPolicy, { dev: "full", prod: "safe" });
+  assert.deepEqual(meta.envPolicy, { dev: "full", prod: "full" });
 });
 
 test("llmChecks: strict по умолчанию false (advisory)", () => {

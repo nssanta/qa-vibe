@@ -94,12 +94,13 @@ export const ScenarioMetaSchema = z.object({
   /** Требуемые capabilities (напр. auth, chat, mongo-direct, credit-topup, llm). */
   requires: z.array(z.string().min(1)).default([]),
   /**
-   * Политика прогона по окружениям. Дефолт: dev='full', prod='safe'.
+   * Политика прогона по окружениям. Дефолт: dev='full', prod='full'
+   * (прод работает в полном режиме, как dev — по решению владельца).
    * Незаданные окружения трактуются потребителем по своему усмотрению.
    */
   envPolicy: z
     .record(EnvNameSchema, EnvActionSchema)
-    .default({ dev: "full", prod: "safe" }),
+    .default({ dev: "full", prod: "full" }),
   /** Разрушающий ли сценарий (меняет/удаляет данные). Дефолт: false. */
   destructive: z.boolean().default(false),
   /** Имена сервисов платформы для выборки логов Loki. Дефолт: []. */

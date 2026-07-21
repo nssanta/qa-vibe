@@ -173,7 +173,7 @@ test("пишет catalog.json с корректной структурой", asy
   // Дефолты применены при сборке.
   assert.deepEqual(onDisk.scenarios[0].envPolicy, {
     dev: "full",
-    prod: "safe",
+    prod: "full",
   });
 });
 
