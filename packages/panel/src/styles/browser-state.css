@@ -1,0 +1,140 @@
+/* Стили компонента «Состояние браузера» (BrowserStateControls) + точечный
+   фикс вёрстки хедера шага конструктора (TimelineStep, CreateSection) — см.
+   блок ниже. Использовать ТОЛЬКО CSS-переменные тем (var(--...)), не
+   хардкодить цвета. */
+
+.browser-state {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Кнопка-переключатель — «тихая», в тон wizard-add__toggle: не перетягивает акцент CTA. */
+.browser-state__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 7px 13px;
+  background: none;
+  background-image: none;
+  color: var(--text);
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  clip-path: none;
+  box-shadow: none;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 600;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.browser-state__toggle:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--bg-hover);
+  filter: none;
+  transform: none;
+  box-shadow: none;
+}
+
+.browser-state__chev {
+  color: var(--text-muted);
+}
+
+.browser-state__count {
+  font-weight: 400;
+}
+
+.browser-state__body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+}
+
+.browser-state__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px 14px;
+}
+
+.browser-state__grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.browser-state__grid input {
+  min-width: 0;
+  width: 100%;
+}
+
+.browser-state__viewport {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.browser-state__viewport label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.browser-state__viewport input {
+  min-width: 0;
+  width: 100%;
+}
+
+.browser-state__x {
+  color: var(--text-muted);
+  padding-bottom: 9px;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Фикс наложения кнопок в хедере шага конструктора (TimelineStep).
+   Раньше `.wizard-tl__ctrls` (▲ ▼ ✕, styles.css) лежал `position: absolute`
+   поверх `.wizard-tl__summary` — на hover/на узких экранах налезал на бейдж
+   «исправить» и шеврон (баг из скрина пользователя). Оборачиваем summary и
+   ctrls в один флекс-ряд с зазором: ctrls больше не абсолютный слой поверх
+   текста, а обычный сосед в строке — наложения нет ни в свёрнутом виде, ни
+   на мобильной ширине. Поведение проявления по hover (styles.css,
+   .wizard-tl__card:hover/:focus-within) не трогаем — переопределяем только
+   позиционирование (выше по специфичности: два класса вместо одного). */
+.wizard-tl__header {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.wizard-tl__header .wizard-tl__summary {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wizard-tl__header .wizard-tl__ctrls {
+  position: static;
+  margin: 0;
+  padding: 8px 10px 0 0;
+  flex: 0 0 auto;
+}
+
+/* На узких экранах — тот же ряд, просто без правого паддинга (карточка и так
+   узкая). Правило из styles.css (@media hover:none) больше не нужно для
+   позиционирования — оно перекрыто выше, но пусть остаётся мёртвым кодом. */
+@media (max-width: 480px) {
+  .wizard-tl__header .wizard-tl__ctrls {
+    padding: 0;
+  }
+}

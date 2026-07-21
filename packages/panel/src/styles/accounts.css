@@ -1,0 +1,83 @@
+/* Стили раздела «Аккаунты». Использовать ТОЛЬКО CSS-переменные тем (var(--...)), не хардкодить цвета. */
+
+/* Шапка блока «Аккаунты»: live-индикатор + кнопка добавления рядом. */
+.acc-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Форма добавления/правки аккаунта — на базе .run-form, чуть просторнее под подписи полей. */
+.acc-form {
+  margin-bottom: 18px;
+  padding: 16px;
+}
+
+.acc-form__note {
+  flex: 1 1 220px;
+}
+
+/* В режиме правки идентифицирующие поля (env/role/email) показываются как есть,
+   не как редактируемые контролы — менять их через upsert нельзя (это создало бы
+   дублирующую запись вместо обновления текущей, см. AccountForm). */
+.acc-form__identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 100%;
+  padding: 8px 0 4px;
+}
+
+.acc-mask {
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  letter-spacing: 0.03em;
+}
+
+.acc-row-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Инструкция ручного входа — единичный аккордеон (переиспользует .suite-accordion). */
+.acc-guide {
+  width: 100%;
+}
+
+.acc-guide__header {
+  flex-wrap: wrap;
+  text-align: left;
+}
+
+.acc-guide__body {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.acc-guide__steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.acc-guide__cmd {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-x: auto;
+  white-space: pre;
+  color: var(--accent);
+}

@@ -9,7 +9,9 @@ import {
   getRun,
   htmlReportUrl,
   liveStreamUrl,
+  sendLiveInput,
   stopRun,
+  type LiveInputCommand,
 } from "../api";
 import { ApiErrorBanner } from "../components/Banner";
 import { DurationBar } from "../components/Bars";
@@ -24,7 +26,7 @@ import { targetHost } from "../constants";
 import { describeRunWhat, formatDateTime, formatDuration, runDurationMs, stripAnsi, testKey } from "../format";
 import { describeDraftStep, stepGlyph } from "../steps";
 import { classifyStatus } from "../statusKinds";
-import type { RunTestAttachment, RunTestResult, ScenarioMeta } from "../types";
+import type { RunStatus, RunTestAttachment, RunTestResult, ScenarioMeta } from "../types";
 
 type StatusFilter = "all" | "failed" | "skipped";
 
@@ -449,11 +451,13 @@ function RunProgressPanel({
   total,
   currentTitle,
   currentProject,
+  currentStep,
 }: {
   done: number;
   total: number;
   currentTitle: string | null;
   currentProject: string | null;
+  currentStep: string | null;
 }): JSX.Element {
   const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
   const filled = Math.round((pct / 100) * PROGRESS_SEGMENTS);
@@ -505,6 +509,13 @@ function RunProgressPanel({
           </span>
         </div>
       )}
+      {currentStep !== null && currentStep !== "" && (
+        <div className="run-progress__step">
+          <span>
+            Шаг: <code>{currentStep}</code>
+          </span>
+        </div>
+      )}
     </div>
   );
 }
@@ -516,46 +527,149 @@ interface LiveFrame {
   dataBase64: string;
 }
 
+/** Порог троттлинга отправки mousemove в режиме управления (take-control), мс. */
+const MOVE_THROTTLE_MS = 60;
+
 /**
- * Живой экран браузера — режим наблюдения за прогоном (вариант A). Подключается
- * к SSE-потоку кадров (`GET /runs/:seq/live`, см. liveStreamUrl в api.ts) и
- * показывает последний полученный JPEG-кадр в реальном времени. Секция
- * монтируется только когда `run.live === true` (см. вызывающий код ниже) —
- * при отсутствии этого флага секции нет вовсе.
+ * Именованные клавиши, которые пробрасываем как `key` (а не как печатаемый
+ * текст): навигация/управление. Обычные символы уходят через `text`.
+ */
+const FORWARD_NAMED_KEYS = new Set<string>([
+  "Enter",
+  "Backspace",
+  "Tab",
+  "Escape",
+  "Delete",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+/** Ограничивает число в [0, 1] (нормализованная координата кадра). */
+function clamp01(n: number): number {
+  if (n < 0) return 0;
+  if (n > 1) return 1;
+  return n;
+}
+
+/**
+ * Переводит экранную точку курсора в НОРМАЛИЗОВАННУЮ (0..1) точку внутри
+ * отрисованного кадра `<img>`. Учитывает `object-fit: contain`: в
+ * полноэкранном режиме кадр может быть с «полосами» по краям, поэтому считаем
+ * от реального content-box (по natural-размерам картинки), а не от всего бокса
+ * `<img>`. Раннер потом умножит нормализованные координаты на размеры вьюпорта.
+ *
+ * @param clientX Экранная X курсора (`MouseEvent.clientX`).
+ * @param clientY Экранная Y курсора (`MouseEvent.clientY`).
+ * @param img Элемент кадра.
+ * @returns Точка {x,y} в 0..1 или null, если бокс/картинка ещё не измеримы.
+ */
+function normalizedPoint(
+  clientX: number,
+  clientY: number,
+  img: HTMLImageElement,
+): { x: number; y: number } | null {
+  const rect = img.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return null;
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  let contentW = rect.width;
+  let contentH = rect.height;
+  let offX = 0;
+  let offY = 0;
+  if (nw > 0 && nh > 0) {
+    const imgAspect = nw / nh;
+    const boxAspect = rect.width / rect.height;
+    if (boxAspect > imgAspect) {
+      // Бокс шире кадра — полосы слева/справа.
+      contentH = rect.height;
+      contentW = contentH * imgAspect;
+      offX = (rect.width - contentW) / 2;
+    } else {
+      // Бокс выше кадра — полосы сверху/снизу.
+      contentW = rect.width;
+      contentH = contentW / imgAspect;
+      offY = (rect.height - contentH) / 2;
+    }
+  }
+  const px = clientX - rect.left - offX;
+  const py = clientY - rect.top - offY;
+  return { x: clamp01(px / contentW), y: clamp01(py / contentH) };
+}
+
+/**
+ * Живой экран браузера. Два режима: «Смотреть» (наблюдение, вариант A —
+ * подключается к SSE-потоку кадров `GET /runs/:seq/live` и показывает последний
+ * JPEG-кадр в реальном времени) и «Взять управление» (take-control — клики,
+ * ввод текста и скролл прямо в трансляции). Секция монтируется только когда
+ * `run.live === true` (см. вызывающий код ниже).
  *
  * Контракт потока: `event: frame` → JSON `{frameNo, ts, dataBase64}` (кадр —
  * base64 JPEG); `event: end` → поток закрыт (тест на бэке завершился).
  *
+ * Take-control: по событиям на кадре считаем НОРМАЛИЗОВАННЫЕ координаты (0..1
+ * от реального размера `<img>`, letterbox-aware) и шлём POST /runs/:seq/input
+ * (см. sendLiveInput). Раннер (e2e-фикстура) поллит буфер и применяет команды
+ * к CDP-сессии. ОГРАНИЧЕНИЕ: интерактив работает только для Chromium
+ * live-прогонов (CDP `Input.dispatch*`); mousemove троттлится, клики/клавиши —
+ * сразу. Клавиатура — когда экран в фокусе (клик по нему фокусирует вьюпорт).
+ *
  * @param seq Номер прогона (для URL потока).
- * @param finished Прогон уже в терминальном статусе — поток не открываем/не
- *   переоткрываем (авто-reconnect EventSource на несостоявшихся статусах не нужен).
+ * @param status Актуальный статус прогона. Поток открываем ТОЛЬКО когда
+ *   "running": в "queued" сервер откажет в подписке (см. control/src/http/api.ts),
+ *   а терминальные статусы транслировать нечего. Переход queued→running должен
+ *   переоткрыть поток — поэтому status приходит реальным, а не булевым finished
+ *   (иначе queued→running не меняло флаг и поток не переоткрывался — cold-start
+ *   баг: экран навсегда застревал на «загрузке»).
  */
 function LiveScreen({
   seq,
-  finished,
+  status,
   currentTitle,
   currentProject,
   videoUrl,
 }: {
   seq: number;
-  finished: boolean;
+  status: RunStatus;
   currentTitle: string | null;
   currentProject: string | null;
-  /** Ссылка на видеозапись прогона (первый video-артефакт) — показывается прямо
+  /** Ссылка на видеозапись самого длинного теста прогона — показывается прямо
    *  в блоке после завершения, чтобы не искать «где-то ниже». null — записи нет. */
   videoUrl: string | null;
 }): JSX.Element {
   const [frame, setFrame] = useState<LiveFrame | null>(null);
   const [ended, setEnded] = useState(false);
+  // Счётчик мягких переподключений: растёт, когда сервер отказал в подписке,
+  // т.к. прогон ещё не "running" (гонка cold-start) — заставляет эффект ниже
+  // переоткрыть поток, не гася экран (см. onEnd).
+  const [reconnectTick, setReconnectTick] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  // Живой прогон — только пока идёт исполнение; терминальные статусы (в т.ч.
+  // событие end от сервера через `ended`) гасят экран в «завершено».
+  const running = status === "running";
+  const finished = status !== "queued" && status !== "running";
+  // Режим «Взять управление» (take-control). По умолчанию — наблюдение.
+  const [controlMode, setControlMode] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  // Метка последней отправки mousemove — для троттлинга (см. MOVE_THROTTLE_MS).
+  const lastMoveRef = useRef(0);
 
   useEffect(() => {
-    // Терминальный статус — не открываем поток вовсе (и не переоткрываем,
-    // если он уже был закрыт раньше событием `end`).
-    if (finished) return;
+    // Поток открываем ТОЛЬКО когда прогон реально идёт (running): в "queued"
+    // сервер откажет в подписке, а терминальные статусы транслировать нечего.
+    // Зависимость от `running` гарантирует переоткрытие на переходе
+    // queued→running (раньше зависели от булева finished, который на этом
+    // переходе не менялся — поток не переоткрывался, экран застревал).
+    if (!running) return;
 
     const es = new EventSource(liveStreamUrl(seq));
+    let retryTimer: number | undefined;
 
     const onFrame = (e: Event): void => {
       try {
@@ -565,24 +679,51 @@ function LiveScreen({
         // Битый/неожиданный кадр — пропускаем, ждём следующий, экран не валим.
       }
     };
-    const onEnd = (): void => {
-      setEnded(true);
+    const onEnd = (e: Event): void => {
       es.close();
+      // Сервер шлёт event:end в двух разных смыслах — различаем по reason:
+      //  - ОТКАЗ подписки, пока прогон ещё не "running" (reason со статусом
+      //    "queued" либо "run not found", см. control/src/http/api.ts) — это НЕ
+      //    конец прогона, а гонка cold-start: НЕ гасим экран, а через паузу
+      //    мягко переподключаемся (bump reconnectTick → эффект переоткроет);
+      //  - штатное завершение прогона (live/hub.ts шлёт пустой data) либо
+      //    реконнект к уже терминальному прогону (reason с терминальным
+      //    статусом) — реальный конец: гасим экран, как раньше.
+      let notStarted = false;
+      try {
+        const d = JSON.parse((e as MessageEvent<string>).data) as { reason?: string };
+        if (
+          typeof d.reason === "string" &&
+          (d.reason.includes("queued") ||
+            d.reason.includes("not found") ||
+            d.reason.includes("inactive"))
+        ) {
+          notStarted = true;
+        }
+      } catch {
+        // Пустой/битый data — трактуем как штатное завершение прогона.
+      }
+      if (notStarted) {
+        retryTimer = window.setTimeout(() => setReconnectTick((t) => t + 1), 1000);
+      } else {
+        setEnded(true);
+      }
     };
     es.addEventListener("frame", onFrame);
     es.addEventListener("end", onEnd);
     // onerror намеренно не обрабатываем — EventSource переподключается сам
-    // (дефолтное поведение браузера). Ручное переоткрытие нужно только когда
-    // прогон дошёл до терминального статуса — это гасится через `finished`
-    // выше (эффект не пересоздаст соединение, пока finished не станет true,
-    // а когда станет — cleanup ниже закроет поток и новый уже не откроется).
+    // (дефолтное поведение браузера). Ручное переоткрытие нужно лишь на
+    // переходах статуса — это делает зависимость от `running`/reconnectTick
+    // ниже; когда прогон дойдёт до терминала, running станет false и cleanup
+    // закроет поток, а новый уже не откроется.
 
     return () => {
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       es.removeEventListener("frame", onFrame);
       es.removeEventListener("end", onEnd);
       es.close();
     };
-  }, [seq, finished]);
+  }, [seq, running, reconnectTick]);
 
   // Синхронизация состояния кнопки с реальным fullscreen (Esc/системный выход).
   useEffect(() => {
@@ -607,24 +748,131 @@ function LiveScreen({
   // Титр текущего действия: пока идёт — текущий тест/шаг, иначе — «завершено».
   const nowLabel = currentTitle !== null && currentTitle !== "" ? currentTitle : "выполняется тест";
 
+  // Управление доступно только пока прогон живой (не завершён). controlMode —
+  // выбор пользователя; controlActive — фактическая активность режима.
+  const controlActive = controlMode && !showDone;
+
+  // Прогон завершился — принудительно возвращаем режим наблюдения (управлять
+  // нечем; заодно чистим UI-состояние тумблера при повторном открытии).
+  useEffect(() => {
+    if (showDone && controlMode) setControlMode(false);
+  }, [showDone, controlMode]);
+
+  /** Отправить команду ввода (fire-and-forget): ошибки сети/сессии — молча. */
+  const send = (cmd: LiveInputCommand): void => {
+    void sendLiveInput(seq, cmd).catch(() => {
+      // Транзиентная ошибка — наблюдение важнее, экран не трогаем.
+    });
+  };
+
+  /** Движение мыши над кадром → команда move (троттлинг). */
+  const onImgMouseMove = (e: MouseEvent<HTMLImageElement>): void => {
+    if (!controlActive) return;
+    const now = Date.now();
+    if (now - lastMoveRef.current < MOVE_THROTTLE_MS) return;
+    lastMoveRef.current = now;
+    const img = imgRef.current;
+    if (img === null) return;
+    const p = normalizedPoint(e.clientX, e.clientY, img);
+    if (p === null) return;
+    send({ type: "mouse", action: "move", x: p.x, y: p.y });
+  };
+
+  /** Клик по кадру → команда click + фокус на вьюпорт (чтобы пошла клавиатура). */
+  const onImgClick = (e: MouseEvent<HTMLImageElement>): void => {
+    if (!controlActive) return;
+    const img = imgRef.current;
+    if (img === null) return;
+    const p = normalizedPoint(e.clientX, e.clientY, img);
+    if (p === null) return;
+    send({ type: "mouse", action: "click", x: p.x, y: p.y });
+    viewportRef.current?.focus();
+  };
+
+  // Скролл (колесо) и клавиатура — нативные слушатели: wheel с passive:false
+  // (нужен preventDefault, иначе прокрутится страница), keydown ловим при
+  // фокусе на вьюпорте. Активны только в режиме управления.
+  useEffect(() => {
+    if (!controlActive) return;
+    const viewport = viewportRef.current;
+    if (viewport === null) return;
+
+    const onWheel = (e: WheelEvent): void => {
+      const img = imgRef.current;
+      if (img === null) return;
+      const p = normalizedPoint(e.clientX, e.clientY, img);
+      if (p === null) return;
+      e.preventDefault();
+      send({ type: "scroll", x: p.x, y: p.y, deltaY: e.deltaY, deltaX: e.deltaX });
+    };
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      // Комбинации с Ctrl/Meta/Alt не перехватываем — оставляем браузеру
+      // (обновление, devtools, копирование и прочие шорткаты).
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.length === 1) {
+        e.preventDefault();
+        send({ type: "key", text: e.key });
+      } else if (FORWARD_NAMED_KEYS.has(e.key)) {
+        e.preventDefault();
+        send({ type: "key", key: e.key });
+      }
+      // Прочие (F5, функциональные) — не трогаем.
+    };
+
+    viewport.addEventListener("wheel", onWheel, { passive: false });
+    viewport.addEventListener("keydown", onKeyDown);
+    return () => {
+      viewport.removeEventListener("wheel", onWheel);
+      viewport.removeEventListener("keydown", onKeyDown);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controlActive, seq]);
+
   return (
     <section className="panel-block live-screen" data-augmented-ui="tl-clip br-clip border">
       <div className="panel-block__header">
         <h2>👁 Живой экран</h2>
-        <button
-          type="button"
-          className="live-screen__fs-btn"
-          onClick={toggleFullscreen}
-          title={isFullscreen ? "Выйти из полноэкранного режима (Esc)" : "Развернуть на весь экран"}
-        >
-          {isFullscreen ? "⇲ Свернуть" : "⛶ Во весь экран"}
-        </button>
+        <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+          {!showDone && (
+            <div className="filter-tabs" role="group" aria-label="Режим живого экрана">
+              <button
+                type="button"
+                className={!controlMode ? "filter-tab filter-tab--active" : "filter-tab"}
+                onClick={() => setControlMode(false)}
+                title="Только наблюдение (по умолчанию)"
+              >
+                👁 Смотреть
+              </button>
+              <button
+                type="button"
+                className={controlMode ? "filter-tab filter-tab--active" : "filter-tab"}
+                onClick={() => {
+                  setControlMode(true);
+                  // Фокус на вьюпорт — чтобы сразу заработала клавиатура.
+                  requestAnimationFrame(() => viewportRef.current?.focus());
+                }}
+                title="Кликать и печатать прямо в трансляции браузера (только Chromium)"
+              >
+                🕹 Взять управление
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="live-screen__fs-btn"
+            onClick={toggleFullscreen}
+            title={isFullscreen ? "Выйти из полноэкранного режима (Esc)" : "Развернуть на весь экран"}
+          >
+            {isFullscreen ? "⇲ Свернуть" : "⛶ Во весь экран"}
+          </button>
+        </div>
       </div>
 
       {/* Заметный титр текущего действия — «один взгляд, живёт или нет». */}
       <div className={`live-screen__status ${showDone ? "live-screen__status--done" : ""}`}>
         {showDone ? (
-          <span className="live-screen__now">■ завершено — запись прогона (воспроизводится ниже)</span>
+          <span className="live-screen__now">■ завершено — запись самого длинного теста прогона (не весь прогон)</span>
         ) : (
           <>
             <span className="live-screen__now">
@@ -633,14 +881,45 @@ function LiveScreen({
             </span>
             <span className="live-screen__live" aria-live="polite">
               <span className="live-screen__badge-dot" aria-hidden="true" />
-              LIVE
+              {controlActive ? "УПРАВЛЕНИЕ" : "LIVE"}
               {frame !== null && <span className="live-screen__frame"> · кадр {frame.frameNo}</span>}
             </span>
           </>
         )}
       </div>
 
-      <div className="live-screen__viewport" ref={viewportRef}>
+      {/* Подсказка в режиме управления — «наведи и кликай прямо здесь». */}
+      {controlActive && (
+        <div
+          style={{
+            marginTop: "8px",
+            padding: "8px 12px",
+            border: "1px solid color-mix(in srgb, var(--accent) 45%, transparent)",
+            borderRadius: "4px",
+            background: "color-mix(in srgb, var(--accent) 8%, transparent)",
+            fontSize: "13px",
+            color: "var(--text)",
+          }}
+        >
+          🕹 <strong>Управление включено.</strong> Наводи, кликай и печатай прямо в экране ниже.
+          Клавиатура работает, когда экран в фокусе (кликни по нему). Скролл — колесом мыши.
+          Работает только для Chromium-прогонов.
+        </div>
+      )}
+
+      <div
+        className="live-screen__viewport"
+        ref={viewportRef}
+        tabIndex={controlActive ? 0 : -1}
+        aria-label={
+          controlActive ? "Живой экран — режим управления: кликай и печатай прямо здесь" : undefined
+        }
+        style={
+          controlActive
+            ? { cursor: "crosshair", outline: "2px solid var(--accent)", outlineOffset: "-2px" }
+            : undefined
+        }
+      >
         {!showDone && frame === null && (
           <div className="live-screen__placeholder">
             <span className="spinner" aria-hidden="true" />
@@ -649,9 +928,14 @@ function LiveScreen({
         )}
         {!showDone && frame !== null && (
           <img
+            ref={imgRef}
             className="live-screen__img"
             src={`data:image/jpeg;base64,${frame.dataBase64}`}
             alt="Живой экран браузера во время теста"
+            draggable={false}
+            onMouseMove={controlActive ? onImgMouseMove : undefined}
+            onClick={controlActive ? onImgClick : undefined}
+            style={controlActive ? { cursor: "crosshair" } : undefined}
           />
         )}
         {showDone && videoUrl !== null && (
@@ -670,7 +954,10 @@ function LiveScreen({
           </div>
         )}
       </div>
-      <p className="hint live-screen__foot">Экран браузера в реальном времени во время теста — работает для Chromium.</p>
+      <p className="hint live-screen__foot">
+        Экран браузера в реальном времени во время теста. «Взять управление» — кликать и печатать прямо
+        в трансляции (только Chromium-прогоны).
+      </p>
     </section>
   );
 }
@@ -892,6 +1179,7 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
                 total={progress?.total ?? 0}
                 currentTitle={progress?.current?.title ?? null}
                 currentProject={progress?.current?.project ?? null}
+                currentStep={progress?.currentStep ?? null}
               />
             )}
 
@@ -944,16 +1232,25 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
           {data.run.live === true && (
             <LiveScreen
               seq={data.run.seq}
-              finished={data.run.status !== "queued" && data.run.status !== "running"}
+              status={data.run.status}
               currentTitle={progress?.current?.title ?? null}
               currentProject={progress?.current?.project ?? null}
               videoUrl={(() => {
-                // Первый video-артефакт прогона — показать записью прямо в блоке.
+                // Видеозапись самого ДЛИННОГО теста прогона. Раньше брали первый
+                // попавшийся video-артефакт, но в live-прогоне стадия схлопнута в
+                // один прогон с несколькими тестами, у каждого свой .webm; первым
+                // часто идёт короткий тест (~2с) — и показывалась именно его запись
+                // вместо основной. Выбираем тест с максимальным durationMs среди
+                // всех, у кого запись есть; если записи нет ни у кого — null.
+                let best: { url: string; durationMs: number } | null = null;
                 for (const t of perTest) {
                   const v = (t.attachments ?? []).find((a) => a.kind === "video");
-                  if (v !== undefined) return artifactUrl(v.path);
+                  if (v === undefined) continue;
+                  if (best === null || t.durationMs > best.durationMs) {
+                    best = { url: artifactUrl(v.path), durationMs: t.durationMs };
+                  }
                 }
-                return null;
+                return best?.url ?? null;
               })()}
             />
           )}

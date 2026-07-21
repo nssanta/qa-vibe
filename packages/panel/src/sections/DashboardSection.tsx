@@ -1,8 +1,10 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
-import { createRun, getCatalog, getRuns } from "../api";
+import { createRun, getCatalog, getRuns, parseAccountKeyForRun } from "../api";
+import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
 import { StackedBar } from "../components/Bars";
+import { BrowserStateControls, type BrowserState } from "../components/BrowserStateControls";
 import { InfoTip } from "../components/InfoTip";
 import { LiveDot } from "../components/LiveDot";
 import { PlatformChips } from "../components/PlatformChips";
@@ -12,8 +14,9 @@ import { StatCard } from "../components/StatCard";
 import { StatusBadge } from "../components/StatusBadge";
 import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
+import { confirmDialog } from "../components/ConfirmModal";
 import { ENV_LABELS, ENV_WARNINGS, KNOWN_ENVS, KNOWN_SUITES, SUITE_PRESETS, targetHost } from "../constants";
-import { isPhosphorTheme, useFetch, useSelectedEnv, type Route, type Theme } from "../hooks";
+import { isPhosphorTheme, useFetch, useSelectedAccount, useSelectedEnv, type Route, type Theme } from "../hooks";
 import { describeRunWhat, formatDateTime, formatDuration, runDurationMs, suiteScenarioCount } from "../format";
 import type { RunDoc, ScenarioMeta } from "../types";
 
@@ -49,11 +52,20 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
   const [env, setEnv] = useSelectedEnv();
   const [platforms, setPlatforms] = useState<Set<string>>(new Set());
   const [live, setLive] = useState(false);
+  const [account] = useSelectedAccount();
+  const [browserState, setBrowserState] = useState<BrowserState>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const effectiveSuite = suiteCustom.trim() !== "" ? suiteCustom.trim() : suiteSelect;
   const envWarning = ENV_WARNINGS[env as keyof typeof ENV_WARNINGS];
+  const parsedAccount = parseAccountKeyForRun(account);
+  // Аккаунт сохранён в vault для другого env, чем выбран для прогона — сессия
+  // резолвится раннером по env+role самого прогона (см. api.ts,
+  // parseAccountKeyForRun), поэтому в этом случае реально применится сессия
+  // другого аккаунта той же роли на env прогона (если она вообще есть), а не
+  // выбранная здесь. Предупреждаем, чтобы не удивлялись молча.
+  const accountEnvMismatch = parsedAccount !== null && parsedAccount.env !== env;
 
   const togglePlatform = (p: string): void => {
     setPlatforms((prev) => {
@@ -66,15 +78,36 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
 
   const onSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
+    // Боевой прод работает в полном режиме (деструктив/трата разрешены) — один
+    // явный клик подтверждения, чтобы не запустить по проду случайно.
+    if (env === "prod") {
+      const ok = await confirmDialog({
+        title: "Запуск по БОЕВОМУ проду",
+        message: `Прогон «${effectiveSuite}» пойдёт на боевом ${targetHost(
+          "prod",
+        )} в ПОЛНОМ режиме — деструктивные действия и трата кредитов разрешены. Продолжить?`,
+        confirmLabel: "Запустить на проде",
+        cancelLabel: "Отмена",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     setSubmitting(true);
     setSubmitError(null);
     try {
+      const hasBrowserState = Object.values(browserState).some(
+        (v) => v !== undefined && v !== "" && v !== false,
+      );
       const res = await createRun({
         suite: effectiveSuite,
         env,
         platforms: platforms.size > 0 ? Array.from(platforms).join(",") : undefined,
         actor: "panel",
         live: live ? true : undefined,
+        ...(parsedAccount !== null
+          ? { accountId: parsedAccount.accountId, role: parsedAccount.role }
+          : {}),
+        ...(hasBrowserState ? { browserState } : {}),
       });
       pushSuccessToast(`Прогон #${res.seq} поставлен в очередь — открыть →`, () =>
         navigate({ name: "run-detail", seq: res.seq }),
@@ -151,8 +184,8 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
               чек-лист»).
             </li>
             <li>
-              Проверь <strong>окружение</strong>: dev — тестовый стенд, там можно всё; prod — боевой, гоняем только
-              быструю проверку.
+              Проверь <strong>окружение</strong>: dev — тестовый стенд, там можно всё; prod — боевой стенд, работает в
+              полном режиме (как dev), запуск подтверждается вручную.
             </li>
             <li>
               Жми <strong>Запустить</strong> — прогон появится в «Прогонах» ниже, ход виден вживую, по клику — деталка с
@@ -212,7 +245,7 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
             <label data-tour="env">
               <span className="field-label-row">
                 Env
-                <InfoTip text="Окружение, в котором выполняются тесты. dev/local — без ограничений. prod — только safe smoke, чтобы не тратить продовые ресурсы/деньги. Общий выбор для всей панели (см. также сайдбар)." />
+                <InfoTip text="Окружение, в котором выполняются тесты. dev/local — без ограничений. prod — боевой стенд, полный режим (как dev): деструктив/трата разрешены, запуск подтверждается вручную. Общий выбор для всей панели (см. также сайдбар)." />
               </span>
               <Select
                 value={env}
@@ -229,6 +262,19 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
               </span>
               <PlatformChips selected={platforms} onToggle={togglePlatform} />
             </label>
+            <label>
+              <span className="field-label-row">
+                Под каким аккаунтом
+                <InfoTip text="Запустить тест от имени сохранённого в разделе «Аккаунты» пользователя — иначе бот увидит гостя и может упереться в гостевой лимит сообщений. Общий выбор для всей панели." />
+              </span>
+              <AccountPicker ariaLabel="Аккаунт запуска" />
+              {accountEnvMismatch && (
+                <span className="env-selector__warning">
+                  аккаунт сохранён для env «{parsedAccount!.env}», а прогон — на «{env}»: применится сессия для
+                  роли {parsedAccount!.role} на env «{env}» (если она есть в vault), не обязательно этого аккаунта
+                </span>
+              )}
+            </label>
             <div className="mission-form__live-field">
               <span className="field-label-row">
                 Режим
@@ -237,6 +283,8 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
               <Switch checked={live} onChange={setLive} label="👁 Смотреть вживую" />
             </div>
           </div>
+
+          <BrowserStateControls value={browserState} onChange={setBrowserState} />
 
           <div className="mission-form__launch" data-tour="launch">
             <button type="submit" className="launch-btn" data-augmented-ui="br-clip border" disabled={submitting}>

@@ -1,0 +1,53 @@
+/* Стили раздела «Расписания». Использовать ТОЛЬКО CSS-переменные тем (var(--...)), не хардкодить цвета. */
+
+/* Форма создания/правки расписания — переиспользует .run-form (флекс-ряд полей),
+   добавляем только то, чего не хватает: блок cron (инпут + пресеты + расшифровка)
+   на всю ширину и ряд кнопок действий. */
+.schedule-form__cron {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  flex-basis: 100%;
+}
+
+.schedule-form__preview {
+  color: var(--accent);
+}
+
+.schedule-form__enabled {
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: 2px;
+}
+
+.schedule-form__actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+/* Кнопки «Править»/«Удалить» в строке таблицы. */
+.schedule-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Дружелюбная крупная пустышка (иконка + заголовок + пояснение простыми словами),
+   тот же приём, что у .hitl-empty в styles.css. */
+.schedule-empty {
+  padding: 40px 26px;
+}
+
+.schedule-empty__icon {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 14px;
+  color: var(--accent);
+  opacity: 0.85;
+}
+
+:root[data-theme^="phosphor"] .schedule-empty__icon {
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent) 45%, transparent));
+}

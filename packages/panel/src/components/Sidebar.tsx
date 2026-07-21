@@ -1,7 +1,18 @@
 import { motion } from "framer-motion";
 import { routeToHash, THEME_OPTIONS, type Route, type Theme } from "../hooks";
 import { Select } from "./Select";
-import { IconCatalog, IconDashboard, IconHelp, IconHitl, IconPalette, IconPlus, IconTrends } from "./icons";
+import {
+  IconAccounts,
+  IconAnalytics,
+  IconCatalog,
+  IconDashboard,
+  IconHelp,
+  IconHitl,
+  IconPalette,
+  IconPlus,
+  IconSchedule,
+  IconTrends,
+} from "./icons";
 
 /** Пункт навигации. Профессиональные названия разделов (без «игрового» пафоса). */
 const NAV_ITEMS: {
@@ -14,7 +25,10 @@ const NAV_ITEMS: {
   { route: { name: "dashboard" }, label: "Дашборд", icon: IconDashboard, hotkey: "g d" },
   { route: { name: "create" }, label: "Новый тест", icon: IconPlus, hotkey: "g n", tour: "create-nav" },
   { route: { name: "catalog" }, label: "Каталог", icon: IconCatalog, hotkey: "g c" },
+  { route: { name: "analytics" }, label: "Аналитика", icon: IconAnalytics, hotkey: "g y" },
   { route: { name: "trends" }, label: "Тренды", icon: IconTrends, hotkey: "g t" },
+  { route: { name: "schedules" }, label: "Расписания", icon: IconSchedule, hotkey: "g s" },
+  { route: { name: "accounts" }, label: "Аккаунты", icon: IconAccounts, hotkey: "g a" },
   { route: { name: "hitl" }, label: "HITL", icon: IconHitl, hotkey: "g h" },
   { route: { name: "help" }, label: "Справка", icon: IconHelp, hotkey: "?" },
 ];
@@ -79,7 +93,7 @@ export function Sidebar({
       <div className="sidebar__footer">
         <div className="sidebar__hotkeys hint">
           <div>r — обновить</div>
-          <div>g d/n/c/t/h — переходы</div>
+          <div>g d/n/c/y/t/s/a/h — переходы</div>
           <div>? — справка</div>
         </div>
 

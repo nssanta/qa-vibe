@@ -115,6 +115,9 @@ export type Route =
   | { name: "trends" }
   | { name: "hitl" }
   | { name: "help" }
+  | { name: "accounts" }
+  | { name: "analytics" }
+  | { name: "schedules" }
   /** Мастер создания теста с ИИ. `editId` задан — режим правки custom-сценария. */
   | { name: "create"; editId?: string };
 
@@ -160,6 +163,9 @@ function parseHash(hash: string): Route {
   if (parts[0] === "trends") return { name: "trends" };
   if (parts[0] === "hitl") return { name: "hitl" };
   if (parts[0] === "help") return { name: "help" };
+  if (parts[0] === "accounts") return { name: "accounts" };
+  if (parts[0] === "analytics") return { name: "analytics" };
+  if (parts[0] === "schedules") return { name: "schedules" };
   if (parts[0] === "create") {
     return parts[1] !== undefined
       ? { name: "create", editId: decodeURIComponent(parts[1]) }
@@ -183,6 +189,12 @@ export function routeToHash(route: Route): string {
       return "#/hitl";
     case "help":
       return "#/help";
+    case "accounts":
+      return "#/accounts";
+    case "analytics":
+      return "#/analytics";
+    case "schedules":
+      return "#/schedules";
     case "create":
       return route.editId !== undefined
         ? `#/create/${encodeURIComponent(route.editId)}`
@@ -307,6 +319,41 @@ export function useSelectedEnv(): [string, (env: string) => void] {
   return [env, setGlobalEnv];
 }
 
+// ── Глобальный выбор аккаунта (accountId) — общий для всей панели ────────────
+//
+// По тому же паттерну, что и выбор env выше: persist в localStorage, синхронизация
+// между смонтированными потребителями через pub/sub-шину. Значение — строка
+// accountId (пусто = аккаунт не выбран / гость).
+
+const ACCOUNT_STORAGE_KEY = "qa-panel-account";
+
+function readStoredAccount(): string {
+  return window.localStorage.getItem(ACCOUNT_STORAGE_KEY) ?? "";
+}
+
+let globalAccount: string = readStoredAccount();
+const accountListeners = new Set<(account: string) => void>();
+
+function setGlobalAccount(next: string): void {
+  globalAccount = next;
+  window.localStorage.setItem(ACCOUNT_STORAGE_KEY, next);
+  for (const l of accountListeners) l(next);
+}
+
+/** Хук глобального выбора аккаунта по умолчанию (см. пояснение блока выше). */
+export function useSelectedAccount(): [string, (account: string) => void] {
+  const [account, setAccount] = useState<string>(globalAccount);
+
+  useEffect(() => {
+    accountListeners.add(setAccount);
+    return () => {
+      accountListeners.delete(setAccount);
+    };
+  }, []);
+
+  return [account, setGlobalAccount];
+}
+
 // ── Хоткеи ────────────────────────────────────────────────────────────────────
 
 /** Проверить, что фокус сейчас не в текстовом поле ввода (чтобы не мешать вводу). */
@@ -327,7 +374,10 @@ function isTypingTarget(el: EventTarget | null): boolean {
  *  - `g` + `d`/`r` — перейти на дашборд (прогоны);
  *  - `g` + `n` — мастер «Новый тест»;
  *  - `g` + `c` — перейти в каталог;
+ *  - `g` + `y` — перейти в аналитику;
  *  - `g` + `t` — перейти в тренды;
+ *  - `g` + `s` — перейти в расписания;
+ *  - `g` + `a` — перейти в аккаунты;
  *  - `g` + `h` — перейти в HITL.
  *
  * @param navigate Функция навигации (из useHashRoute).
@@ -355,8 +405,17 @@ export function useHotkeys(navigate: (route: Route) => void): void {
           case "n":
             navigate({ name: "create" });
             break;
+          case "y":
+            navigate({ name: "analytics" });
+            break;
           case "t":
             navigate({ name: "trends" });
+            break;
+          case "s":
+            navigate({ name: "schedules" });
+            break;
+          case "a":
+            navigate({ name: "accounts" });
             break;
           case "h":
             navigate({ name: "hitl" });

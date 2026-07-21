@@ -73,7 +73,10 @@ export class ApiUnavailableError extends Error {
  * @throws ApiError при не-2xx HTTP-ответе.
  * @throws ApiUnavailableError при сетевой ошибке (сервис недоступен).
  */
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+export async function apiFetch<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set("Content-Type", "application/json");
   if (API_SECRET !== "") {
@@ -126,6 +129,22 @@ export function getRun(
 }
 
 /**
+ * Состояние браузера прогона, принимаемое `POST /runs` (см. RunBrowserState на
+ * бэке, packages/control/src/store/types.ts). Совпадает по форме с
+ * `BrowserState` из components/BrowserStateControls.tsx — тип не импортируем
+ * оттуда намеренно (api.ts не должен зависеть от components/), держим
+ * структурно совместимую копию полей.
+ */
+export interface RunBrowserStateInput {
+  clearCookies?: boolean;
+  userAgent?: string;
+  locale?: string;
+  timezone?: string;
+  /** Формат `"<ширина>x<высота>"`, напр. `"1280x800"`. */
+  viewport?: string;
+}
+
+/**
  * POST /runs — поставить прогон в очередь.
  *
  * `suite` теперь опционален: можно запустить НАБОР СЦЕНАРИЕВ через
@@ -145,11 +164,51 @@ export function createRun(body: {
    * для Chromium. Не задано/false — обычный прогон без стрима кадров.
    */
   live?: boolean;
+  /**
+   * Аккаунт vault, под которым гнать прогон (см. parseAccountKeyForRun) —
+   * на бэке это email выбранного аккаунта (VaultAccount.email), не
+   * составной accountKey: `env` уже передаётся отдельным полем прогона,
+   * дублировать его внутри accountId незачем. Не задано — прогон гостем.
+   */
+  accountId?: string;
+  /** Роль выбранного аккаунта (`user`/`admin`) — см. VaultRole в api/accounts.ts. */
+  role?: string;
+  /** Состояние браузера (см. RunBrowserStateInput выше). Не задано — дефолт профиля e2e. */
+  browserState?: RunBrowserStateInput;
 }): Promise<CreateRunResponse> {
   return apiFetch<CreateRunResponse>("/runs", {
     method: "POST",
     body: JSON.stringify(body),
   });
+}
+
+/** Разобранный accountKey — то, что нужно прокинуть в тело createRun. */
+export interface ParsedRunAccount {
+  /** Email аккаунта — то же значение уходит в поле `accountId` тела createRun. */
+  accountId: string;
+  /** Роль аккаунта (`user`/`admin`). */
+  role: string;
+  /** Env, для которого аккаунт сохранён в vault (для сверки с env самого прогона). */
+  env: string;
+}
+
+/**
+ * Разобрать accountKey (см. api/accounts.ts, `env::role::email`) из
+ * AccountPicker/useSelectedAccount в поля тела createRun.
+ *
+ * Пустая строка (выбран «Гость») или нераспознанный ключ — null: аккаунт в
+ * createRun не передаём вовсе (прогон идёт без входа, как раньше).
+ *
+ * @param key accountKey из AccountPicker (value) или useSelectedAccount().
+ */
+export function parseAccountKeyForRun(key: string): ParsedRunAccount | null {
+  const trimmed = key.trim();
+  if (trimmed === "") return null;
+  const parts = trimmed.split("::");
+  if (parts.length !== 3) return null;
+  const [env, role, email] = parts as [string, string, string];
+  if (env === "" || role === "" || email === "") return null;
+  return { accountId: email, role, env };
 }
 
 /** POST /runs/:seq/stop — остановить прогон. */
@@ -355,5 +414,43 @@ export function aiDiagnose(
   return apiFetch<AiDiagnoseResponse>("/ai/diagnose", {
     method: "POST",
     body: JSON.stringify({ runSeq, testId }),
+  });
+}
+
+// ── Живой экран: обратный канал ввода (take-control) ─────────────────────────
+
+/**
+ * Команда ввода для take-control (режим «Взять управление» живого экрана).
+ * Координаты `x`/`y` — НОРМАЛИЗОВАННЫЕ 0..1 относительно кадра (панель считает
+ * их от реального размера `<img>`, раннер умножает на размеры вьюпорта).
+ */
+export type LiveInputCommand =
+  | {
+      type: "mouse";
+      action: "click" | "move" | "down" | "up";
+      x: number;
+      y: number;
+      button?: "left" | "right" | "middle";
+    }
+  | { type: "key"; key?: string; text?: string }
+  | { type: "scroll"; x: number; y: number; deltaY: number; deltaX?: number };
+
+/**
+ * POST /runs/:seq/input — отправить одну команду ввода в живой прогон
+ * (take-control). Fire-and-forget по смыслу: панель дёргает эту функцию по
+ * клику/движению/клавише/скроллу, поэтому вызывающий код глушит ошибки на
+ * месте (транзиентная сеть не должна ломать UX наблюдения).
+ *
+ * @param seq Номер прогона.
+ * @param cmd Команда ввода (нормализованные координаты).
+ * @returns `{ ok }` — `ok:false`, если live-сессии нет (управление недоступно).
+ */
+export function sendLiveInput(
+  seq: number,
+  cmd: LiveInputCommand,
+): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/runs/${seq}/input`, {
+    method: "POST",
+    body: JSON.stringify(cmd),
   });
 }
