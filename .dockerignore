@@ -1,0 +1,21 @@
+# Контекст сборки лёгкий: зависимости/сборка/браузеры ставятся ВНУТРИ образа.
+node_modules
+**/node_modules
+packages/*/dist
+.git
+.gitignore
+artifacts
+**/test-results
+**/playwright-report
+**/blob-report
+**/.auth
+*.log
+.local-control.pid
+.local-control.log
+design/*-shots
+design/*shots
+# Секреты внутрь образа не печём — приходят в рантайме через env_file в compose.
+.env
+**/.env
+env.dev
+env.prod

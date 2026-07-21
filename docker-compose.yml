@@ -1,0 +1,58 @@
+# Запуск всей QA-платформы одной командой:  docker compose up -d --build
+# Открыть панель:  http://127.0.0.1:8091
+#
+# Ничего кроме Docker Desktop ставить не нужно — Node/Mongo/браузеры едут внутри
+# контейнеров. Секреты (QA-аккаунт, LLM-ключи) берутся из packages/e2e/.env
+# (лежит в архиве). Для платформенного деплоя используйте docker-compose.dev.yaml.
+
+# Фиксированное имя проекта — тома (данные Mongo, отчёты, сессии) НЕ зависят от
+# имени папки. Благодаря этому при замене архива на новую версию (в любую папку)
+# созданные тесты/аккаунты/прогоны сохраняются.
+name: qa-service
+
+services:
+  mongo:
+    image: mongo:7
+    # Имя контейнера НЕ фиксируем: Docker даёт ему имя, скоупленное проектом
+    # (qa-service-mongo-1). Фиксированное имя глобально и конфликтует с остатком
+    # от прошлого запуска ("container name already in use"). В связке mongo
+    # адресуется по имени СЕРВИСА (mongo), а не по имени контейнера.
+    restart: unless-stopped
+    volumes:
+      - qa-mongo-data:/data/db
+
+  control:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # Имя контейнера НЕ фиксируем (см. комментарий у mongo) — будет
+    # qa-service-control-1, скоупленное проектом, без глобальных коллизий.
+    restart: unless-stopped
+    # Панель и API — на 8091 (тот же порт, что в README и локальном запуске).
+    ports:
+      - "8091:8091"
+    # Секреты/ключи из архива. Если файла нет — создайте из packages/e2e/.env.example.
+    env_file:
+      - packages/e2e/.env
+    # environment перекрывает одноимённые значения из env_file — фиксируем то,
+    # что должно указывать на соседний контейнер mongo и пути внутри образа.
+    environment:
+      QA_MONGO_URI: mongodb://mongo:27017
+      QA_DB_NAME: qa_db
+      PORT: "8091"
+      QA_E2E_DIR: /app/packages/e2e
+      QA_PANEL_DIR: /app/packages/panel/dist
+      QA_ARTIFACTS_DIR: /app/artifacts
+    # Chromium без увеличенного /dev/shm падает на тяжёлых страницах.
+    shm_size: "2g"
+    depends_on:
+      - mongo
+    volumes:
+      # Отчёты/видео прогонов и захваченные сессии переживают пересборку.
+      - qa-artifacts:/app/artifacts
+      - qa-auth:/app/packages/e2e/.auth
+
+volumes:
+  qa-mongo-data:
+  qa-artifacts:
+  qa-auth:
