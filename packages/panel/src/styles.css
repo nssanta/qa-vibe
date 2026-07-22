@@ -1155,7 +1155,10 @@ h2::before {
   align-items: flex-end;
 }
 
-input[type="text"],
+/* Все текстовые инпуты (не только type=text): password/email/datetime-local/
+   number/… тоже затемняем — иначе браузер рисует их белыми. Исключаем
+   переключатели/чекбоксы/range/color/file — у них своя стилизация. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
 select,
 textarea {
   background: var(--bg-elevated);
@@ -1177,12 +1180,24 @@ textarea {
   font-family: inherit;
 }
 
-input[type="text"]:focus,
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):focus,
 select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: var(--glow-focus);
+}
+
+/* Браузерный autofill принудительно белит фон и красит текст — перекрываем на
+   тёмный фон/текст темы (иначе Пароль/Email вспыхивают белым при автозаполнении). */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-text-fill-color: var(--text);
+  -webkit-box-shadow: 0 0 0 1000px var(--bg-elevated) inset;
+  caret-color: var(--text);
+  transition: background-color 9999s ease-in-out 0s;
 }
 
 /* Первичная кнопка: акцентная заливка-градиент, срез одного угла, caps с трекингом. */
@@ -3102,7 +3117,7 @@ body::after {
   .mission-form__controls label {
     width: 100%;
   }
-  input[type="text"],
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
   select,
   textarea {
     min-width: 0;
@@ -3163,7 +3178,7 @@ body::after {
 :root[data-theme^="phosphor"] .panel-block:not([data-augmented-ui]),
 :root[data-theme^="phosphor"] .stat-card:not([data-augmented-ui]),
 :root[data-theme^="phosphor"] .run-progress:not([data-augmented-ui]),
-:root[data-theme^="phosphor"] input[type="text"],
+:root[data-theme^="phosphor"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
 :root[data-theme^="phosphor"] select,
 :root[data-theme^="phosphor"] textarea,
 :root[data-theme^="phosphor"] button:not([data-augmented-ui]),
