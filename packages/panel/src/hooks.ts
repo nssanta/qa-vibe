@@ -118,6 +118,8 @@ export type Route =
   | { name: "accounts" }
   | { name: "analytics" }
   | { name: "schedules" }
+  /** Галерея готовых тест-заготовок («взять как свой»). */
+  | { name: "gallery" }
   /** Мастер создания теста с ИИ. `editId` задан — режим правки custom-сценария. */
   | { name: "create"; editId?: string };
 
@@ -166,6 +168,7 @@ function parseHash(hash: string): Route {
   if (parts[0] === "accounts") return { name: "accounts" };
   if (parts[0] === "analytics") return { name: "analytics" };
   if (parts[0] === "schedules") return { name: "schedules" };
+  if (parts[0] === "gallery") return { name: "gallery" };
   if (parts[0] === "create") {
     return parts[1] !== undefined
       ? { name: "create", editId: decodeURIComponent(parts[1]) }
@@ -195,6 +198,8 @@ export function routeToHash(route: Route): string {
       return "#/analytics";
     case "schedules":
       return "#/schedules";
+    case "gallery":
+      return "#/gallery";
     case "create":
       return route.editId !== undefined
         ? `#/create/${encodeURIComponent(route.editId)}`
@@ -404,6 +409,9 @@ export function useHotkeys(navigate: (route: Route) => void): void {
             break;
           case "n":
             navigate({ name: "create" });
+            break;
+          case "g":
+            navigate({ name: "gallery" });
             break;
           case "y":
             navigate({ name: "analytics" });

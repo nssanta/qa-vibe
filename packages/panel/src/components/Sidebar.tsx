@@ -6,6 +6,7 @@ import {
   IconAnalytics,
   IconCatalog,
   IconDashboard,
+  IconGallery,
   IconHelp,
   IconHitl,
   IconPalette,
@@ -24,6 +25,7 @@ const NAV_ITEMS: {
 }[] = [
   { route: { name: "dashboard" }, label: "Дашборд", icon: IconDashboard, hotkey: "g d" },
   { route: { name: "create" }, label: "Новый тест", icon: IconPlus, hotkey: "g n", tour: "create-nav" },
+  { route: { name: "gallery" }, label: "Галерея", icon: IconGallery, hotkey: "g g" },
   { route: { name: "catalog" }, label: "Каталог", icon: IconCatalog, hotkey: "g c" },
   { route: { name: "analytics" }, label: "Аналитика", icon: IconAnalytics, hotkey: "g y" },
   { route: { name: "trends" }, label: "Тренды", icon: IconTrends, hotkey: "g t" },

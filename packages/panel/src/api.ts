@@ -10,7 +10,9 @@ import type {
   HitlAnswerRequest,
   HitlPendingResponse,
   RunDetailResponse,
+  RunLogResponse,
   RunsListResponse,
+  ScenarioTemplatesResponse,
   StepTemplatesResponse,
   StopRunResponse,
   TrendsResponse,
@@ -211,6 +213,32 @@ export function parseAccountKeyForRun(key: string): ParsedRunAccount | null {
   return { accountId: email, role, env };
 }
 
+/**
+ * GET /runs/:seq/log — полный живой лог шагов прогона (журнал run_events),
+ * постраничная выборка «после этого id» по возрастанию.
+ *
+ * @param seq Номер прогона.
+ * @param opts `after` — курсор (id последнего уже полученного события);
+ *   `limit` — размер страницы (бэк ограничивает 1..500, дефолт 300);
+ *   `onlyErrors` — отдавать только события с ошибкой в payload.
+ */
+export function getRunLog(
+  seq: number,
+  opts: { after?: string; limit?: number; onlyErrors?: boolean } = {},
+  signal?: AbortSignal,
+): Promise<RunLogResponse> {
+  const params = new URLSearchParams();
+  if (opts.after !== undefined && opts.after !== "")
+    params.set("after", opts.after);
+  if (opts.limit !== undefined) params.set("limit", String(opts.limit));
+  if (opts.onlyErrors === true) params.set("onlyErrors", "1");
+  const qs = params.toString();
+  return apiFetch<RunLogResponse>(
+    `/runs/${seq}/log${qs !== "" ? `?${qs}` : ""}`,
+    { signal },
+  );
+}
+
 /** POST /runs/:seq/stop — остановить прогон. */
 export function stopRun(seq: number): Promise<StopRunResponse> {
   return apiFetch<StopRunResponse>(`/runs/${seq}/stop`, { method: "POST" });
@@ -339,6 +367,44 @@ export function aiDraft(description: string): Promise<AiDraftResponse> {
   return apiFetch<AiDraftResponse>("/ai/draft", {
     method: "POST",
     body: JSON.stringify({ description }),
+  });
+}
+
+/**
+ * POST /ai/draft (режим правки) — попросить ИИ ИЗМЕНИТЬ текущие шаги по
+ * инструкции («добавь проверку X», «убери шаг 3», «поменяй модель на Pro»).
+ * Возвращает обновлённый ПОЛНЫЙ набор шагов.
+ *
+ * @throws ApiError(422) если ИИ не смог применить правку; ApiError(503) — LLM
+ *   не сконфигурирована.
+ */
+export function aiEditDraft(
+  currentSteps: DraftStep[],
+  instruction: string,
+): Promise<AiDraftResponse> {
+  return apiFetch<AiDraftResponse>("/ai/draft", {
+    method: "POST",
+    body: JSON.stringify({ currentSteps, instruction }),
+  });
+}
+
+/** GET /scenario-templates — галерея готовых тест-заготовок. */
+export function getScenarioTemplates(
+  signal?: AbortSignal,
+): Promise<ScenarioTemplatesResponse> {
+  return apiFetch<ScenarioTemplatesResponse>("/scenario-templates", { signal });
+}
+
+/**
+ * POST /scenario-templates/take — «взять заготовку как свой»: создаёт
+ * редактируемую custom-копию сценария из галереи по её id.
+ */
+export function takeScenarioTemplate(
+  id: string,
+): Promise<CustomScenarioResponse> {
+  return apiFetch<CustomScenarioResponse>("/scenario-templates/take", {
+    method: "POST",
+    body: JSON.stringify({ id }),
   });
 }
 

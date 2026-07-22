@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
-import { createRun, getCatalog, getRuns, parseAccountKeyForRun } from "../api";
+import { ApiError, createRun, getCatalog, getRuns, parseAccountKeyForRun } from "../api";
+import { listScenarioGroups } from "../api/scenarioGroups";
 import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
 import { StackedBar } from "../components/Bars";
@@ -19,6 +20,7 @@ import { ENV_LABELS, ENV_WARNINGS, KNOWN_ENVS, KNOWN_SUITES, SUITE_PRESETS, targ
 import { isPhosphorTheme, useFetch, useSelectedAccount, useSelectedEnv, type Route, type Theme } from "../hooks";
 import { describeRunWhat, formatDateTime, formatDuration, runDurationMs, suiteScenarioCount } from "../format";
 import type { RunDoc, ScenarioMeta } from "../types";
+import "../styles/scenario-groups.css";
 
 /** Посчитать pass-rate по последним прогонам, где есть stats (завершённые). */
 function passRateOverLast(runs: RunDoc[], n: number): { passed: number; total: number } {
@@ -57,6 +59,16 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  // ── Мои наборы: именованные списки сценариев для быстрого запуска — см.
+  // packages/panel/src/api/scenarioGroups.ts. /groups может ещё не быть
+  // примонтирован бэкенд-агентом — 404/501 трактуем как «модуль скоро появится».
+  const scenarioGroupsFetch = useFetch((signal) => listScenarioGroups(signal), { intervalMs: 30000 });
+  const scenarioGroupsNotReady =
+    scenarioGroupsFetch.error instanceof ApiError &&
+    (scenarioGroupsFetch.error.status === 404 || scenarioGroupsFetch.error.status === 501);
+  const scenarioGroups = scenarioGroupsFetch.data?.groups ?? [];
+  const [runningGroupName, setRunningGroupName] = useState<string | null>(null);
+
   const effectiveSuite = suiteCustom.trim() !== "" ? suiteCustom.trim() : suiteSelect;
   const envWarning = ENV_WARNINGS[env as keyof typeof ENV_WARNINGS];
   const parsedAccount = parseAccountKeyForRun(account);
@@ -74,6 +86,39 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
       else next.add(p);
       return next;
     });
+  };
+
+  /** Запустить набор сценариев («Мои наборы») одним кликом — env берётся из формы выше. */
+  const runGroup = async (group: { name: string; title: string; scenarioIds: string[] }): Promise<void> => {
+    if (env === "prod") {
+      const ok = await confirmDialog({
+        title: "Запуск по БОЕВОМУ проду",
+        message: `Набор «${group.title}» пойдёт на боевом ${targetHost(
+          "prod",
+        )} в ПОЛНОМ режиме — деструктивные действия и трата кредитов разрешены. Продолжить?`,
+        confirmLabel: "Запустить на проде",
+        cancelLabel: "Отмена",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setRunningGroupName(group.name);
+    try {
+      const res = await createRun({
+        env,
+        scenarios: group.scenarioIds,
+        actor: "panel",
+        ...(parsedAccount !== null ? { accountId: parsedAccount.accountId, role: parsedAccount.role } : {}),
+      });
+      pushSuccessToast(`Прогон #${res.seq} (набор «${group.title}») поставлен в очередь — открыть →`, () =>
+        navigate({ name: "run-detail", seq: res.seq }),
+      );
+      runsQuery.refresh();
+    } catch (err) {
+      pushErrorToast(`Не удалось запустить набор «${group.title}»: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRunningGroupName(null);
+    }
   };
 
   const onSubmit = async (e: FormEvent): Promise<void> => {
@@ -228,6 +273,33 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
               })}
             </div>
           </div>
+
+          {!scenarioGroupsNotReady && scenarioGroups.length > 0 && (
+            <div className="mission-form__presets">
+              <span className="field-label-row mission-form__legend">
+                Мои наборы
+                <InfoTip text="Свои именованные списки сценариев (собираются в Каталоге чекбоксами → «Сохранить как набор»). Запуск — сразу этим списком, набор (suite) выше при этом игнорируется." />
+              </span>
+              <div className="mission-cards">
+                {scenarioGroups.map((g) => (
+                  <button
+                    type="button"
+                    key={g.name}
+                    className="mission-card mission-card--group"
+                    title={`Запустить набор «${g.title}» (${g.scenarioIds.length} сцен.)`}
+                    disabled={runningGroupName !== null}
+                    onClick={() => void runGroup(g)}
+                  >
+                    <span className="mission-card__group-tag">🧩 набор</span>
+                    <span className="mission-card__title">{g.title}</span>
+                    <span className="mission-card__count">
+                      {runningGroupName === g.name ? "запускаю…" : `${g.scenarioIds.length} сцен.`}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="mission-form__controls">
             <label>
