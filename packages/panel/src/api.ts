@@ -175,6 +175,11 @@ export function createRun(body: {
   accountId?: string;
   /** Роль выбранного аккаунта (`user`/`admin`) — см. VaultRole в api/accounts.ts. */
   role?: string;
+  /**
+   * Имя именованной сессии выбранного аккаунта (менеджер сессий). Не задано/""
+   * — основная сессия аккаунта (обратная совместимость). Игнорируется для гостя.
+   */
+  sessionName?: string;
   /** Состояние браузера (см. RunBrowserStateInput выше). Не задано — дефолт профиля e2e. */
   browserState?: RunBrowserStateInput;
 }): Promise<CreateRunResponse> {
