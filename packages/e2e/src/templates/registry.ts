@@ -16,8 +16,11 @@ import { fileURLToPath } from "node:url";
 import { expect, type Download, type Page } from "@playwright/test";
 import type { Step } from "@qa/catalog";
 import { ChatPage } from "../pages/ChatPage";
+import { LoginPage } from "../pages/LoginPage";
 import { AgentsPanel } from "../pages/components/AgentsPanel";
 import { AttachmentPicker } from "../pages/components/AttachmentPicker";
+import { retrieveVerificationCode } from "../auth/codeRetriever";
+import { auth, urls } from "../config";
 import { postVisualCheck, resolveVisualCheckEnv } from "./visualCheck";
 
 /**
@@ -503,6 +506,45 @@ export async function executeStep(
       const attachments = new AttachmentPicker(page);
       await attachments.attach(filePath);
       await attachments.waitUploaded(fileName);
+      return;
+    }
+    case "login_email_code": {
+      const email = step.email ?? auth.userEmail;
+      const login = new LoginPage(page);
+      await login.open();
+      await login.identifierInput().fill(email);
+      // Сабмит формы отправляет реальный код на почту и переводит на OTP-шаг.
+      await login.submitButton().click();
+      await expect(login.otpStep()).toBeVisible({ timeout: 20_000 });
+      const code = await retrieveVerificationCode(email);
+      expect(
+        code,
+        `не удалось получить код входа (codeRetrieval=${auth.codeStrategy}); на проде включи HITL или задай E2E_VERIFICATION_CODE`,
+      ).toBeTruthy();
+      const inputs = login.otpInputs();
+      const count = await inputs.count();
+      const digits = code!.replace(/\D/g, "");
+      if (count <= 1) {
+        await inputs.first().fill(digits);
+      } else {
+        // Пофрагментно: по одной цифре в каждое из 6 полей кода.
+        for (let i = 0; i < Math.min(count, digits.length); i++) {
+          await inputs.nth(i).fill(digits[i]!);
+        }
+      }
+      // Успешный вход уводит с /auth/login на /chat.
+      await expect(page).toHaveURL(/\/chat/, { timeout: 20_000 });
+      return;
+    }
+    case "logout": {
+      // Сбрасываем сессию на бэке (cookie контекста уходит с запросом) и локально,
+      // затем убеждаемся, что снова виден гостевой CTA «Войти».
+      await page.request.post(`${urls.api}/users/logout`).catch(() => undefined);
+      await page.context().clearCookies();
+      await page.goto("/chat", { waitUntil: "domcontentloaded" });
+      await expect(
+        page.getByRole("button", { name: "Войти" }).first(),
+      ).toBeVisible({ timeout: 15_000 });
       return;
     }
   }

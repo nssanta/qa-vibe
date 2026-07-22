@@ -203,6 +203,8 @@ test("STEP_TEMPLATES: покрывают все type из StepSchema", () => {
     "create_agent",
     "delete_agent",
     "upload_file",
+    "login_email_code",
+    "logout",
   ];
   for (const t of knownTypes) assert.equal(templateTypes.has(t as never), true);
   assert.equal(templateTypes.size, knownTypes.length);

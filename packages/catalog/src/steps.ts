@@ -300,6 +300,27 @@ export const UploadFileStepSchema = z.object({
   fileName: nonEmpty.optional(),
 });
 
+/**
+ * Шаг `login_email_code` — вход по одноразовому коду на почту через UI-форму
+ * `/auth/login`: ввести email → отправить (форма шлёт код) → получить код
+ * (стратегия codeRetrieval: mongo/hitl/env, см. e2e config) → ввести код →
+ * дождаться `/chat`. `email` опционален (по умолчанию — тест-аккаунт из
+ * конфигурации). Требует достижимого источника кода: на dev — Mongo; на
+ * проде — HITL (оператор вводит код с почты).
+ */
+export const LoginEmailCodeStepSchema = z.object({
+  type: z.literal("login_email_code"),
+  email: nonEmpty.optional(),
+});
+
+/**
+ * Шаг `logout` — выйти из аккаунта (`POST /users/logout` + сброс cookie) и
+ * убедиться, что сессия сброшена (у гостя снова виден CTA «Войти»). Параметров нет.
+ */
+export const LogoutStepSchema = z.object({
+  type: z.literal("logout"),
+});
+
 /** Дискриминированное объединение допустимых шагов (без cross-field проверок). */
 const StepUnionSchema = z.discriminatedUnion("type", [
   OpenPageStepSchema,
@@ -330,6 +351,8 @@ const StepUnionSchema = z.discriminatedUnion("type", [
   CreateAgentStepSchema,
   DeleteAgentStepSchema,
   UploadFileStepSchema,
+  LoginEmailCodeStepSchema,
+  LogoutStepSchema,
 ]);
 
 /**
@@ -843,6 +866,25 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
       },
     ],
   },
+  {
+    type: "login_email_code",
+    description:
+      "Войти по коду на почту через форму /auth/login (email → код → /chat).",
+    params: [
+      {
+        name: "email",
+        type: "string",
+        required: false,
+        description:
+          "Email тест-аккаунта (по умолчанию — из конфигурации стенда).",
+      },
+    ],
+  },
+  {
+    type: "logout",
+    description: "Выйти из аккаунта и убедиться, что сессия сброшена.",
+    params: [],
+  },
 ];
 
 /**
@@ -909,6 +951,10 @@ export function describeStep(step: Step): string {
       return `delete_agent: «${step.name}»`;
     case "upload_file":
       return `upload_file: ${step.fileName ?? "файл по умолчанию"}`;
+    case "login_email_code":
+      return `login_email_code: ${step.email ?? "тест-аккаунт"}`;
+    case "logout":
+      return "logout: выйти из аккаунта";
     default: {
       // Исчерпывающая проверка: при добавлении шага TS подсветит недостающий case.
       const exhaustive: never = step;
