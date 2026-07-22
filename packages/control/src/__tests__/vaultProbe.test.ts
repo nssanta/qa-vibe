@@ -47,13 +47,23 @@ test("probeSessionAlive: роль guest → alive=false", async () => {
   assert.deepEqual(result, { alive: false, role: "guest" });
 });
 
-test("probeSessionAlive: не-2xx ответ → alive=false, без role", async () => {
+test("probeSessionAlive: 401 (кука отвергнута) → alive=false, без role", async () => {
   const result = await probeSessionAlive(
     { apiUrl: "https://api.example.com/gateway/api/v1", webUrl: "https://web.example.com" },
     "cookie-value",
     (async () => new Response("", { status: 401 })) as unknown as typeof fetch,
   );
   assert.deepEqual(result, { alive: false });
+});
+
+test("probeSessionAlive: 5xx (сбой шлюза) → бросает (это «проверить не удалось», а не «сессия мертва»)", async () => {
+  await assert.rejects(
+    probeSessionAlive(
+      { apiUrl: "https://api.example.com/gateway/api/v1", webUrl: "https://web.example.com" },
+      "cookie-value",
+      (async () => new Response("boom", { status: 503 })) as unknown as typeof fetch,
+    ),
+  );
 });
 
 test("probeSessionAlive: запрос идёт на /private/api/v1 с Cookie и Origin", async () => {
@@ -196,6 +206,29 @@ test("POST /vault/sessions/:id/probe: гостевая роль → alive=false,
     assert.equal(body.alive, false);
     const doc = sessions.docs.find((d) => String(d._id) === id);
     assert.equal(doc?.invalid, true);
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /vault/sessions/:id/probe: сбой шлюза (5xx) → 502, сессия НЕ помечается invalid", async () => {
+  const { store, vault, sessions } = makeStoreWithVault();
+  const state = JSON.stringify({
+    cookies: [{ name: "maracuya_session", value: "tok-abc" }],
+    origins: [],
+  });
+  const id = await vault.saveSession("dev", "user", "u@x.io", state);
+  const fetchImpl = (async () =>
+    new Response("boom", { status: 500 })) as unknown as typeof fetch;
+  const api = await startApi(store, vault, fetchImpl);
+  try {
+    const res = await fetch(`${api.url}/api/v1/qa/vault/sessions/${id}/probe`, {
+      method: "POST",
+    });
+    assert.equal(res.status, 502);
+    // Транзиентный сбой шлюза НЕ должен убивать заведомо рабочую сессию.
+    const doc = sessions.docs.find((d) => String(d._id) === id);
+    assert.notEqual(doc?.invalid, true);
   } finally {
     await api.close();
   }
