@@ -1,5 +1,9 @@
 import type { Store } from "../store/mongo.js";
-import type { RunEvent, RunTestResult } from "../store/types.js";
+import type {
+  RunEvent,
+  RunEventLogDoc,
+  RunTestResult,
+} from "../store/types.js";
 
 /** Статусы теста, допустимые в событии test-end. */
 const TEST_STATUSES: readonly RunTestResult["status"][] = [
@@ -64,41 +68,77 @@ export function parseRunEvent(body: unknown): RunEvent | null {
       return typeof b.title === "string" && typeof b.testTitle === "string"
         ? { type: "step", title: b.title, testTitle: b.testTitle }
         : null;
+    case "step-end":
+      if (
+        typeof b.testTitle !== "string" ||
+        typeof b.project !== "string" ||
+        typeof b.title !== "string" ||
+        typeof b.category !== "string" ||
+        typeof b.durationMs !== "number" ||
+        typeof b.depth !== "number"
+      ) {
+        return null;
+      }
+      return {
+        type: "step-end",
+        testTitle: b.testTitle,
+        project: b.project,
+        title: b.title,
+        category: b.category,
+        durationMs: b.durationMs,
+        depth: b.depth,
+        ...(typeof b.error === "string" ? { error: b.error } : {}),
+      };
     default:
       return null;
   }
 }
 
 /**
- * Атомарно применяет событие прогресса к RunDoc.
+ * Валидирует тело запроса, которое может быть ОДНИМ событием (обратная
+ * совместимость) или МАССИВОМ событий (батч `step-end` от репортера).
  *
+ * @param body Произвольный JSON из тела запроса.
+ * @returns Массив разобранных событий (может быть пустым для `[]`) или null,
+ *          если тело — не объект/массив, либо хотя бы один элемент невалиден.
+ */
+export function parseRunEvents(body: unknown): RunEvent[] | null {
+  if (Array.isArray(body)) {
+    const events: RunEvent[] = [];
+    for (const item of body) {
+      const parsed = parseRunEvent(item);
+      if (!parsed) return null;
+      events.push(parsed);
+    }
+    return events;
+  }
+  const single = parseRunEvent(body);
+  return single ? [single] : null;
+}
+
+/**
+ * Применяет к RunDoc «прогрессную» часть события (без учёта журнала шагов):
  * `run-begin` → `$inc progress.total` (стадии складываются); `test-begin` →
  * `$set progress.current`; `test-end` → `$inc progress.done` + `$push perTest`
- * (с `$slice: -500`, чтобы не разрастаться при ретраях). Обновление
- * применяется только к прогону в статусе `running`.
+ * (с `$slice: -500`, чтобы не разрастаться при ретраях); `step` → текущий шаг;
+ * `step-end` прогресс не трогает (только журнал, см. {@link toLogEntry}).
  *
- * @param store Стор Mongo.
- * @param seq   Номер прогона (QA_RUN_SEQ).
- * @param event Валидированное событие.
- * @returns `ok` — применено; `not-found` — прогона нет (404);
- *          `conflict` — прогон не запущен/уже завершён (409).
+ * Фильтр `{ seq, status: "running" }` в каждом updateOne — та же гарантия, что
+ * раньше давал предварительный `findOne` в `applyRunEvent`: обновление
+ * применяется, только пока прогон ещё выполняется.
  */
-export async function applyRunEvent(
+async function applyProgress(
   store: Store,
   seq: number,
   event: RunEvent,
-): Promise<ApplyEventResult> {
-  const run = await store.runs.findOne({ seq });
-  if (!run) return "not-found";
-  if (run.status !== "running") return "conflict";
-
+): Promise<void> {
   switch (event.type) {
     case "run-begin":
       await store.runs.updateOne(
         { seq, status: "running" },
         { $inc: { "progress.total": event.total } },
       );
-      return "ok";
+      return;
     case "test-begin":
       await store.runs.updateOne(
         { seq, status: "running" },
@@ -114,7 +154,7 @@ export async function applyRunEvent(
           },
         },
       );
-      return "ok";
+      return;
     case "test-end": {
       const result: RunTestResult = {
         title: event.title,
@@ -137,7 +177,7 @@ export async function applyRunEvent(
           $push: { perTest: { $each: [result], $slice: -500 } },
         },
       );
-      return "ok";
+      return;
     }
     case "step":
       // Живой лог «куда кликает»: обновляем текущий шаг активного теста.
@@ -145,6 +185,126 @@ export async function applyRunEvent(
         { seq, status: "running" },
         { $set: { "progress.currentStep": event.title } },
       );
-      return "ok";
+      return;
+    case "step-end":
+      // Полная хронология шага уходит в run_events (toLogEntry); указатель
+      // progress.currentStep для неё не меняем — за это отвечает "step".
+      return;
   }
+}
+
+/**
+ * Превращает событие в запись полного журнала шагов (qa_db.run_events), если
+ * это событие вообще стоит хронологии (`test-begin`/`test-end`/`step-end`).
+ * `run-begin`/`step` в журнал не попадают: `run-begin` — не про конкретный
+ * шаг, `step` — эфемерный указатель "куда кликает" (см. progress.currentStep).
+ *
+ * @param seq   Номер прогона.
+ * @param event Валидированное событие.
+ * @returns Запись для `run_events` или null, если для этого типа события
+ *          журнал не ведётся.
+ */
+function toLogEntry(seq: number, event: RunEvent): RunEventLogDoc | null {
+  const ts = new Date();
+  switch (event.type) {
+    case "test-begin":
+      return {
+        seq,
+        ts,
+        type: "test-begin",
+        payload: {
+          title: event.title,
+          project: event.project,
+          ...(event.scenarioId ? { scenarioId: event.scenarioId } : {}),
+        },
+      };
+    case "test-end":
+      return {
+        seq,
+        ts,
+        type: "test-end",
+        payload: {
+          title: event.title,
+          project: event.project,
+          status: event.status,
+          durationMs: event.durationMs,
+          ...(event.scenarioId ? { scenarioId: event.scenarioId } : {}),
+          ...(event.error ? { error: event.error } : {}),
+        },
+      };
+    case "step-end":
+      return {
+        seq,
+        ts,
+        type: "step-end",
+        payload: {
+          testTitle: event.testTitle,
+          project: event.project,
+          title: event.title,
+          category: event.category,
+          durationMs: event.durationMs,
+          depth: event.depth,
+          ...(event.error ? { error: event.error } : {}),
+        },
+      };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Атомарно применяет ОДНО событие прогресса к RunDoc (см. {@link applyProgress})
+ * и, если событие входит в полный журнал шагов, пишет запись в `run_events`.
+ *
+ * @param store Стор Mongo.
+ * @param seq   Номер прогона (QA_RUN_SEQ).
+ * @param event Валидированное событие.
+ * @returns `ok` — применено; `not-found` — прогона нет (404);
+ *          `conflict` — прогон не запущен/уже завершён (409).
+ */
+export async function applyRunEvent(
+  store: Store,
+  seq: number,
+  event: RunEvent,
+): Promise<ApplyEventResult> {
+  const run = await store.runs.findOne({ seq });
+  if (!run) return "not-found";
+  if (run.status !== "running") return "conflict";
+
+  await applyProgress(store, seq, event);
+  const logEntry = toLogEntry(seq, event);
+  if (logEntry) await store.runEvents.insertOne(logEntry);
+  return "ok";
+}
+
+/**
+ * Атомарно применяет ПАЧКУ событий (батч `step-end` от репортера, либо любой
+ * другой массив событий) к одному и тому же прогону: один `findOne`, все
+ * прогрессные обновления по очереди, затем один `insertMany` в `run_events`
+ * (вместо N отдельных вставок).
+ *
+ * @param store  Стор Mongo.
+ * @param seq    Номер прогона (QA_RUN_SEQ).
+ * @param events Валидированные события (см. {@link parseRunEvents}).
+ * @returns `ok` — применено (в т.ч. для пустого массива); `not-found` — прогона
+ *          нет (404); `conflict` — прогон не запущен/уже завершён (409).
+ */
+export async function applyRunEvents(
+  store: Store,
+  seq: number,
+  events: RunEvent[],
+): Promise<ApplyEventResult> {
+  if (events.length === 0) return "ok";
+  const run = await store.runs.findOne({ seq });
+  if (!run) return "not-found";
+  if (run.status !== "running") return "conflict";
+
+  const logDocs: RunEventLogDoc[] = [];
+  for (const event of events) {
+    await applyProgress(store, seq, event);
+    const logEntry = toLogEntry(seq, event);
+    if (logEntry) logDocs.push(logEntry);
+  }
+  if (logDocs.length > 0) await store.runEvents.insertMany(logDocs);
+  return "ok";
 }

@@ -15,23 +15,29 @@ import type {
   VaultRole,
 } from "../store/types.js";
 import { lokiTargetFromEnv, queryLoki } from "../observability/loki.js";
-import { applyRunEvent, parseRunEvent } from "../runner/events.js";
+import { applyRunEvents, parseRunEvents } from "../runner/events.js";
 import { diffRuns } from "../analytics/diff.js";
 import { computeFlaky } from "../analytics/flaky.js";
 import { testKey } from "../analytics/key.js";
 import type { LiveHub } from "../live/hub.js";
 import { parseLiveFrame, parseLiveInput } from "../live/hub.js";
 import { log } from "../log.js";
-import { CustomScenarioInputSchema, STEP_TEMPLATES } from "@qa/catalog";
+import {
+  CustomScenarioInputSchema,
+  STEP_TEMPLATES,
+  StepsSchema,
+} from "@qa/catalog";
 import type { LlmClient } from "../llm/client.js";
 import { LlmError } from "../llm/client.js";
-import { DraftError, draftScenario } from "../llm/draft.js";
+import { DraftError, draftScenario, editScenario } from "../llm/draft.js";
 import { diagnoseTest } from "../llm/diagnose.js";
 import { schedulesRouter } from "./routes/schedules.js";
 import { webhooksRouter } from "./routes/webhooks.js";
 import { accountsRouter } from "./routes/accounts.js";
 import { catalogGroupsRouter } from "./routes/catalogGroups.js";
+import { scenarioGroupsRouter } from "./routes/scenarioGroups.js";
 import { visualRouter } from "./routes/visual.js";
+import { scenarioTemplatesRouter } from "./routes/scenarioTemplates.js";
 import type { ScheduleManager } from "../schedules/manager.js";
 
 /** Допустимые виды HITL-запросов (валидация тела POST /hitl). */
@@ -326,7 +332,8 @@ export function apiRouter(deps: {
     res.status(201).json({ seq: run.seq, status: run.status });
   });
 
-  // Внутренний приём live-событий прогресса от репортера Playwright.
+  // Внутренний приём live-событий прогресса от репортера Playwright. Тело —
+  // ОДНО событие (обратная совместимость) или МАССИВ событий (батч step-end).
   // Под тем же internalAuth, что и весь /api/v1/qa.
   r.post("/internal/runs/:seq/events", async (req, res) => {
     const seq = Number(req.params.seq);
@@ -334,12 +341,12 @@ export function apiRouter(deps: {
       res.status(400).json({ error: "невалидный seq" });
       return;
     }
-    const event = parseRunEvent(req.body);
-    if (!event) {
+    const events = parseRunEvents(req.body);
+    if (!events) {
       res.status(400).json({ error: "невалидное событие" });
       return;
     }
-    const result = await applyRunEvent(deps.store, seq, event);
+    const result = await applyRunEvents(deps.store, seq, events);
     if (result === "not-found") {
       res.status(404).json({ error: "run not found" });
       return;
@@ -530,6 +537,46 @@ export function apiRouter(deps: {
       }
     }
     res.json({ run });
+  });
+
+  // Полный живой лог шагов прогона (журнал run_events): постраничная выборка
+  // «после этого id» по возрастанию _id (порядок вставки == хронология).
+  r.get("/runs/:seq/log", async (req, res) => {
+    const seq = Number(req.params.seq);
+    if (!Number.isInteger(seq)) {
+      res.status(400).json({ error: "невалидный seq" });
+      return;
+    }
+    const limit = Math.min(Math.max(Number(req.query.limit ?? 300), 1), 500);
+    const filter: Record<string, unknown> = { seq };
+    const after = req.query.after;
+    if (typeof after === "string" && after !== "") {
+      if (!ObjectId.isValid(after)) {
+        res.status(400).json({ error: "невалидный after" });
+        return;
+      }
+      filter._id = { $gt: new ObjectId(after) };
+    }
+    if (req.query.onlyErrors === "1") {
+      filter["payload.error"] = { $exists: true };
+    }
+    const docs = await deps.store.runEvents
+      .find(filter)
+      .sort({ _id: 1 })
+      .limit(limit)
+      .toArray();
+    const events = docs.map((d) => ({
+      id: String(d._id),
+      ts: d.ts,
+      type: d.type,
+      payload: d.payload,
+    }));
+    const last = events[events.length - 1];
+    res.json({
+      events,
+      nextAfter: last ? last.id : typeof after === "string" ? after : null,
+      hasMore: events.length === limit,
+    });
   });
 
   r.post("/runs/:seq/stop", async (req, res) => {
@@ -945,10 +992,53 @@ export function apiRouter(deps: {
       res.status(503).json({ error: "LLM не сконфигурирован" });
       return;
     }
-    const { description, pro } = req.body as {
+    const { description, currentSteps, instruction, pro } = req.body as {
       description?: string;
+      /** Текущие шаги сценария — при наличии вместе с instruction включают режим правки. */
+      currentSteps?: unknown;
+      /** Инструкция по правке (русский текст) — «добавь проверку X», «убери шаг 3». */
+      instruction?: string;
       pro?: boolean;
     };
+
+    // Режим правки: пришли и currentSteps (непустой массив), и instruction —
+    // тогда правим существующий сценарий, а не генерируем с нуля.
+    const hasEditPayload =
+      Array.isArray(currentSteps) &&
+      currentSteps.length > 0 &&
+      typeof instruction === "string" &&
+      instruction.trim() !== "";
+    if (hasEditPayload) {
+      const parsedSteps = StepsSchema.safeParse(currentSteps);
+      if (!parsedSteps.success) {
+        res.status(400).json({
+          error: "невалидные currentSteps",
+          issues: parsedSteps.error.issues.map((i) => ({
+            path: i.path.join("."),
+            message: i.message,
+          })),
+        });
+        return;
+      }
+      try {
+        const result = await editScenario(
+          deps.llm,
+          parsedSteps.data,
+          instruction.trim(),
+          { pro: pro === true },
+        );
+        res.json(result);
+      } catch (err) {
+        if (err instanceof DraftError || err instanceof LlmError) {
+          res.status(422).json({ error: err.message });
+          return;
+        }
+        res.status(500).json({ error: `draft failed: ${String(err)}` });
+      }
+      return;
+    }
+
+    // Прежнее поведение: генерация с нуля по description.
     if (typeof description !== "string" || description.trim() === "") {
       res.status(400).json({ error: "description обязателен" });
       return;
@@ -1021,7 +1111,7 @@ export function apiRouter(deps: {
     }
   });
 
-  // ── Точки расширения (accounts/schedules/webhooks/catalog-groups/visual/live-input) монтирует бэкенд-агент здесь ──
+  // ── Точки расширения (accounts/schedules/webhooks/catalog-groups/visual/scenario-templates/live-input) монтирует бэкенд-агент здесь ──
   r.use(
     schedulesRouter({
       store: deps.store,
@@ -1035,7 +1125,11 @@ export function apiRouter(deps: {
   r.use(
     catalogGroupsRouter({ store: deps.store, catalogPath: deps.catalogPath }),
   );
+  r.use(
+    scenarioGroupsRouter({ store: deps.store, catalogPath: deps.catalogPath }),
+  );
   r.use(visualRouter({ store: deps.store }));
+  r.use(scenarioTemplatesRouter({ store: deps.store }));
 
   return r;
 }

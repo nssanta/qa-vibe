@@ -135,7 +135,9 @@ export interface RunDoc {
  *
  * `run-begin` — начало стадии (присылает суммарный total стадии);
  * `test-begin` — старт теста (текущий указатель); `test-end` — завершение теста
- * (инкремент done + инкрементальная запись в perTest).
+ * (инкремент done + инкрементальная запись в perTest); `step` — текущий шаг
+ * (для live-указателя `progress.currentStep`); `step-end` — запись в полный
+ * журнал шагов прогона (run_events), присылается пачкой (см. parseRunEvents).
  */
 export type RunEvent =
   | { type: "run-begin"; total: number }
@@ -157,7 +159,37 @@ export type RunEvent =
       type: "step";
       title: string;
       testTitle: string;
+    }
+  | {
+      /** Полная запись журнала шагов (test.step или навигация/действие
+       *  pw:api) — для GET /runs/:seq/log. */
+      type: "step-end";
+      testTitle: string;
+      project: string;
+      title: string;
+      category: string;
+      durationMs: number;
+      /** Вложенность (0 — верхний уровень); control хранит только depth ≤ 2. */
+      depth: number;
+      error?: string;
     };
+
+// ── Полный журнал шагов прогона (run_events) ───────────────────────────────────
+
+/** Тип записи полного журнала шагов (qa_db.run_events). */
+export type RunEventLogType = "test-begin" | "test-end" | "step-end";
+
+/** Запись полного журнала шагов прогона (qa_db.run_events). */
+export interface RunEventLogDoc {
+  _id?: ObjectId;
+  /** Номер прогона (RunDoc.seq). */
+  seq: number;
+  /** Момент применения события (для сортировки/диагностики; порядок — по _id). */
+  ts: Date;
+  type: RunEventLogType;
+  /** Полезная нагрузка события (без поля `type`, оно вынесено отдельно). */
+  payload: Record<string, unknown>;
+}
 
 /** Правка каталога поверх кода (qa_db.catalog_overrides). */
 export interface CatalogOverrideDoc {
@@ -356,6 +388,29 @@ export interface CatalogGroupDoc {
   name: string;
   note?: string;
   createdAt: Date;
+}
+
+// ── Именованные наборы сценариев («Мои наборы») ────────────────────────────────
+
+/**
+ * Именованный запускаемый набор сценариев (qa_db.scenario_groups) — «Мои
+ * наборы» в панели. В ОТЛИЧИЕ от {@link CatalogGroupDoc} (папка для раскладки
+ * своих тестов по каталогу) это гибкий СПИСОК id сценариев для быстрого
+ * запуска одной кнопкой (аналог suite, но заданный пользователем без правки
+ * кода). Уникальность — по name (слаг). Каждый id в `scenarioIds` — либо
+ * кастомный (`custom.*`), либо существующий в catalog.json (см. валидацию в
+ * http/routes/scenarioGroups.ts).
+ */
+export interface ScenarioGroupDoc {
+  _id?: ObjectId;
+  /** Слаг вида [a-z0-9-]+ — стабильный идентификатор набора (не меняется PUT). */
+  name: string;
+  /** Человекочитаемое название («Смоук перед релизом»). */
+  title: string;
+  /** Id сценариев каталога, входящих в набор (непустой). */
+  scenarioIds: string[];
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 // ── Атомарные счётчики ─────────────────────────────────────────────────────────

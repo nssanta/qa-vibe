@@ -2,11 +2,13 @@ import { ObjectId } from "mongodb";
 
 /**
  * Лёгкий in-memory мок коллекции Mongo для юнит-тестов (БЕЗ реального Mongo).
- * Поддерживает подмножество операций, используемых брокером HITL и vault:
- * insertOne / findOne / find(+sort/limit/toArray/next) / updateOne / updateMany /
- * findOneAndUpdate (с upsert и $setOnInsert) / deleteOne.
+ * Поддерживает подмножество операций, используемых брокером HITL, vault и
+ * журналом шагов прогонов: insertOne / insertMany / findOne /
+ * find(+sort/limit/toArray/next) / updateOne / updateMany / findOneAndUpdate
+ * (с upsert и $setOnInsert) / deleteOne.
  *
- * Операторы фильтра: равенство, сравнение с ObjectId, `$lte`, `$lt`, `$ne`, `$in`.
+ * Операторы фильтра: равенство, сравнение с ObjectId, `$lte`, `$lt`, `$gt`,
+ * `$ne`, `$in`, `$exists`. Ключи фильтра — dot-notation (напр. `"payload.error"`).
  */
 
 /** Обобщённый документ мока. */
@@ -18,6 +20,7 @@ type UpdateSpec = {
   $setOnInsert?: Record<string, unknown>;
   $inc?: Record<string, number>;
   $push?: Record<string, unknown>;
+  $unset?: Record<string, unknown>;
 };
 type UpdateOpts = { upsert?: boolean; returnDocument?: "before" | "after" };
 
@@ -44,9 +47,21 @@ function getPath(doc: Doc, path: string): unknown {
   return obj;
 }
 
+/** Удаляет значение по dot-notation пути (no-op, если пути/родителя нет). */
+function unsetPath(doc: Doc, path: string): void {
+  const parts = path.split(".");
+  let obj = doc as Record<string, unknown>;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const key = parts[i]!;
+    if (obj[key] === null || typeof obj[key] !== "object") return;
+    obj = obj[key] as Record<string, unknown>;
+  }
+  delete obj[parts[parts.length - 1]!];
+}
+
 /**
  * Применяет update-операторы к документу (in-place):
- * `$set` (dot-notation), `$inc`, `$push` (со `$each`/`$slice`).
+ * `$set` (dot-notation), `$inc`, `$push` (со `$each`/`$slice`), `$unset`.
  */
 function applyUpdate(doc: Doc, update: UpdateSpec): void {
   for (const [k, v] of Object.entries(update.$set ?? {})) setPath(doc, k, v);
@@ -54,6 +69,7 @@ function applyUpdate(doc: Doc, update: UpdateSpec): void {
     const cur = getPath(doc, k);
     setPath(doc, k, (typeof cur === "number" ? cur : 0) + v);
   }
+  for (const k of Object.keys(update.$unset ?? {})) unsetPath(doc, k);
   for (const [k, spec] of Object.entries(update.$push ?? {})) {
     const cur = getPath(doc, k);
     const arr = Array.isArray(cur) ? [...(cur as unknown[])] : [];
@@ -82,10 +98,10 @@ function cmp(a: unknown, b: unknown): number {
   return String(a).localeCompare(String(b));
 }
 
-/** Проверяет, удовлетворяет ли документ фильтру. */
+/** Проверяет, удовлетворяет ли документ фильтру (ключи — dot-notation). */
 function matches(doc: Doc, filter: Record<string, unknown>): boolean {
   for (const [key, cond] of Object.entries(filter)) {
-    const val = doc[key];
+    const val = getPath(doc, key);
     if (cond instanceof ObjectId) {
       if (!(val instanceof ObjectId) || !val.equals(cond)) return false;
       continue;
@@ -110,6 +126,17 @@ function matches(doc: Doc, filter: Record<string, unknown>): boolean {
           return false;
         continue;
       }
+      if ("$gt" in c) {
+        if (val instanceof ObjectId && c.$gt instanceof ObjectId) {
+          if (val.toString() <= c.$gt.toString()) return false;
+          continue;
+        }
+        if (val instanceof Date && c.$gt instanceof Date) {
+          if (val.getTime() <= c.$gt.getTime()) return false;
+          continue;
+        }
+        return false;
+      }
       if ("$ne" in c) {
         if (val === c.$ne) return false;
         continue;
@@ -117,6 +144,10 @@ function matches(doc: Doc, filter: Record<string, unknown>): boolean {
       if ("$in" in c) {
         if (!Array.isArray(c.$in) || !(c.$in as unknown[]).includes(val))
           return false;
+        continue;
+      }
+      if ("$exists" in c) {
+        if ((val !== undefined) !== c.$exists) return false;
         continue;
       }
     }
@@ -129,7 +160,7 @@ function clone(d: Doc): Doc {
   return { ...d };
 }
 
-/** Курсор мока: sort / limit / toArray / next. */
+/** Курсор мока: sort / skip / limit / toArray / next. */
 class FakeCursor {
   constructor(private arr: Doc[]) {}
   sort(spec: Record<string, 1 | -1>): FakeCursor {
@@ -138,6 +169,10 @@ class FakeCursor {
       const [key, dir] = entry;
       this.arr = [...this.arr].sort((a, b) => cmp(a[key], b[key]) * dir);
     }
+    return this;
+  }
+  skip(n: number): FakeCursor {
+    this.arr = this.arr.slice(n);
     return this;
   }
   limit(n: number): FakeCursor {
@@ -161,6 +196,18 @@ export class FakeCollection {
     const _id = doc._id ?? new ObjectId();
     this.docs.push({ ...doc, _id });
     return { insertedId: _id };
+  }
+
+  async insertMany(
+    docs: Doc[],
+  ): Promise<{ insertedCount: number; insertedIds: Record<number, ObjectId> }> {
+    const insertedIds: Record<number, ObjectId> = {};
+    docs.forEach((doc, i) => {
+      const _id = doc._id ?? new ObjectId();
+      this.docs.push({ ...doc, _id });
+      insertedIds[i] = _id;
+    });
+    return { insertedCount: docs.length, insertedIds };
   }
 
   async findOne(filter: Record<string, unknown> = {}): Promise<Doc | null> {
@@ -225,6 +272,17 @@ export class FakeCollection {
       return { deletedCount: 1 };
     }
     return { deletedCount: 0 };
+  }
+
+  async deleteMany(
+    filter: Record<string, unknown>,
+  ): Promise<{ deletedCount: number }> {
+    const before = this.docs.length;
+    const kept = this.docs.filter((x) => !matches(x, filter));
+    const deletedCount = before - kept.length;
+    this.docs.length = 0;
+    this.docs.push(...kept);
+    return { deletedCount };
   }
 
   private buildUpsert(
