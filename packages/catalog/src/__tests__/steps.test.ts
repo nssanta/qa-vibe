@@ -189,6 +189,20 @@ test("STEP_TEMPLATES: покрывают все type из StepSchema", () => {
     "expect_single_window",
     "visual_check",
     "expect_not_frozen",
+    "reload_page",
+    "press_key",
+    "expect_url",
+    "expect_hidden",
+    "expect_count",
+    "expect_attribute",
+    "rename_chat",
+    "delete_chat",
+    "regenerate",
+    "reply_message",
+    "delete_message",
+    "create_agent",
+    "delete_agent",
+    "upload_file",
   ];
   for (const t of knownTypes) assert.equal(templateTypes.has(t as never), true);
   assert.equal(templateTypes.size, knownTypes.length);

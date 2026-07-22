@@ -52,3 +52,7 @@ export type {
   CustomScenarioInputRaw,
   CustomScenarioFileEntry,
 } from "./customScenario.js";
+
+// Галерея готовых тест-заготовок («взять как свой» → редактируемая custom-копия).
+export { SCENARIO_TEMPLATES } from "./templates/gallery.js";
+export type { ScenarioTemplateDoc } from "./templates/gallery.js";
