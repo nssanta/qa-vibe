@@ -8,6 +8,7 @@
  */
 
 import { z } from "zod";
+import { StepSchema } from "./steps.js";
 
 /**
  * Идентификатор сценария: строчные латинские буквы/цифры, сегменты разделяются
@@ -107,6 +108,14 @@ export const ScenarioMetaSchema = z.object({
   relatedServices: z.array(z.string().min(1)).default([]),
   /** Список текстовых проверок (минимум одна). */
   checks: z.array(CheckSchema).min(1),
+  /**
+   * Опциональные машиночитаемые шаги сценария (белый список из `steps.ts`).
+   * Если заданы — встроенный сценарий можно «форкнуть» в редактируемую
+   * custom-копию в панели (см. `copyBuiltinScenario`). У большинства
+   * встроенных тестов шагов нет (они — произвольный Playwright-код), и это
+   * штатно: поле только для тех, что выразимы блоками.
+   */
+  steps: z.array(StepSchema).min(1).optional(),
   /** Опциональная HITL-спецификация (null трактуется как отсутствие). */
   hitl: HitlSpecSchema.nullable().optional(),
   /** Опциональные LLM-проверки. */
