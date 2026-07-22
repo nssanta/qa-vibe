@@ -6,12 +6,15 @@ import {
   listCatalogGroups,
   moveScenario,
 } from "../api/catalogGroups";
+import { listScenarioGroups, type ScenarioGroup } from "../api/scenarioGroups";
 import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
 import { CATALOG_NO_GROUP_ID, CatalogFolderBoard, catalogFolderIdOf } from "../components/CatalogFolderBoard";
 import { CatalogScenarioCard, effectiveOverride, type CatalogDragHandle, type OverridesPatch } from "../components/CatalogScenarioCard";
 import { confirmDialog } from "../components/ConfirmModal";
 import { LiveDot } from "../components/LiveDot";
+import { ScenarioGroupModal } from "../components/ScenarioGroupModal";
+import { ScenarioGroupsBoard } from "../components/ScenarioGroupsBoard";
 import { Select, type SelectOption } from "../components/Select";
 import { SelectionBar } from "../components/SelectionBar";
 import { SkeletonRows } from "../components/Skeleton";
@@ -20,6 +23,7 @@ import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { takeCatalogSearchIntent, useFetch, useSelectedAccount, useSelectedEnv, type Route } from "../hooks";
 import type { CatalogOverride, ScenarioMeta } from "../types";
 import "../styles/catalog-extra.css";
+import "../styles/scenario-groups.css";
 
 /**
  * Страница каталога: аккордеоны по suite, чипы, счётчики, инлайн-override,
@@ -61,6 +65,26 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
   const [movingIds, setMovingIds] = useState<Set<string>>(new Set());
   const [bulkMoveTarget, setBulkMoveTarget] = useState("");
   const [bulkMoving, setBulkMoving] = useState(false);
+
+  // ── Мои наборы: именованные запускаемые списки сценариев поверх выбранных
+  // чекбоксами id (см. ScenarioGroupsBoard/ScenarioGroupModal). /groups может
+  // ещё не быть примонтирован — 404/501 трактуем так же, как groupsNotReady выше.
+  const scenarioGroupsFetch = useFetch((signal) => listScenarioGroups(signal), { intervalMs: 30000 });
+  const scenarioGroupsNotReady =
+    scenarioGroupsFetch.error instanceof ApiError &&
+    (scenarioGroupsFetch.error.status === 404 || scenarioGroupsFetch.error.status === 501);
+  const scenarioGroups = scenarioGroupsFetch.data?.groups ?? [];
+  const scenarioGroupsOtherError = scenarioGroupsNotReady ? null : scenarioGroupsFetch.error;
+  const [scenarioGroupModal, setScenarioGroupModal] = useState<{ scenarioIds: string[]; editing?: ScenarioGroup } | null>(
+    null,
+  );
+  // Имя набора, чей состав сейчас правится через чекбоксы (см. onEditGroup) — по
+  // имени, не снапшотом объекта, чтобы подхватывать актуальный title/scenarioIds
+  // после обновления списка наборов. «Сохранить как набор» в этом режиме
+  // превращается в «Обновить набор «X»» и шлёт ТЕКУЩИЕ отметки чекбоксов, а не
+  // исходный состав набора.
+  const [editingGroupName, setEditingGroupName] = useState<string | null>(null);
+  const editingGroup = scenarioGroups.find((g) => g.name === editingGroupName) ?? null;
 
   const scenarios = data?.scenarios ?? [];
 
@@ -439,6 +463,38 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
         renderCard={renderScenarioCard}
         navigate={navigate}
       />
+
+      <ScenarioGroupsBoard
+        groups={scenarioGroups}
+        groupsLoading={scenarioGroupsFetch.loading}
+        groupsNotReady={scenarioGroupsNotReady}
+        groupsOtherError={scenarioGroupsOtherError}
+        refreshGroups={scenarioGroupsFetch.refresh}
+        selectedCount={selectedIds.size}
+        editingGroup={editingGroup}
+        onSaveSelectedAsGroup={() =>
+          setScenarioGroupModal({ scenarioIds: Array.from(selectedIds), editing: editingGroup ?? undefined })
+        }
+        onEditGroup={(group) => {
+          setSelectedIds(new Set(group.scenarioIds));
+          setEditingGroupName(group.name);
+          pushSuccessToast(`Чекбоксы предзаполнены составом набора «${group.title}» — поправь и «Обновить набор»`);
+        }}
+        onCancelEdit={() => setEditingGroupName(null)}
+      />
+
+      {scenarioGroupModal !== null && (
+        <ScenarioGroupModal
+          scenarioIds={scenarioGroupModal.scenarioIds}
+          editing={scenarioGroupModal.editing}
+          onClose={() => setScenarioGroupModal(null)}
+          onSaved={() => {
+            scenarioGroupsFetch.refresh();
+            setEditingGroupName(null);
+            setSelectedIds(new Set());
+          }}
+        />
+      )}
 
       {selectedIds.size > 0 && !groupsNotReady && selectedCustomCount > 0 && (
         <div className="catalog-bulk-move-bar">

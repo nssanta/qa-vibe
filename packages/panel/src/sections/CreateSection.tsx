@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ApiError,
   aiDraft,
+  aiEditDraft,
   createCustomScenario,
   createRun,
   getCustomScenario,
@@ -17,6 +18,7 @@ import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { useFetch, useSelectedAccount, type Route } from "../hooks";
 import "../styles/browser-state.css";
+import "../styles/create-extra.css";
 import {
   describeDraftStep,
   emptyStepFor,
@@ -377,6 +379,8 @@ export function CreateSection({
 
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
+  // Инструкция для ИИ-правки текущих шагов (шаг 2): «добавь проверку X» и т.п.
+  const [editInstruction, setEditInstruction] = useState("");
 
   const [title, setTitle] = useState("");
   const [scenarioDesc, setScenarioDesc] = useState("");
@@ -449,6 +453,41 @@ export function CreateSection({
       } else if (err instanceof ApiError && err.status === 422) {
         setDraftError(
           `ИИ не смог разложить это на шаги: ${err.message}. Опиши сценарий проще и по порядку — что открыть, что проверить, что спросить у бота.`,
+        );
+      } else {
+        setDraftError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setDrafting(false);
+    }
+  };
+
+  /**
+   * Попросить ИИ ИЗМЕНИТЬ текущие шаги по инструкции (шаг 2). Шлёт текущие шаги
+   * + инструкцию, заменяет набор шагов на обновлённый. Работает и при создании,
+   * и при правке существующего сценария (в отличие от «собрать с нуля»).
+   */
+  const runEdit = async (): Promise<void> => {
+    const instruction = editInstruction.trim();
+    if (instruction === "" || steps.length === 0) return;
+    setDrafting(true);
+    setDraftError(null);
+    try {
+      const res = await aiEditDraft(
+        normalizeSteps(steps, templatesByType),
+        instruction,
+      );
+      setSteps(res.steps.map((s) => ({ ...s })));
+      setWarnings(res.warnings ?? []);
+      setExpanded(new Set());
+      setEditInstruction("");
+      pushSuccessToast("ИИ обновил шаги");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 503) {
+        setDraftError("LLM не настроена на этом стенде — правь шаги вручную.");
+      } else if (err instanceof ApiError && err.status === 422) {
+        setDraftError(
+          `ИИ не смог применить правку: ${err.message}. Сформулируй короче и конкретнее.`,
         );
       } else {
         setDraftError(err instanceof Error ? err.message : String(err));
@@ -850,6 +889,42 @@ export function CreateSection({
                     <li key={i}>{w}</li>
                   ))}
                 </ul>
+              </div>
+            )}
+
+            {/* ── ИИ-правка текущих шагов по инструкции ────────────────────── */}
+            {steps.length > 0 && (
+              <div
+                className="wizard-ai-edit"
+                data-augmented-ui="tl-clip br-clip border"
+              >
+                <div className="wizard-ai-edit__title">
+                  <span aria-hidden="true">🤖</span> Изменить шаги с ИИ
+                  <InfoTip text="Опиши правку словами — ИИ применит её к текущим шагам и вернёт обновлённый список. Например: «добавь проверку заголовка», «убери шаг 3», «поменяй модель на Pro»." />
+                </div>
+                <div className="wizard-ai-edit__row">
+                  <input
+                    type="text"
+                    className="wizard-ai-edit__input"
+                    placeholder="например: добавь проверку «Ничего не найдено», убери шаг 3, поменяй модель на Pro"
+                    value={editInstruction}
+                    disabled={drafting}
+                    onChange={(e) => setEditInstruction(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void runEdit();
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void runEdit()}
+                    disabled={drafting || editInstruction.trim() === ""}
+                  >
+                    {drafting ? "Меняю…" : "Изменить"}
+                  </button>
+                </div>
+                {stage === 2 && draftError !== null && (
+                  <p className="wizard-ai-edit__error">{draftError}</p>
+                )}
               </div>
             )}
 

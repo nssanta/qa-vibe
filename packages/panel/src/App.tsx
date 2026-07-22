@@ -16,6 +16,7 @@ import { HelpSection } from "./sections/HelpSection";
 import { AccountsSection } from "./sections/AccountsSection";
 import { AnalyticsSection } from "./sections/AnalyticsSection";
 import { SchedulesSection } from "./sections/SchedulesSection";
+import { TemplateGallerySection } from "./sections/TemplateGallerySection";
 
 /** Флаг «онбординг-тур уже показывали» — чтобы не открывать его при каждом входе. */
 const TOUR_DONE_KEY = "qa-panel-tour-done";
@@ -100,6 +101,7 @@ export function App(): JSX.Element {
           {route.name === "run-detail" && <RunDetailSection seq={route.seq} navigate={navigate} />}
           {route.name === "catalog" && <CatalogSection navigate={navigate} />}
           {route.name === "create" && <CreateSection editId={route.editId} navigate={navigate} />}
+          {route.name === "gallery" && <TemplateGallerySection navigate={navigate} />}
           {route.name === "trends" && <TrendsSection />}
           {route.name === "hitl" && <HitlSection />}
           {route.name === "help" && <HelpSection />}

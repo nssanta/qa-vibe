@@ -34,6 +34,17 @@ export function IconCatalog({ size = 18 }: IconProps): JSX.Element {
   );
 }
 
+export function IconGallery({ size = 18 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1" />
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="1" />
+    </svg>
+  );
+}
+
 export function IconTrends({ size = 18 }: IconProps): JSX.Element {
   return (
     <svg width={size} height={size} {...base}>

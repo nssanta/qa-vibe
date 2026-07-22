@@ -266,6 +266,27 @@ export interface CustomScenarioResponse {
   scenario: CustomScenarioDoc;
 }
 
+/**
+ * Готовая тест-заготовка из галереи (`GET /scenario-templates`).
+ * «Взять как свой» (`POST /scenario-templates/take`) создаёт из неё
+ * редактируемую custom-копию.
+ */
+export interface ScenarioTemplate {
+  id: string;
+  title: string;
+  description: string;
+  /** Категория для группировки в галерее (русская строка). */
+  category: string;
+  /** Требует ли логина (шаги auth-домена). */
+  requiresAuth?: boolean;
+  steps: DraftStep[];
+}
+
+/** Ответ GET /scenario-templates. */
+export interface ScenarioTemplatesResponse {
+  templates: ScenarioTemplate[];
+}
+
 /** Ответ POST /ai/diagnose — LLM-диагноз падения теста. */
 export interface AiDiagnoseResponse {
   diagnosis: string;
@@ -299,6 +320,62 @@ export interface TrendRow {
 /** Ответ GET /trends. */
 export interface TrendsResponse {
   trends: TrendRow[];
+}
+
+// ── Живой лог шагов прогона (GET /runs/:seq/log) ────────────────────────────
+
+/** Тип записи полного журнала шагов прогона (qa_db.run_events). */
+export type RunLogEventType = "test-begin" | "test-end" | "step-end";
+
+/** Полезная нагрузка события `test-begin` (см. control/src/store/types.ts, RunEvent). */
+export interface RunLogTestBeginPayload {
+  title: string;
+  project: string;
+  scenarioId?: string;
+}
+
+/** Полезная нагрузка события `test-end`. */
+export interface RunLogTestEndPayload {
+  title: string;
+  project: string;
+  status: string;
+  durationMs: number;
+  scenarioId?: string;
+  error?: string;
+}
+
+/** Полезная нагрузка события `step-end` (шаг test.step / действие pw:api). */
+export interface RunLogStepEndPayload {
+  testTitle: string;
+  project: string;
+  title: string;
+  category: string;
+  durationMs: number;
+  /** Вложенность (0 — верхний уровень); бэк хранит только depth ≤ 2. */
+  depth: number;
+  error?: string;
+}
+
+/** Одна запись живого лога (см. GET /runs/:seq/log). */
+export interface RunLogEvent {
+  /** ObjectId записи (строкой) — используется как курсор пагинации `after`. */
+  id: string;
+  ts: string;
+  type: RunLogEventType;
+  payload:
+    | RunLogTestBeginPayload
+    | RunLogTestEndPayload
+    | RunLogStepEndPayload
+    | Record<string, unknown>;
+}
+
+/** Ответ GET /runs/:seq/log. */
+export interface RunLogResponse {
+  events: RunLogEvent[];
+  /** Курсор для следующего запроса (`?after=`) — id последнего отданного события. */
+  nextAfter: string | null;
+  /** true — есть ещё события за пределами `limit` (нужна ещё одна страница). */
+  hasMore: boolean;
 }
 
 // ── HITL ─────────────────────────────────────────────────────────────────────

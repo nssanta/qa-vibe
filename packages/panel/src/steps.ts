@@ -23,6 +23,27 @@ export const STEP_TYPE_LABEL: Record<string, string> = {
   chat_ask: "Спросить бота (чат)",
   chat_expect_reply: "Дождаться ответа бота",
   wait: "Пауза",
+  // Шаги генерации/визуалки (добавлены ранее).
+  select_model: "Выбрать модель",
+  expect_download: "Проверить: скачан файл",
+  expect_single_window: "Проверить: одно окно",
+  visual_check: "Визуальная проверка",
+  expect_not_frozen: "Проверить: не завис",
+  // Расширенный набор (generic UI + чат-домен + агенты + файл).
+  reload_page: "Перезагрузить страницу",
+  press_key: "Нажать клавишу",
+  expect_url: "Проверить: URL",
+  expect_hidden: "Проверить: элемент скрыт",
+  expect_count: "Проверить: количество",
+  expect_attribute: "Проверить: атрибут",
+  rename_chat: "Переименовать чат",
+  delete_chat: "Удалить чат",
+  regenerate: "Перегенерировать ответ",
+  reply_message: "Ответить на сообщение",
+  delete_message: "Удалить сообщение",
+  create_agent: "Создать агента",
+  delete_agent: "Удалить агента",
+  upload_file: "Приложить файл",
 };
 
 /** Русская подпись типа шага (фолбэк — сам тип). */
@@ -45,6 +66,25 @@ export const STEP_GLYPH: Record<string, string> = {
   chat_ask: "✉",
   chat_expect_reply: "↩",
   wait: "⏱",
+  select_model: "⚙",
+  expect_download: "⇩",
+  expect_single_window: "▢",
+  visual_check: "◲",
+  expect_not_frozen: "⏳",
+  reload_page: "↻",
+  press_key: "⌨",
+  expect_url: "⚲",
+  expect_hidden: "⊗",
+  expect_count: "#",
+  expect_attribute: "▦",
+  rename_chat: "✏",
+  delete_chat: "✕",
+  regenerate: "↺",
+  reply_message: "↰",
+  delete_message: "⌦",
+  create_agent: "✚",
+  delete_agent: "⊟",
+  upload_file: "⊕",
 };
 
 /** Глиф типа шага (фолбэк — нейтральный ромб). */
@@ -109,10 +149,25 @@ export function validateDraftStep(
     return errors;
   }
 
+  // Пара взаимоисключающих полей «ровно один из двух» для данного типа шага.
+  const exactlyOneXor: [string, string] | null =
+    step.type === "element_visible" ||
+    step.type === "click" ||
+    step.type === "expect_hidden"
+      ? ["selector", "text"]
+      : step.type === "expect_url"
+        ? ["contains", "pattern"]
+        : null;
+  // Пара «не больше одного из двух» (оба опциональны) — для expect_attribute.
+  const atMostOneXor: [string, string] | null =
+    step.type === "expect_attribute" ? ["equals", "contains"] : null;
+  const inXor = (name: string): boolean =>
+    (exactlyOneXor?.includes(name) ?? false) ||
+    (atMostOneXor?.includes(name) ?? false);
+
   // Обязательные параметры (кроме тех, что участвуют в XOR — их проверяем ниже).
-  const xorPair = step.type === "element_visible" || step.type === "click";
   for (const p of template.params) {
-    if (xorPair && (p.name === "selector" || p.name === "text")) continue;
+    if (inXor(p.name)) continue;
     if (!p.required) continue;
     if (isNumberParam(p)) {
       const raw = step[p.name];
@@ -129,12 +184,23 @@ export function validateDraftStep(
     }
   }
 
-  // Взаимоисключающие selector | text — нужен ровно один.
-  if (xorPair) {
-    const hasSelector = readStringField(step, "selector").trim() !== "";
-    const hasText = readStringField(step, "text").trim() !== "";
-    if (hasSelector === hasText) {
-      errors.push("Укажи ровно одно: либо selector, либо text.");
+  // Взаимоисключающие поля — нужен ровно один из пары.
+  if (exactlyOneXor) {
+    const [a, b] = exactlyOneXor;
+    const hasA = readStringField(step, a).trim() !== "";
+    const hasB = readStringField(step, b).trim() !== "";
+    if (hasA === hasB) {
+      errors.push(`Укажи ровно одно: либо ${a}, либо ${b}.`);
+    }
+  }
+
+  // «Не больше одного из двух» (оба опциональны, но вместе нельзя).
+  if (atMostOneXor) {
+    const [a, b] = atMostOneXor;
+    const hasA = readStringField(step, a).trim() !== "";
+    const hasB = readStringField(step, b).trim() !== "";
+    if (hasA && hasB) {
+      errors.push(`Укажи не больше одного: либо ${a}, либо ${b}.`);
     }
   }
 
@@ -234,6 +300,44 @@ export function describeDraftStep(step: DraftStep): string {
       return "Дождаться ответа бота";
     case "wait":
       return `Пауза ${s("seconds") || "?"} с`;
+    case "select_model":
+      return `Выбрать модель ${q(s("model"))}`;
+    case "expect_download":
+      return `Проверить: скачан файл ${s("extension") || "—"}`;
+    case "expect_single_window":
+      return "Проверить: открыто одно окно";
+    case "visual_check":
+      return `Визуальная проверка ${q(s("name"))}`;
+    case "expect_not_frozen":
+      return `Проверить: экран не завис (${s("seconds") || "2"} с)`;
+    case "reload_page":
+      return "Перезагрузить страницу";
+    case "press_key":
+      return `Нажать клавишу ${s("key") || "—"}`;
+    case "expect_url":
+      return `Проверить URL: ${s("contains") ? q(s("contains")) : `regex ${s("pattern") || "—"}`}`;
+    case "expect_hidden":
+      return `Проверить: скрыт ${s("name") || s("text") || s("selector") || "элемент"}`;
+    case "expect_count":
+      return `Проверить количество ${s("selector") || "—"}: ${s("comparison") || "eq"} ${s("count") || "?"}`;
+    case "expect_attribute":
+      return `Проверить атрибут ${s("attribute") || "—"} у ${s("selector") || "элемента"}`;
+    case "rename_chat":
+      return `Переименовать чат в ${q(s("title"))}`;
+    case "delete_chat":
+      return "Удалить текущий чат";
+    case "regenerate":
+      return "Перегенерировать ответ";
+    case "reply_message":
+      return `Ответить на сообщение: ${q(s("message"))}`;
+    case "delete_message":
+      return "Удалить сообщение";
+    case "create_agent":
+      return `Создать агента ${q(s("name"))}`;
+    case "delete_agent":
+      return `Удалить агента ${q(s("name"))}`;
+    case "upload_file":
+      return `Приложить файл ${s("fileName") ? q(s("fileName")) : "по умолчанию"}`;
     default:
       return stepTypeLabel(step.type);
   }

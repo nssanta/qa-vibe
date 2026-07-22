@@ -17,6 +17,7 @@ import { ApiErrorBanner } from "../components/Banner";
 import { DurationBar } from "../components/Bars";
 import { Chip, KindBadge } from "../components/Chip";
 import { LiveDot } from "../components/LiveDot";
+import { RunLiveLog } from "../components/RunLiveLog";
 import { SkeletonRows } from "../components/Skeleton";
 import { StatusBadge } from "../components/StatusBadge";
 import { IconChevron, IconCopy } from "../components/icons";
@@ -27,8 +28,12 @@ import { describeRunWhat, formatDateTime, formatDuration, runDurationMs, stripAn
 import { describeDraftStep, stepGlyph } from "../steps";
 import { classifyStatus } from "../statusKinds";
 import type { RunStatus, RunTestAttachment, RunTestResult, ScenarioMeta } from "../types";
+import "../styles/live-log.css";
 
 type StatusFilter = "all" | "failed" | "skipped";
+
+/** Вид деталки прогона: «Обзор» (текущий, по perTest) или «Живой лог» (журнал run_events). */
+type DetailView = "overview" | "log";
 
 /** Тест с исходным индексом в полном перечне perTest (для подсветки новых строк). */
 interface IndexedTest {
@@ -992,6 +997,7 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
   const [repeating, setRepeating] = useState(false);
   const [rerunningFailed, setRerunningFailed] = useState(false);
   const [filter, setFilter] = useState<StatusFilter>("all");
+  const [view, setView] = useState<DetailView>("overview");
 
   const onStop = async (): Promise<void> => {
     setStopping(true);
@@ -1257,30 +1263,50 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
 
           <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
             <div className="panel-block__header">
-              <h2>Тесты</h2>
-              <div className="filter-tabs">
+              <h2>{view === "overview" ? "Тесты" : "Живой лог"}</h2>
+              <div className="filter-tabs" role="group" aria-label="Вид деталки прогона">
                 <button
-                  className={filter === "all" ? "filter-tab filter-tab--active" : "filter-tab"}
-                  onClick={() => setFilter("all")}
+                  type="button"
+                  className={view === "overview" ? "filter-tab filter-tab--active" : "filter-tab"}
+                  onClick={() => setView("overview")}
                 >
-                  Все ({perTest.length})
+                  Обзор
                 </button>
                 <button
-                  className={filter === "failed" ? "filter-tab filter-tab--active" : "filter-tab"}
-                  onClick={() => setFilter("failed")}
+                  type="button"
+                  className={view === "log" ? "filter-tab filter-tab--active" : "filter-tab"}
+                  onClick={() => setView("log")}
                 >
-                  Упавшие ({failedCount})
-                </button>
-                <button
-                  className={filter === "skipped" ? "filter-tab filter-tab--active" : "filter-tab"}
-                  onClick={() => setFilter("skipped")}
-                >
-                  Скипнутые ({skippedCount})
+                  Живой лог
                 </button>
               </div>
+              {view === "overview" && (
+                <div className="filter-tabs">
+                  <button
+                    className={filter === "all" ? "filter-tab filter-tab--active" : "filter-tab"}
+                    onClick={() => setFilter("all")}
+                  >
+                    Все ({perTest.length})
+                  </button>
+                  <button
+                    className={filter === "failed" ? "filter-tab filter-tab--active" : "filter-tab"}
+                    onClick={() => setFilter("failed")}
+                  >
+                    Упавшие ({failedCount})
+                  </button>
+                  <button
+                    className={filter === "skipped" ? "filter-tab filter-tab--active" : "filter-tab"}
+                    onClick={() => setFilter("skipped")}
+                  >
+                    Скипнутые ({skippedCount})
+                  </button>
+                </div>
+              )}
             </div>
 
-            {perTest.length === 0 && (
+            {view === "log" && <RunLiveLog seq={data.run.seq} status={data.run.status} />}
+
+            {view === "overview" && perTest.length === 0 && (
               <div className="empty-state">
                 <div className="empty-state__title">
                   {data.run.status === "queued"
@@ -1298,14 +1324,14 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
                 </div>
               </div>
             )}
-            {perTest.length > 0 && filtered.length === 0 && (
+            {view === "overview" && perTest.length > 0 && filtered.length === 0 && (
               <div className="empty-state">
                 <div className="empty-state__title">▸ Под фильтр ничего не попало</div>
                 <div className="empty-state__hint">Переключи фильтр на «Все», чтобы увидеть весь список тестов.</div>
               </div>
             )}
 
-            {grouped.map(([project, tests]) => (
+            {view === "overview" && grouped.map(([project, tests]) => (
               <div key={project} className="test-group">
                 <div className="test-group__header">{project}</div>
                 <div className="table-wrap">

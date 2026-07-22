@@ -1,0 +1,55 @@
+/* Доп.стили конструктора тестов (ИИ-правка шагов по инструкции).
+   Только CSS-переменные тем (var(--...)) — не хардкодить цвета. */
+
+.wizard-ai-edit {
+  margin: 12px 0;
+  padding: 11px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  border-radius: 4px;
+}
+
+.wizard-ai-edit__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.wizard-ai-edit__row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.wizard-ai-edit__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.wizard-ai-edit__input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--glow-focus);
+}
+
+.wizard-ai-edit__row button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.wizard-ai-edit__error {
+  margin: 8px 0 0;
+  color: var(--c-err);
+  font-size: 12px;
+}
