@@ -1,11 +1,45 @@
-/* Сайдбар: иерархическая навигация (категории с под-пунктами) — дерево с
-   неоновым коннектором (вертикальный «ствол» + уголок-стрелка к каждому
-   под-пункту, как в файловых деревьях IDE). ТОЛЬКО переменные тем
-   (var(--accent)/var(--border) и т.п.), без хардкода цветов — должно
-   одинаково опрятно выглядеть во всех 7 пресетах (Sidebar.tsx). */
+/* Сайдбар: иерархическая навигация (категории с под-пунктами) — спокойное
+   неоновое дерево: тонкая линия-ствол + мягкий уголок-стрелка к каждому
+   под-пункту (как в файловых деревьях IDE). Дерево ВСЕГДА полностью
+   раскрыто — без сворачивания/шевронов. ТОЛЬКО переменные тем
+   (var(--accent)/var(--text)/var(--border) и т.п.), без хардкода цветов —
+   должно одинаково контрастно и опрятно читаться во всех 7 пресетах
+   (Sidebar.tsx). */
 
 .sidebar__nav--tree {
   gap: 2px;
+}
+
+/* ── Контраст ярлыков пунктов ──────────────────────────────────────────────
+   Базовый .nav-tab (styles.css) красит текст в var(--text-muted) — расчёт
+   на плоский список. В дереве, где пункты ещё и "утоплены" отступами и
+   линиями, это читается слишком тускло — поднимаем до var(--text).
+   Активный пункт — по-прежнему var(--accent); селектор точнее нашего
+   базового (три класса против одного), поэтому наш "поднятый" цвет его
+   гарантированно не перебивает, независимо от порядка подключения CSS. */
+.sidebar .nav-tab {
+  color: var(--text);
+  transition:
+    color 0.18s ease-out,
+    background 0.18s ease-out,
+    transform 0.15s ease-out,
+    opacity 0.15s ease-out;
+}
+
+.sidebar .nav-tab.nav-tab--active {
+  color: var(--accent);
+}
+
+/* Мягкий сдвиг при наведении (фон уже подсвечивается базовым .nav-tab:hover). */
+.sidebar .nav-tab:hover {
+  transform: translateX(1px);
+}
+
+/* Лёгкий "нажимной" фидбек. */
+.sidebar .nav-tab:active {
+  transform: scale(0.98);
+  opacity: 0.92;
+  transition-duration: 0.08s;
 }
 
 /* ── Категория ─────────────────────────────────────────────────────────── */
@@ -13,106 +47,81 @@
 .nav-group {
   display: flex;
   flex-direction: column;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
 }
 
 .nav-group__header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 6px 12px;
-  border: none;
-  border-radius: 4px;
-  background: none;
-  font-family: inherit;
-  cursor: pointer;
-  text-align: left;
-  transition:
-    color 0.15s ease-out,
-    background 0.15s ease-out;
-}
-
-.nav-group__header:hover {
-  background: var(--bg-hover);
-}
-
-.nav-group__chevron {
-  display: inline-flex;
-  flex-shrink: 0;
-  color: var(--text-muted);
-  opacity: 0.75;
-  transition: color 0.15s ease-out;
+  padding: 4px 12px 3px;
 }
 
 .nav-group__label {
   font-size: 10px;
   text-transform: uppercase;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.13em;
   color: var(--text-muted);
-  opacity: 0.75;
-  transition: color 0.15s ease-out;
+  transition: color 0.18s ease-out;
 }
 
-/* Категория, содержащая активный пункт, — лёгкая акцентная подсветка ярлыка,
-   чтобы было видно "где я" даже когда сама категория свёрнута. */
-.nav-group--active > .nav-group__chevron,
-.nav-group--active > .nav-group__label {
+/* Категория с активным пунктом — лёгкая акцентная подсветка ярлыка, чтобы
+   было видно "где я" в дереве. */
+.nav-group--active > .nav-group__header > .nav-group__label {
   color: var(--accent);
-  opacity: 1;
 }
 
 /* ── Дерево под-пунктов ────────────────────────────────────────────────── */
 
 .nav-group__items {
-  --tree-gap: 3px;
-  --tree-line: color-mix(in srgb, var(--accent) 50%, var(--border));
-  --tree-glow: color-mix(in srgb, var(--accent) 55%, transparent);
+  --tree-gap: 2px;
+  --tree-line: color-mix(in srgb, var(--accent) 38%, var(--border));
+  --tree-glow: color-mix(in srgb, var(--accent) 28%, transparent);
   display: flex;
   flex-direction: column;
   gap: var(--tree-gap);
   margin-left: 9px;
-  padding-left: 16px;
+  padding-left: 14px;
 }
 
 .nav-group--active .nav-group__items {
-  --tree-line: color-mix(in srgb, var(--accent) 80%, var(--border));
-  --tree-glow: color-mix(in srgb, var(--accent) 75%, transparent);
+  --tree-line: color-mix(in srgb, var(--accent) 60%, var(--border));
+  --tree-glow: color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
 .nav-subitem {
   position: relative;
 }
 
-/* Уголок-стрелка: изогнутый коннектор от общего ствола к иконке пункта.
-   Один элемент — border-left рисует вертикальный отрезок, border-bottom
-   рисует горизонтальную "стрелку" к пункту, border-bottom-left-radius их
-   плавно соединяет (классический приём для древовидных списков). */
+/* Уголок-стрелка: тонкий изогнутый коннектор от общего ствола к иконке
+   пункта. border-left рисует вертикальный отрезок, border-bottom — короткую
+   "стрелку" к пункту, border-bottom-left-radius их плавно соединяет
+   (классический приём для древовидных списков). Свечение — едва заметное. */
 .nav-subitem::before {
   content: "";
   position: absolute;
   top: calc(-1 * var(--tree-gap));
-  left: -16px;
-  width: 13px;
+  left: -14px;
+  width: 11px;
   height: calc(50% + var(--tree-gap));
-  border-left: 2px solid var(--tree-line);
-  border-bottom: 2px solid var(--tree-line);
-  border-bottom-left-radius: 7px;
-  box-shadow: -1px 1px 5px -1px var(--tree-glow);
+  border-left: 1.5px solid var(--tree-line);
+  border-bottom: 1.5px solid var(--tree-line);
+  border-bottom-left-radius: 6px;
+  box-shadow: 0 0 3px var(--tree-glow);
+  transition:
+    border-color 0.18s ease-out,
+    box-shadow 0.18s ease-out;
 }
 
 /* Непрерывный "ствол" ниже уголка — только пока в категории есть следующий
-   под-пункт (для последнего пункта ствол обрывается на его же уголке,
-   давая классическое дерево-окончание "└"). */
+   под-пункт (для последнего пункта ствол обрывается на его же уголке —
+   классическое дерево-окончание "└"). */
 .nav-subitem:not(:last-child)::after {
   content: "";
   position: absolute;
   top: 50%;
-  left: -16px;
-  width: 2px;
+  left: -14px;
+  width: 1.5px;
   height: calc(50% + var(--tree-gap));
   background: var(--tree-line);
-  box-shadow: 0 0 4px -1px var(--tree-glow);
+  transition: background 0.18s ease-out;
 }
 
 /* ── Пункты вне категорий (сейчас — «Справка») ────────────────────────────── */
@@ -121,8 +130,8 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  margin-top: 6px;
-  padding-top: 10px;
+  margin-top: 4px;
+  padding-top: 8px;
   border-top: 1px solid var(--rule);
 }
 
@@ -144,5 +153,9 @@
   .nav-subitem::before,
   .nav-subitem::after {
     display: none;
+  }
+
+  .sidebar .nav-tab:hover {
+    transform: none;
   }
 }
