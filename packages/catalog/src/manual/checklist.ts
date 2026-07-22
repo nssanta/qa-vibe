@@ -90,7 +90,7 @@ export const manualChecklist: ScenarioMeta[] = [
     description:
       "Ручная проверка авторизации через Google (реальный аккаунт, согласие, редирект).",
     kind: "manual",
-    suites: manualSuites,
+    suites: [...manualSuites, "auth-methods"],
     platforms: ["web"],
     requires: ["auth"],
     checks: [
@@ -108,7 +108,7 @@ export const manualChecklist: ScenarioMeta[] = [
     description:
       "Ручная проверка авторизации через Yandex (реальный аккаунт, согласие, редирект).",
     kind: "manual",
-    suites: manualSuites,
+    suites: [...manualSuites, "auth-methods"],
     platforms: ["web"],
     requires: ["auth"],
     checks: [
@@ -119,6 +119,132 @@ export const manualChecklist: ScenarioMeta[] = [
       { text: "Профиль (имя/email) подтягивается из Yandex-аккаунта" },
     ],
     tags: ["tier-b", "auth", "oauth"],
+  }),
+  defineScenario({
+    id: "manual.auth.vk-oauth",
+    title: "Вход через VK OAuth",
+    description:
+      "Ручная проверка авторизации через VK (реальный аккаунт, согласие, редирект).",
+    kind: "manual",
+    suites: [...manualSuites, "auth-methods"],
+    platforms: ["web"],
+    requires: ["auth"],
+    checks: [
+      { text: "Открыть /auth/login и кликнуть «Войти через VK»" },
+      { text: "Происходит редирект на страницу согласия VK" },
+      {
+        text: "После согласия — редирект обратно на callback, пользователь авторизован",
+      },
+      {
+        text: "Профиль (имя/аватар) подтягивается из VK-аккаунта, доступен /chat",
+      },
+    ],
+    tags: ["tier-b", "auth", "oauth"],
+  }),
+  defineScenario({
+    id: "manual.auth.ok-oauth",
+    title: "Вход через OK (Одноклассники) OAuth",
+    description:
+      "Ручная проверка авторизации через Одноклассники (реальный аккаунт, согласие, редирект).",
+    kind: "manual",
+    suites: [...manualSuites, "auth-methods"],
+    platforms: ["web"],
+    requires: ["auth"],
+    checks: [
+      { text: "Открыть /auth/login и кликнуть «Войти через Одноклассники»" },
+      { text: "Происходит редирект на страницу согласия OK" },
+      {
+        text: "После согласия — редирект обратно на callback, пользователь авторизован",
+      },
+      {
+        text: "Профиль (имя/аватар) подтягивается из OK-аккаунта, доступен /chat",
+      },
+    ],
+    tags: ["tier-b", "auth", "oauth"],
+  }),
+  defineScenario({
+    id: "manual.auth.mail-oauth",
+    title: "Вход через Mail.ru OAuth",
+    description:
+      "Ручная проверка авторизации через Mail.ru (реальный аккаунт, согласие, редирект).",
+    kind: "manual",
+    suites: [...manualSuites, "auth-methods"],
+    platforms: ["web"],
+    requires: ["auth"],
+    checks: [
+      { text: "Открыть /auth/login и кликнуть «Войти через Mail.ru»" },
+      { text: "Происходит редирект на страницу согласия Mail.ru" },
+      {
+        text: "После согласия — редирект обратно на callback, пользователь авторизован",
+      },
+      {
+        text: "Профиль (имя/email) подтягивается из Mail-аккаунта, доступен /chat",
+      },
+    ],
+    tags: ["tier-b", "auth", "oauth"],
+  }),
+  defineScenario({
+    id: "manual.auth.telegram-widget",
+    title: "Вход через Telegram Login Widget",
+    description:
+      "Ручная проверка авторизации через Telegram Login Widget (реальный аккаунт, подтверждение в клиенте Telegram, редирект).",
+    kind: "manual",
+    suites: [...manualSuites, "auth-methods"],
+    platforms: ["web"],
+    requires: ["auth"],
+    checks: [
+      { text: "Открыть /auth/login и кликнуть «Войти через Telegram»" },
+      {
+        text: "Открывается виджет Telegram Login, подтверждение происходит в реальном клиенте Telegram",
+      },
+      {
+        text: "После подтверждения — редирект обратно на callback, пользователь авторизован",
+      },
+      {
+        text: "Профиль (имя/username) подтягивается из Telegram-аккаунта, доступен /chat",
+      },
+    ],
+    tags: ["tier-b", "auth", "oauth", "telegram"],
+  }),
+  defineScenario({
+    id: "manual.auth.telegram-miniapp-login",
+    title: "Позитивный вход через Telegram Mini App (подписанный initData)",
+    description:
+      "Ручная проверка позитивной авторизации внутри Telegram Mini App: initData подписан реальным ботом, автоматом недостижимо.",
+    kind: "manual",
+    suites: [...manualSuites, "auth-methods"],
+    platforms: ["telegram-mini-app-ios", "telegram-mini-app-android"],
+    requires: ["auth"],
+    checks: [
+      { text: "Mini App запущен из реального бота Telegram (не эмуляция)" },
+      {
+        text: "initData, переданный клиентом Telegram, подписан настоящим ботом и проходит проверку подписи на бэкенде",
+      },
+      { text: "Пользователь авторизуется без дополнительных шагов" },
+      { text: "После входа доступен /chat внутри webview Mini App" },
+    ],
+    tags: ["tier-b", "auth", "telegram", "real-device"],
+  }),
+  defineScenario({
+    id: "manual.auth.phone-captcha",
+    title: "Вход по телефону со слайдер-капчей",
+    description:
+      "Ручная проверка входа по номеру телефона с прохождением слайдер-капчи (getCaptcha) — решается только человеком.",
+    kind: "manual",
+    suites: [...manualSuites, "auth-methods"],
+    platforms: ["web"],
+    requires: ["auth"],
+    checks: [
+      {
+        text: "Открыть /auth/login, выбрать вход по номеру телефона, ввести реальный номер и отправить запрос кода",
+      },
+      {
+        text: "Появляется слайдер-капча (getCaptcha); пройти её вручную (перетащить слайдер)",
+      },
+      { text: "После успешной капчи приходит SMS/звонок с кодом" },
+      { text: "Ввод корректного кода авторизует пользователя, доступен /chat" },
+    ],
+    tags: ["tier-b", "auth", "captcha"],
   }),
   defineScenario({
     id: "manual.payment.card-topup",
