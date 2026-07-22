@@ -1,20 +1,85 @@
 import { apiFetch } from "../api";
 
 /**
- * API-модуль раздела «Аккаунты» (vault): аккаунты и сохранённые сессии Playwright.
+ * API-модуль раздела «Аккаунты» (vault) — менеджер сессий: аккаунты с
+ * метаданными (сервис/тариф/метод входа/папка/статус), папки-группы аккаунтов,
+ * сохранённые Playwright-сессии (в т.ч. МНОЖЕСТВЕННЫЕ именованные на аккаунт) и
+ * пробинг их живости.
  *
- * ВНИМАНИЕ: часть бэк-эндпоинтов может отвечать 404/501, пока бэкенд-агент их
- * не реализует (напр. PATCH /vault/sessions/:id/invalidate). Вызывающий код
- * должен трактовать 404/501 как «модуль ещё не готов» (как HitlSection — 404).
+ * Контракт бэка — packages/control/src/http/api.ts и routes/accountGroups.ts
+ * (сверено с реализацией, не угадано): GET/PUT/DELETE /vault/accounts,
+ * GET/POST/DELETE /vault/sessions, PATCH /vault/sessions/:id/invalidate,
+ * POST /vault/sessions/:id/probe, GET/POST/PUT/DELETE /account-groups,
+ * POST /account-groups/move.
  */
 
 /** Роль аккаунта в тестах. */
 export type VaultRole = "user" | "admin";
 
+/** Тариф/подписка аккаунта (см. VaultPlan на бэке). */
+export type VaultPlan = "free" | "air" | "plus" | "pro";
+
+/**
+ * Способ получения сессии аккаунта (аудит/UX; на хранение не влияет —
+ * все методы дают один артефакт storageState). См. VaultAuthMethod на бэке.
+ */
+export type VaultAuthMethod =
+  | "password"
+  | "otp"
+  | "paste-token"
+  | "oauth"
+  | "tier-seed"
+  | "admin-token"
+  | "guest";
+
+/** OAuth-провайдер (только при authMethod="oauth"). */
+export type VaultOAuthProvider =
+  | "yandex"
+  | "google"
+  | "vk"
+  | "ok"
+  | "mail"
+  | "telegram";
+
+/** Статус аккаунта: логическое отключение без удаления. */
+export type VaultAccountStatus = "active" | "disabled";
+
 /** Опции роли для select в форме добавления/правки аккаунта. */
 export const ROLE_OPTIONS: { value: VaultRole; label: string }[] = [
   { value: "user", label: "user — обычный пользователь" },
   { value: "admin", label: "admin — администратор" },
+];
+
+/** Опции тарифа для select. */
+export const PLAN_OPTIONS: { value: VaultPlan; label: string }[] = [
+  { value: "free", label: "free — бесплатный" },
+  { value: "air", label: "air" },
+  { value: "plus", label: "plus" },
+  { value: "pro", label: "pro" },
+];
+
+/** Опции метода входа для select (человекочитаемые подписи). */
+export const AUTH_METHOD_OPTIONS: { value: VaultAuthMethod; label: string }[] = [
+  { value: "password", label: "Пароль (API/invite)" },
+  { value: "otp", label: "Email-код (OTP)" },
+  { value: "paste-token", label: "Готовый токен/cookie" },
+  { value: "oauth", label: "OAuth (соцпровайдер)" },
+  { value: "tier-seed", label: "Тарифный сидинг" },
+  { value: "admin-token", label: "Admin-токен" },
+  { value: "guest", label: "Гость (без входа)" },
+];
+
+/** Опции OAuth-провайдера (для authMethod="oauth"). */
+export const OAUTH_PROVIDER_OPTIONS: {
+  value: VaultOAuthProvider;
+  label: string;
+}[] = [
+  { value: "yandex", label: "Яндекс" },
+  { value: "google", label: "Google" },
+  { value: "vk", label: "VK" },
+  { value: "ok", label: "OK" },
+  { value: "mail", label: "Mail.ru" },
+  { value: "telegram", label: "Telegram" },
 ];
 
 /** Аккаунт vault с замаскированным секретом (ответ GET /vault/accounts). */
@@ -26,6 +91,18 @@ export interface VaultAccount {
   secretMask: string | null;
   note?: string;
   updatedAt: string;
+  // ── Метаданные менеджера сессий (опциональны) ──
+  /** Сервис/поверхность аккаунта (напр. "maracuya-web"). */
+  service?: string;
+  plan?: VaultPlan;
+  /** Id папки-группы (AccountGroup._id) или пусто/отсутствие = корень. */
+  groupId?: string;
+  /** Человекочитаемая метка ("Яндекс-аккаунт QA #3"). */
+  label?: string;
+  authMethod?: VaultAuthMethod;
+  /** Только при authMethod="oauth". */
+  oauthProvider?: VaultOAuthProvider;
+  status?: VaultAccountStatus;
 }
 
 /**
@@ -50,7 +127,32 @@ export interface VaultSession {
   createdAt: string;
   lastOkAt?: string;
   invalid?: boolean;
+  // ── Метаданные менеджера сессий (опциональны) ──
+  /** Имя сессии в рамках аккаунта; "" (или отсутствие) = основная. */
+  name?: string;
+  label?: string;
+  authMethod?: VaultAuthMethod;
+  service?: string;
+  /** Момент захвата (ISO). */
+  capturedAt?: string;
+  /** Предполагаемое протухание (ISO), если известно. */
+  expiresAt?: string;
+  /** Последняя проверка живости пробингом (ISO). */
+  lastProbeAt?: string;
+  /** Домены, присутствующие в storageState (для UI «кросс-сервис»). */
+  domains?: string[];
 }
+
+/** Папка/группа аккаунтов (ответ /account-groups). */
+export interface AccountGroup {
+  /** ObjectId группы (сериализуется бэком как hex-строка). */
+  _id: string;
+  name: string;
+  note?: string;
+  createdAt: string;
+}
+
+// ── Аккаунты ─────────────────────────────────────────────────────────────────
 
 /** GET /vault/accounts — список аккаунтов с масками секретов. */
 export function listAccounts(
@@ -61,7 +163,9 @@ export function listAccounts(
 
 /**
  * PUT /vault/accounts — создать/обновить аккаунт (upsert по env+role+email).
- * Пароль (secret) обновляется, только если передан.
+ * Пароль (secret) обновляется, только если передан. Метаданные менеджера
+ * сессий (service/plan/groupId/label/authMethod/oauthProvider/status) —
+ * опциональны, передаются как есть.
  */
 export function upsertAccount(body: {
   env: string;
@@ -69,6 +173,13 @@ export function upsertAccount(body: {
   email: string;
   secret?: string;
   note?: string;
+  service?: string;
+  plan?: VaultPlan;
+  groupId?: string;
+  label?: string;
+  authMethod?: VaultAuthMethod;
+  oauthProvider?: VaultOAuthProvider;
+  status?: VaultAccountStatus;
 }): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>("/vault/accounts", {
     method: "PUT",
@@ -76,11 +187,115 @@ export function upsertAccount(body: {
   });
 }
 
+/** DELETE /vault/accounts — удалить аккаунт по составному ключу (env+role+email). */
+export function deleteAccount(body: {
+  env: string;
+  role: VaultRole;
+  email: string;
+}): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>("/vault/accounts", {
+    method: "DELETE",
+    body: JSON.stringify(body),
+  });
+}
+
+// ── Папки-группы аккаунтов ─────────────────────────────────────────────────────
+
+/** GET /account-groups — список папок (сорт по createdAt убыв.). */
+export function listAccountGroups(
+  signal?: AbortSignal,
+): Promise<{ groups: AccountGroup[] }> {
+  return apiFetch<{ groups: AccountGroup[] }>("/account-groups", { signal });
+}
+
+/** POST /account-groups — создать папку (409 при дубле имени). */
+export function createAccountGroup(body: {
+  name: string;
+  note?: string;
+}): Promise<{ group: AccountGroup }> {
+  return apiFetch<{ group: AccountGroup }>("/account-groups", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** PUT /account-groups/:id — переименовать/обновить заметку папки. */
+export function updateAccountGroup(
+  id: string,
+  body: { name: string; note?: string },
+): Promise<{ group: AccountGroup }> {
+  return apiFetch<{ group: AccountGroup }>(
+    `/account-groups/${encodeURIComponent(id)}`,
+    { method: "PUT", body: JSON.stringify(body) },
+  );
+}
+
+/** DELETE /account-groups/:id — удалить папку (аккаунты внутри уходят в корень при последующем move). */
+export function deleteAccountGroup(id: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(
+    `/account-groups/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
+}
+
+/**
+ * POST /account-groups/move — переместить аккаунт в папку (groupId=null/пусто ⇒
+ * вернуть в корень). Возвращает ack с разрешённым groupId (не полный аккаунт).
+ */
+export function moveAccountToGroup(body: {
+  env: string;
+  role: VaultRole;
+  email: string;
+  /** Id целевой папки; null/пусто ⇒ корень. */
+  groupId: string | null;
+}): Promise<{
+  ok: boolean;
+  env: string;
+  role: VaultRole;
+  email: string;
+  groupId: string | null;
+}> {
+  return apiFetch("/account-groups/move", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+// ── Сессии ─────────────────────────────────────────────────────────────────────
+
 /** GET /vault/sessions — метаданные всех сессий (без содержимого storageState). */
 export function listSessions(
   signal?: AbortSignal,
 ): Promise<{ sessions: VaultSession[] }> {
   return apiFetch<{ sessions: VaultSession[] }>("/vault/sessions", { signal });
+}
+
+/**
+ * POST /vault/sessions — сохранить сессию (storageState Playwright). Применяется
+ * для метода «вставить готовый токен/cookie» прямо из панели: собираем
+ * минимальный storageState и отправляем. Прочие методы (headed-capture, otp,
+ * tier-seed, admin, guest) захватываются локальным e2e и попадают в vault оттуда.
+ *
+ * `name` не задан ⇒ "" (основная сессия аккаунта). Возвращает id созданной сессии.
+ */
+export function createSession(body: {
+  env: string;
+  role: VaultRole;
+  email: string;
+  /** Объект storageState Playwright ({cookies, origins}) или готовая JSON-строка. */
+  storageState: unknown;
+  name?: string;
+  label?: string;
+  authMethod?: VaultAuthMethod;
+  service?: string;
+  /** ISO-строка предполагаемого протухания. */
+  expiresAt?: string;
+  domains?: string[];
+}): Promise<{ id: string }> {
+  return apiFetch<{ id: string }>("/vault/sessions", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 /** DELETE /vault/sessions/:id — удалить сессию. */
@@ -91,11 +306,7 @@ export function deleteSession(id: string): Promise<{ ok: boolean }> {
   );
 }
 
-/**
- * PATCH /vault/sessions/:id/invalidate — пометить сессию невалидной (протухла).
- *
- * Эндпоинт может отвечать 404/501, пока бэкенд-агент его не смонтирует.
- */
+/** PATCH /vault/sessions/:id/invalidate — пометить сессию невалидной (протухла). */
 export function invalidateSession(id: string): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>(
     `/vault/sessions/${encodeURIComponent(id)}/invalidate`,
@@ -103,25 +314,24 @@ export function invalidateSession(id: string): Promise<{ ok: boolean }> {
   );
 }
 
+/** Результат серверного пробинга живости сессии (POST /vault/sessions/:id/probe). */
+export interface ProbeResult {
+  /** Жива ли сессия (роль определена и не гость). */
+  alive: boolean;
+  /** Роль пользователя из ответа шлюза (если распознана). */
+  role?: string;
+}
+
 /**
- * DELETE /vault/accounts — удалить аккаунт (по составному ключу env+role+email).
+ * POST /vault/sessions/:id/probe — серверная проверка живости сессии (control
+ * дёргает private-API шлюза с cookie сессии). Обновляет статус сессии на бэке.
  *
- * ⚠️ НАХОДКА: на момент написания на бэке (packages/control/src/http/api.ts)
- * смонтированы только GET и PUT /vault/accounts — маршрута DELETE там нет
- * вовсе (в отличие от /vault/sessions, где DELETE уже есть). Контракт ниже —
- * ПРЕДПОЛОЖЕНИЕ (тело как у PUT, без secret/note), сделанное по аналогии,
- * т.к. задача требует кнопку «удалить» и у аккаунта в UI. Как и
- * invalidateSession, 404/501 трактуется вызывающим кодом как «бэк ещё не
- * готов» — но это стоит сверить с бэкенд-агентом и при необходимости
- * поправить путь/метод под реальный контракт, когда он появится.
+ * Может ответить 503 (стенд окружения не сконфигурирован) или 502 (ошибка
+ * запроса к шлюзу) — вызывающий код трактует их как «проверить не удалось».
  */
-export function deleteAccount(body: {
-  env: string;
-  role: VaultRole;
-  email: string;
-}): Promise<{ ok: boolean }> {
-  return apiFetch<{ ok: boolean }>("/vault/accounts", {
-    method: "DELETE",
-    body: JSON.stringify(body),
-  });
+export function probeSession(id: string): Promise<ProbeResult> {
+  return apiFetch<ProbeResult>(
+    `/vault/sessions/${encodeURIComponent(id)}/probe`,
+    { method: "POST" },
+  );
 }
