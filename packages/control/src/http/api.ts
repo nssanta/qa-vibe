@@ -946,6 +946,22 @@ export function apiRouter(deps: {
     res.json({ ok: true });
   });
 
+  r.delete("/vault/accounts", async (req, res) => {
+    const { env, role, email } = req.body as {
+      env?: string;
+      role?: string;
+      email?: string;
+    };
+    if (!env || !email || !role || !VAULT_ROLES.includes(role as VaultRole)) {
+      res
+        .status(400)
+        .json({ error: "env, email и role (user|admin) обязательны" });
+      return;
+    }
+    const ok = await deps.vault.deleteAccount(env, role as VaultRole, email);
+    res.status(ok ? 200 : 404).json({ ok });
+  });
+
   r.get("/vault/sessions", async (_req, res) => {
     const sessions = await deps.vault.listSessions();
     res.json({ sessions });

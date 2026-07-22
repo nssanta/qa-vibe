@@ -154,3 +154,57 @@ test("POST /vault/sessions: без name → сохраняется как осн
     await api.close();
   }
 });
+
+test("DELETE /vault/accounts: удаляет существующий аккаунт (200 ok:true)", async () => {
+  const { store, vault, accounts } = makeStoreWithVault();
+  const api = await startApi(store, vault);
+  try {
+    await req(`${api.url}/api/v1/qa/vault/accounts`, "PUT", {
+      env: "dev",
+      role: "user",
+      email: "u@x.io",
+    });
+    assert.equal(accounts.docs.length, 1);
+    const res = await req(`${api.url}/api/v1/qa/vault/accounts`, "DELETE", {
+      env: "dev",
+      role: "user",
+      email: "u@x.io",
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.ok, true);
+    assert.equal(accounts.docs.length, 0);
+  } finally {
+    await api.close();
+  }
+});
+
+test("DELETE /vault/accounts: несуществующий → 404 ok:false", async () => {
+  const { store, vault } = makeStoreWithVault();
+  const api = await startApi(store, vault);
+  try {
+    const res = await req(`${api.url}/api/v1/qa/vault/accounts`, "DELETE", {
+      env: "dev",
+      role: "user",
+      email: "nope@x.io",
+    });
+    assert.equal(res.status, 404);
+    assert.equal(res.json.ok, false);
+  } finally {
+    await api.close();
+  }
+});
+
+test("DELETE /vault/accounts: невалидная роль → 400", async () => {
+  const { store, vault } = makeStoreWithVault();
+  const api = await startApi(store, vault);
+  try {
+    const res = await req(`${api.url}/api/v1/qa/vault/accounts`, "DELETE", {
+      env: "dev",
+      role: "superuser",
+      email: "u@x.io",
+    });
+    assert.equal(res.status, 400);
+  } finally {
+    await api.close();
+  }
+});
