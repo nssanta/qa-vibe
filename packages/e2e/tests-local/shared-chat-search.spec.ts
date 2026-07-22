@@ -4,11 +4,12 @@ import {
   request as pwRequest,
   type APIRequestContext,
 } from "@playwright/test";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { annotateScenario } from "../src/fixtures/scenario";
+import { localStack } from "../src/config";
 import { meta } from "./shared-chat-search.meta";
 
 annotateScenario(test, meta);
@@ -27,13 +28,10 @@ const here = dirname(fileURLToPath(import.meta.url));
  *      chat is found. Screenshots are captured of the successful search.
  */
 
-const GW_DIRECT = "http://127.0.0.1:8000/gateway/api/v1"; // A talks straight to the gateway
 const RUN = String(Date.now()).slice(-5);
 const PHRASE = `ZEBRAQUEST${RUN}`;
 const TOPIC = `Проект ${PHRASE}`;
 const CONTENT = `Обсуждаем секретный проект ${PHRASE} и телепортацию грузов на Марс к 2032 году`;
-const EMAIL_A = "searchtest_a@maracuya.ru";
-const EMAIL_B = "searchtest_b@maracuya.ru";
 
 const SHOTS = resolve(here, "..", "screenshots");
 mkdirSync(SHOTS, { recursive: true });
@@ -41,11 +39,25 @@ mkdirSync(SHOTS, { recursive: true });
 /** Read the passwordless verification code the gateway wrote to Mongo. */
 function readVerificationCode(email: string): string {
   const js = `print(db.getSiblingDB('users_db').users.findOne({email:'${email}'},{verification_code:1,_id:0}).verification_code)`;
-  const out = execSync(
-    `docker exec api-gateway-mongodb-dev mongosh --quiet -u admin -p password --authenticationDatabase admin --eval "${js}"`,
+  // execFileSync с массивом аргументов: пароль не попадает в shell-строку.
+  return execFileSync(
+    "docker",
+    [
+      "exec",
+      localStack.mongoContainer,
+      "mongosh",
+      "--quiet",
+      "-u",
+      "admin",
+      "-p",
+      localStack.mongoPassword,
+      "--authenticationDatabase",
+      "admin",
+      "--eval",
+      js,
+    ],
     { encoding: "utf8" },
-  );
-  return out.trim();
+  ).trim();
 }
 
 async function login(
@@ -76,15 +88,19 @@ async function login(
 test("shared chat is searchable by the user who added it to themselves", async ({
   browser,
 }) => {
+  test.skip(
+    !localStack.mongoPassword,
+    "нужен локальный стек: задай E2E_LOCAL_MONGO_PASSWORD (и подними api-gateway на :8000/:3000)",
+  );
   // ── A: seed a source chat via the gateway directly ────────────────────────
   const apiA = await pwRequest.newContext();
-  const a = await login(apiA, GW_DIRECT, EMAIL_A);
+  const a = await login(apiA, localStack.gatewayUrl, localStack.searchEmailA);
   const authA = {
     Authorization: `Bearer ${a.token}`,
     "Content-Type": "application/json",
   };
 
-  const convRes = await apiA.post(`${GW_DIRECT}/conversations`, {
+  const convRes = await apiA.post(`${localStack.gatewayUrl}/conversations`, {
     headers: authA,
     data: { topic: TOPIC, bots: [] },
   });
@@ -95,7 +111,7 @@ test("shared chat is searchable by the user who added it to themselves", async (
   const convA = (await convRes.json()).conversation_id as string;
 
   const msgRes = await apiA.post(
-    `${GW_DIRECT}/conversations/${convA}/messages`,
+    `${localStack.gatewayUrl}/conversations/${convA}/messages`,
     {
       headers: authA,
       data: {
@@ -109,7 +125,7 @@ test("shared chat is searchable by the user who added it to themselves", async (
   expect(msgRes.ok(), `create message → ${msgRes.status()}`).toBeTruthy();
 
   const shareRes = await apiA.post(
-    `${GW_DIRECT}/conversations/${convA}/share`,
+    `${localStack.gatewayUrl}/conversations/${convA}/share`,
     { headers: authA, data: {} },
   );
   expect(shareRes.ok(), `create share → ${shareRes.status()}`).toBeTruthy();
@@ -121,7 +137,7 @@ test("shared chat is searchable by the user who added it to themselves", async (
     .poll(
       async () => {
         const r = await apiA.get(
-          `${GW_DIRECT}/conversations/search?q=${PHRASE}&limit=50`,
+          `${localStack.gatewayUrl}/conversations/search?q=${PHRASE}&limit=50`,
           { headers: authA },
         );
         const cs = r.ok() ? ((await r.json()).conversations ?? []) : [];
@@ -136,11 +152,15 @@ test("shared chat is searchable by the user who added it to themselves", async (
   // ── B: in a real browser context, log in via the web proxy so the session ──
   //       cookie is stored for localhost, then accept the shared chat.
   const ctxB = await browser.newContext({
-    baseURL: "http://localhost:3000",
+    baseURL: localStack.webUrl,
     viewport: { width: 1440, height: 900 },
     locale: "ru-RU",
   });
-  const b = await login(ctxB.request, "/gateway/api/v1", EMAIL_B);
+  const b = await login(
+    ctxB.request,
+    "/gateway/api/v1",
+    localStack.searchEmailB,
+  );
   const authB = {
     Authorization: `Bearer ${b.token}`,
     "Content-Type": "application/json",

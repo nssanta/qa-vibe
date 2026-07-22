@@ -1,28 +1,25 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { annotateScenario } from "../src/fixtures/scenario";
+import { localStack } from "../src/config";
 import { meta } from "./folder-lifecycle-visible.meta";
 
 annotateScenario(test, meta);
 
-const email = "foldertest@maracuya.ru";
-const mongoPassword = "REDACTED";
-const testFolder =
-  "/Users/vladimirgavrilenko/Downloads/test/lootsoffiles/тестовая папка";
-
+/** Достаёт из Mongo локального шлюза активную сессию тест-аккаунта (по user_id). */
 function existingSessionID(): string {
-  const expression = `print(db.getSiblingDB('users_db').sessions.findOne({user_id:'6a562d03a30eb4d5be1af347',expires_at:{$gt:new Date()}},{_id:1})._id)`;
+  const expression = `print(db.getSiblingDB('users_db').sessions.findOne({user_id:'${localStack.folderTestUserId}',expires_at:{$gt:new Date()}},{_id:1})._id)`;
   return execFileSync(
     "docker",
     [
       "exec",
-      "api-gateway-mongodb-dev",
+      localStack.mongoContainer,
       "mongosh",
       "--quiet",
       "-u",
       "admin",
       "-p",
-      mongoPassword,
+      localStack.mongoPassword,
       "--authenticationDatabase",
       "admin",
       "--eval",
@@ -30,51 +27,17 @@ function existingSessionID(): string {
     ],
     { encoding: "utf8" },
   ).trim();
-}
-
-function readVerificationCode(): string {
-  const expression = `print(db.getSiblingDB('users_db').users.findOne({email:'${email}'},{verification_code:1,_id:0}).verification_code)`;
-  return execFileSync(
-    "docker",
-    [
-      "exec",
-      "api-gateway-mongodb-dev",
-      "mongosh",
-      "--quiet",
-      "-u",
-      "admin",
-      "-p",
-      mongoPassword,
-      "--authenticationDatabase",
-      "admin",
-      "--eval",
-      expression,
-    ],
-    { encoding: "utf8" },
-  ).trim();
-}
-
-function clearVerificationCode(): void {
-  const expression = `db.getSiblingDB('users_db').users.updateOne({email:'${email}'},{$set:{verification_code:'',verification_expiry:new Date(0)}})`;
-  execFileSync("docker", [
-    "exec",
-    "api-gateway-mongodb-dev",
-    "mongosh",
-    "--quiet",
-    "-u",
-    "admin",
-    "-p",
-    mongoPassword,
-    "--authenticationDatabase",
-    "admin",
-    "--eval",
-    expression,
-  ]);
 }
 
 test("visible voluntary cancellation cleans the large folder upload", async ({
   page,
 }) => {
+  test.skip(
+    !localStack.mongoPassword ||
+      !localStack.folderTestPath ||
+      !localStack.folderTestUserId,
+    "нужен локальный стек: задай E2E_LOCAL_MONGO_PASSWORD + E2E_LOCAL_TEST_FOLDER_PATH + E2E_FOLDER_TEST_USER_ID",
+  );
   test.setTimeout(300_000);
   const sessionID = existingSessionID();
   expect(sessionID).toBeTruthy();
@@ -82,7 +45,7 @@ test("visible voluntary cancellation cleans the large folder upload", async ({
     {
       name: "maracuya_session",
       value: sessionID,
-      url: "http://localhost:3000",
+      url: localStack.webUrl,
       httpOnly: true,
       sameSite: "Lax",
     },
@@ -96,8 +59,8 @@ test("visible voluntary cancellation cleans the large folder upload", async ({
       contentType: "application/json",
       body: JSON.stringify({
         user: {
-          id: "6a562d03a30eb4d5be1af347",
-          email: "foldertest@maracuya.ru",
+          id: localStack.folderTestUserId,
+          email: localStack.folderTestEmail,
           role: "user",
           plan: "air",
           is_active: true,
@@ -112,23 +75,21 @@ test("visible voluntary cancellation cleans the large folder upload", async ({
       }),
     });
   });
-  await page.addInitScript(() => {
-    localStorage.setItem(
-      "userStore",
-      JSON.stringify({
-        state: {
-          user: {
-            id: "6a562d03a30eb4d5be1af347",
-            email: "foldertest@maracuya.ru",
-            role: "user",
-            plan: "air",
+  await page.addInitScript(
+    (u) => {
+      localStorage.setItem(
+        "userStore",
+        JSON.stringify({
+          state: {
+            user: { id: u.id, email: u.email, role: "user", plan: "air" },
+            isAuth: true,
           },
-          isAuth: true,
-        },
-        version: 0,
-      }),
-    );
-  });
+          version: 0,
+        }),
+      );
+    },
+    { id: localStack.folderTestUserId, email: localStack.folderTestEmail },
+  );
   await page.goto("/chat", { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(2500);
   const acceptCookies = page.getByRole("button", { name: "Принять" });
@@ -156,7 +117,7 @@ test("visible voluntary cancellation cleans the large folder upload", async ({
   await input.evaluate((element) =>
     element.setAttribute("webkitdirectory", ""),
   );
-  await input.setInputFiles(testFolder);
+  await input.setInputFiles(localStack.folderTestPath);
   await expect(page.getByText(/из 200 (?:MB|МБ)/).first()).toBeVisible({
     timeout: 60_000,
   });

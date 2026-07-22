@@ -15,7 +15,8 @@
     "test": "npm run test --workspaces --if-present",
     "fmt": "prettier --write \"packages/*/src/**/*.ts\" \"packages/*/tests/**/*.ts\" \"packages/*/tests-local/**/*.ts\"",
     "fmt:check": "prettier --check \"packages/*/src/**/*.ts\" \"packages/*/tests/**/*.ts\" \"packages/*/tests-local/**/*.ts\"",
-    "catalog": "npm run build --workspace @qa/catalog --if-present"
+    "catalog": "npm run build --workspace @qa/catalog --if-present",
+    "check:secrets": "bash scripts/check-secrets.sh"
   },
   "devDependencies": {
     "prettier": "^3.4.2"

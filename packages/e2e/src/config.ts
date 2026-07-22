@@ -71,6 +71,30 @@ export const tierSessionEnv = {
   pro: process.env.E2E_SESSION_PRO?.trim() || "",
 } as const;
 
+/**
+ * Локальные интеграционные сценарии (`tests-local/*`): гоняются ТОЛЬКО на полном
+ * локальном стеке api-gateway (docker-контейнер Mongo шлюза, gateway :8000,
+ * web :3000) — не против dev/prod. Секреты и специфичные для разработчика
+ * значения (пароль Mongo, путь к тестовой папке, id тест-аккаунта) читаются из
+ * env БЕЗ дефолтов: если не заданы — тест делает self-skip (см. `tests-local/*`),
+ * а не использует чужой хардкод. Имена контейнера/эндпоинтов/почт — безопасные
+ * дефолты локального стека (не секреты).
+ */
+export const localStack = {
+  mongoContainer: env("E2E_LOCAL_MONGO_CONTAINER", "api-gateway-mongodb-dev"),
+  mongoPassword: process.env.E2E_LOCAL_MONGO_PASSWORD?.trim() || "",
+  gatewayUrl: env(
+    "E2E_LOCAL_GATEWAY_URL",
+    "http://127.0.0.1:8000/gateway/api/v1",
+  ),
+  webUrl: env("E2E_LOCAL_WEB_URL", "http://localhost:3000"),
+  folderTestPath: process.env.E2E_LOCAL_TEST_FOLDER_PATH?.trim() || "",
+  folderTestUserId: process.env.E2E_FOLDER_TEST_USER_ID?.trim() || "",
+  folderTestEmail: env("E2E_FOLDER_TEST_EMAIL", "foldertest@maracuya.ru"),
+  searchEmailA: env("E2E_SEARCH_TEST_EMAIL_A", "searchtest_a@maracuya.ru"),
+  searchEmailB: env("E2E_SEARCH_TEST_EMAIL_B", "searchtest_b@maracuya.ru"),
+} as const;
+
 export const flags = {
   // allowChat: явный E2E_ALLOW_CHAT=1 ИЛИ профиль умеет 'chat-spend' и списание
   // кредитов не запрещено предохранителем (safety.allowCreditSpend).
