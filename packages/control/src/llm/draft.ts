@@ -116,6 +116,105 @@ function formatIssues(err: import("zod").ZodError): string {
     .join("; ");
 }
 
+/** Системный промпт для правки существующего сценария по инструкции. */
+function editSystemPrompt(): string {
+  return [
+    "Ты — редактор автотестов веб-приложения. Тебе дан ТЕКУЩИЙ сценарий",
+    "(JSON-массив шагов) и инструкция на русском языке, что в нём изменить.",
+    "Примени инструкцию и верни ОБНОВЛЁННЫЙ ПОЛНЫЙ массив шагов целиком —",
+    "не только изменённую часть. Шаги — СТРОГО из белого списка ниже.",
+    "Запрещено выдумывать типы шагов и параметры — только перечисленные.",
+    "",
+    "Доступные шаги (type и параметры):",
+    stepsReference(),
+    "",
+    "Требования к ответу:",
+    "- Верни ТОЛЬКО JSON-массив шагов (steps[]), без пояснений и markdown-обёрток.",
+    '- Каждый элемент: объект с полем "type" и его параметрами.',
+    "- Шаги, которых инструкция не касается, оставь как есть (в исходном порядке).",
+    "- Для проверки ответа бота используй пару chat_ask + chat_expect_reply.",
+    "- Поле ввода сообщения чата НЕ проверяй отдельным element_visible с",
+    "  селектором input/textarea — шаг chat_ask сам находит и проверяет его.",
+    "- В element_visible предпочитай параметр text (видимая надпись), а не",
+    "  общие CSS-селекторы вроде input/div — они цепляются не за то.",
+    "- Не более 12 шагов.",
+  ].join("\n");
+}
+
+/**
+ * Правит существующий сценарий по инструкции на русском языке.
+ *
+ * По образцу `draftScenario`: тот же белый список шагов, та же валидация
+ * `StepsSchema` и один ретрай при невалидном ответе. Отличие — вместо
+ * генерации с нуля модель получает текущие шаги (JSON) и должна вернуть
+ * ПОЛНЫЙ обновлённый массив с применённой правкой.
+ *
+ * @param llm          LLM-клиент (реальный или fake в тестах).
+ * @param currentSteps Текущие шаги сценария (до правки).
+ * @param instruction  Инструкция на русском, что изменить.
+ * @param opts         Опции (pro-модель, таймаут).
+ * @returns Валидные обновлённые шаги + предупреждения.
+ * @throws DraftError, если после ретрая ответ невалиден.
+ * @throws LlmError, если LLM недоступен (сеть/HTTP/таймаут).
+ */
+export async function editScenario(
+  llm: LlmClient,
+  currentSteps: Step[],
+  instruction: string,
+  opts: { pro?: boolean; timeoutMs?: number } = {},
+): Promise<DraftResult> {
+  const warnings: string[] = [];
+  const userContent = [
+    "Текущие шаги (JSON):",
+    JSON.stringify(currentSteps),
+    "",
+    "Инструкция по правке:",
+    instruction,
+  ].join("\n");
+  const messages = [
+    { role: "system" as const, content: editSystemPrompt() },
+    { role: "user" as const, content: userContent },
+  ];
+
+  let lastError = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const reply = await llm.complete({
+      messages:
+        attempt === 0
+          ? messages
+          : [
+              ...messages,
+              {
+                role: "user" as const,
+                content: `Предыдущий ответ невалиден: ${lastError}. Верни ТОЛЬКО корректный JSON-массив шагов из белого списка.`,
+              },
+            ],
+      temperature: 0,
+      pro: opts.pro,
+      timeoutMs: opts.timeoutMs,
+    });
+
+    let raw: unknown;
+    try {
+      raw = extractJsonArray(reply);
+    } catch (err) {
+      lastError = `не удалось разобрать JSON (${(err as Error).message})`;
+      continue;
+    }
+
+    const parsed = StepsSchema.safeParse(raw);
+    if (parsed.success) {
+      if (attempt > 0) warnings.push("правка получена со второй попытки");
+      return { steps: parsed.data, warnings };
+    }
+    lastError = formatIssues(parsed.error);
+  }
+
+  throw new DraftError(
+    `LLM не вернул валидные шаги после ретрая: ${lastError}`,
+  );
+}
+
 /**
  * Генерирует черновик шагов по описанию.
  *

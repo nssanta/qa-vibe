@@ -10,6 +10,7 @@ import type { Runner } from "../runner/runner.js";
 import type { HitlBroker } from "../hitl/broker.js";
 import type { Vault } from "../vault/vault.js";
 import type { LlmClient, LlmCompleteOpts } from "../llm/client.js";
+import { editScenario } from "../llm/draft.js";
 import { LiveHub } from "../live/hub.js";
 import { FakeCollection } from "./fakeMongo.js";
 
@@ -260,6 +261,95 @@ test("POST /ai/draft: без LLM → 503", async () => {
     const { status } = await postJson(`${api.url}/api/v1/qa/ai/draft`, {
       description: "что-нибудь",
     });
+    assert.equal(status, 503);
+  } finally {
+    await api.close();
+  }
+});
+
+// ── editScenario (правка существующего сценария) ────────────────────────────
+
+test("editScenario: fake LLM → применяет правку, возвращает полный массив", async () => {
+  const current = [
+    { type: "open_page" as const, path: "/chat" },
+    { type: "chat_ask" as const, message: "2+2?" },
+  ];
+  const llm = fakeLlm([
+    JSON.stringify([
+      { type: "open_page", path: "/chat" },
+      { type: "chat_ask", message: "2+2?" },
+      { type: "chat_expect_reply", minLength: 1 },
+    ]),
+  ]);
+  const result = await editScenario(llm, current, "добавь проверку ответа");
+  assert.equal(result.steps.length, 3);
+  assert.equal(result.steps[2]?.type, "chat_expect_reply");
+  // Промпт должен содержать текущие шаги и инструкцию.
+  const userMsg = llm.calls[0]?.messages.find((m) => m.role === "user");
+  assert.ok(userMsg?.content.includes("open_page"));
+  assert.ok(userMsg?.content.includes("добавь проверку ответа"));
+});
+
+test("editScenario: невалидный JSON — один ретрай, затем DraftError", async () => {
+  const llm = fakeLlm(["не json", "снова не json"]);
+  await assert.rejects(
+    () =>
+      editScenario(llm, [{ type: "open_page", path: "/chat" }], "убери всё"),
+    /LLM не вернул валидные шаги после ретрая/,
+  );
+  assert.equal(llm.calls.length, 2);
+});
+
+test("POST /ai/draft: currentSteps+instruction → режим правки (editScenario)", async () => {
+  const { store } = makeStore();
+  const llm = fakeLlm([
+    JSON.stringify([
+      { type: "open_page", path: "/chat" },
+      { type: "select_model", model: "Pro" },
+    ]),
+  ]);
+  const api = await startApi(store, llm);
+  try {
+    const { status, json } = await postJson(`${api.url}/api/v1/qa/ai/draft`, {
+      currentSteps: [{ type: "open_page", path: "/chat" }],
+      instruction: "поменяй модель на Pro",
+    });
+    assert.equal(status, 200);
+    const steps = json.steps as { type: string }[];
+    assert.equal(steps.length, 2);
+    assert.equal(steps[1]?.type, "select_model");
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /ai/draft: невалидные currentSteps → 400", async () => {
+  const { store } = makeStore();
+  const llm = fakeLlm(["не важно"]);
+  const api = await startApi(store, llm);
+  try {
+    const { status, json } = await postJson(`${api.url}/api/v1/qa/ai/draft`, {
+      currentSteps: [{ type: "not_a_real_step" }],
+      instruction: "что-нибудь поправь",
+    });
+    assert.equal(status, 400);
+    assert.ok(Array.isArray(json.issues));
+    assert.equal(llm.calls.length, 0); // LLM не вызывался — упали на валидации
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /ai/draft: пустой instruction при currentSteps → старое поведение (description обязателен)", async () => {
+  const { store } = makeStore();
+  const api = await startApi(store); // llm не передан — проверяем ветвление до обращения к LLM
+  try {
+    const { status } = await postJson(`${api.url}/api/v1/qa/ai/draft`, {
+      currentSteps: [{ type: "open_page", path: "/chat" }],
+      instruction: "",
+    });
+    // instruction пуст → hasEditPayload=false → падаем в ветку description,
+    // а LLM не сконфигурирован → 503 (не долетаем до 400 по description).
     assert.equal(status, 503);
   } finally {
     await api.close();

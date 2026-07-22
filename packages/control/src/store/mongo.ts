@@ -7,6 +7,8 @@ import type {
   HitlPromptDoc,
   KnownIssueDoc,
   RunDoc,
+  RunEventLogDoc,
+  ScenarioGroupDoc,
   ScheduleDoc,
   SeqCounterDoc,
   VaultAccountDoc,
@@ -64,6 +66,10 @@ export class Store {
       { unique: true },
     );
     await this.catalogGroups.createIndex({ name: 1 }, { unique: true });
+    await this.scenarioGroups.createIndex({ name: 1 }, { unique: true });
+    // Полный журнал шагов прогона: постраничная выборка по (seq, _id) —
+    // «после этого id» плюс отбор по конкретному прогону.
+    await this.runEvents.createIndex({ seq: 1, _id: 1 });
     log.info("mongo connected", { db: this.dbName });
   }
 
@@ -119,8 +125,18 @@ export class Store {
     return this.db.collection<CatalogGroupDoc>("catalog_groups");
   }
 
+  /** Именованные запускаемые наборы сценариев («Мои наборы», qa_db.scenario_groups). */
+  get scenarioGroups(): Collection<ScenarioGroupDoc> {
+    return this.db.collection<ScenarioGroupDoc>("scenario_groups");
+  }
+
   get counters(): Collection<SeqCounterDoc> {
     return this.db.collection<SeqCounterDoc>("counters");
+  }
+
+  /** Полный журнал шагов прогонов (qa_db.run_events). */
+  get runEvents(): Collection<RunEventLogDoc> {
+    return this.db.collection<RunEventLogDoc>("run_events");
   }
 
   /**

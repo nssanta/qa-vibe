@@ -101,8 +101,10 @@ test("parseRunEvent: валидные и невалидные тела", () => {
 function makeStoreWithRun(overrides: Partial<RunDoc> = {}): {
   store: Store;
   runs: FakeCollection;
+  runEvents: FakeCollection;
 } {
   const runs = new FakeCollection();
+  const runEvents = new FakeCollection();
   const doc: RunDoc = {
     seq: 1,
     suite: "daily",
@@ -116,8 +118,8 @@ function makeStoreWithRun(overrides: Partial<RunDoc> = {}): {
     ...overrides,
   };
   runs.docs.push({ ...(doc as unknown as Record<string, unknown>) });
-  const store = { runs } as unknown as Store;
-  return { store, runs };
+  const store = { runs, runEvents } as unknown as Store;
+  return { store, runs, runEvents };
 }
 
 test("applyRunEvent: run-begin складывает total по стадиям", async () => {

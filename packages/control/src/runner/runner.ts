@@ -830,7 +830,11 @@ export class Runner {
     }
   }
 
-  /** Удаляет артефакты прогонов сверх лимита ретенции (записи в Mongo остаются). */
+  /**
+   * Удаляет артефакты прогонов сверх лимита ретенции (сам RunDoc остаётся) и
+   * заодно чистит их полный журнал шагов (`run_events`) — без этого коллекция
+   * растёт бесконечно даже после того, как артефакты уже подчищены.
+   */
   private async applyRetention(): Promise<void> {
     const keep = this.opts.retentionRuns;
     const old = await this.store.runs
@@ -845,6 +849,7 @@ export class Runner {
         { _id: run._id },
         { $unset: { artifactsPath: "" } },
       );
+      await this.store.runEvents.deleteMany({ seq: run.seq });
     }
   }
 }
