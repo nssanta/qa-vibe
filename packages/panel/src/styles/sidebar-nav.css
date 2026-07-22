@@ -1,0 +1,148 @@
+/* Сайдбар: иерархическая навигация (категории с под-пунктами) — дерево с
+   неоновым коннектором (вертикальный «ствол» + уголок-стрелка к каждому
+   под-пункту, как в файловых деревьях IDE). ТОЛЬКО переменные тем
+   (var(--accent)/var(--border) и т.п.), без хардкода цветов — должно
+   одинаково опрятно выглядеть во всех 7 пресетах (Sidebar.tsx). */
+
+.sidebar__nav--tree {
+  gap: 2px;
+}
+
+/* ── Категория ─────────────────────────────────────────────────────────── */
+
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 8px;
+}
+
+.nav-group__header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    color 0.15s ease-out,
+    background 0.15s ease-out;
+}
+
+.nav-group__header:hover {
+  background: var(--bg-hover);
+}
+
+.nav-group__chevron {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  opacity: 0.75;
+  transition: color 0.15s ease-out;
+}
+
+.nav-group__label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+  opacity: 0.75;
+  transition: color 0.15s ease-out;
+}
+
+/* Категория, содержащая активный пункт, — лёгкая акцентная подсветка ярлыка,
+   чтобы было видно "где я" даже когда сама категория свёрнута. */
+.nav-group--active > .nav-group__chevron,
+.nav-group--active > .nav-group__label {
+  color: var(--accent);
+  opacity: 1;
+}
+
+/* ── Дерево под-пунктов ────────────────────────────────────────────────── */
+
+.nav-group__items {
+  --tree-gap: 3px;
+  --tree-line: color-mix(in srgb, var(--accent) 50%, var(--border));
+  --tree-glow: color-mix(in srgb, var(--accent) 55%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--tree-gap);
+  margin-left: 9px;
+  padding-left: 16px;
+}
+
+.nav-group--active .nav-group__items {
+  --tree-line: color-mix(in srgb, var(--accent) 80%, var(--border));
+  --tree-glow: color-mix(in srgb, var(--accent) 75%, transparent);
+}
+
+.nav-subitem {
+  position: relative;
+}
+
+/* Уголок-стрелка: изогнутый коннектор от общего ствола к иконке пункта.
+   Один элемент — border-left рисует вертикальный отрезок, border-bottom
+   рисует горизонтальную "стрелку" к пункту, border-bottom-left-radius их
+   плавно соединяет (классический приём для древовидных списков). */
+.nav-subitem::before {
+  content: "";
+  position: absolute;
+  top: calc(-1 * var(--tree-gap));
+  left: -16px;
+  width: 13px;
+  height: calc(50% + var(--tree-gap));
+  border-left: 2px solid var(--tree-line);
+  border-bottom: 2px solid var(--tree-line);
+  border-bottom-left-radius: 7px;
+  box-shadow: -1px 1px 5px -1px var(--tree-glow);
+}
+
+/* Непрерывный "ствол" ниже уголка — только пока в категории есть следующий
+   под-пункт (для последнего пункта ствол обрывается на его же уголке,
+   давая классическое дерево-окончание "└"). */
+.nav-subitem:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: -16px;
+  width: 2px;
+  height: calc(50% + var(--tree-gap));
+  background: var(--tree-line);
+  box-shadow: 0 0 4px -1px var(--tree-glow);
+}
+
+/* ── Пункты вне категорий (сейчас — «Справка») ────────────────────────────── */
+
+.nav-standalone {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+}
+
+/* ── Мобильная раскладка (≤920px): сайдбар — горизонтальная лента иконок,
+   дереву там не место — разворачиваем всю иерархию обратно в плоский ряд
+   `.nav-tab`, как было до группировки (сохраняем существующий UX). ──────── */
+@media (max-width: 920px) {
+  .nav-group,
+  .nav-group__items,
+  .nav-subitem,
+  .nav-standalone {
+    display: contents;
+  }
+
+  .nav-group__header {
+    display: none;
+  }
+
+  .nav-subitem::before,
+  .nav-subitem::after {
+    display: none;
+  }
+}
