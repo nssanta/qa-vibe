@@ -18,7 +18,10 @@ import type {
   VaultRole,
 } from "../store/types.js";
 import { gatewayTargetFromEnv } from "../vault/gatewayTarget.js";
-import { probeSessionAlive } from "../vault/gatewayProbe.js";
+import {
+  buildGatewayCookieHeader,
+  probeSessionAlive,
+} from "../vault/gatewayProbe.js";
 import { lokiTargetFromEnv, queryLoki } from "../observability/loki.js";
 import { applyRunEvents, parseRunEvents } from "../runner/events.js";
 import { diffRuns } from "../analytics/diff.js";
@@ -1026,24 +1029,6 @@ export function apiRouter(deps: {
       res.status(404).json({ error: "session not found" });
       return;
     }
-    // Достаём куку maracuya_session из сохранённого storageState Playwright.
-    let cookieValue: string | undefined;
-    try {
-      const parsed = JSON.parse(meta.storageState) as {
-        cookies?: { name?: string; value?: string }[];
-      };
-      cookieValue = parsed.cookies?.find(
-        (c) => c.name === "maracuya_session",
-      )?.value;
-    } catch {
-      cookieValue = undefined;
-    }
-    if (!cookieValue) {
-      // Кука не найдена в storageState — пробировать нечем, сессия нерабочая.
-      await deps.vault.markSessionInvalid(req.params.id);
-      res.json({ alive: false });
-      return;
-    }
     const target = gatewayTargetFromEnv(meta.env);
     if (!target) {
       res
@@ -1051,10 +1036,19 @@ export function apiRouter(deps: {
         .json({ error: `шлюз для окружения '${meta.env}' не сконфигурирован` });
       return;
     }
+    // Собираем Cookie из ВСЕХ домен-подходящих кук storageState (а не по одному
+    // угаданному имени — см. buildGatewayCookieHeader). Нет подходящих кук —
+    // пробировать нечем, сессия нерабочая.
+    const cookieHeader = buildGatewayCookieHeader(meta.storageState, target);
+    if (cookieHeader === null) {
+      await deps.vault.markSessionInvalid(req.params.id);
+      res.json({ alive: false });
+      return;
+    }
     try {
       const result = await probeSessionAlive(
         target,
-        cookieValue,
+        cookieHeader,
         deps.fetchImpl,
       );
       if (result.alive) {

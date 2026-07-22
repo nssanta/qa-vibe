@@ -14,7 +14,10 @@ import type { Runner } from "../runner/runner.js";
 import type { HitlBroker } from "../hitl/broker.js";
 import { Vault } from "../vault/vault.js";
 import { LiveHub } from "../live/hub.js";
-import { probeSessionAlive } from "../vault/gatewayProbe.js";
+import {
+  buildGatewayCookieHeader,
+  probeSessionAlive,
+} from "../vault/gatewayProbe.js";
 import { gatewayTargetFromEnv } from "../vault/gatewayTarget.js";
 import { FakeCollection } from "./fakeMongo.js";
 
@@ -66,12 +69,12 @@ test("probeSessionAlive: 5xx (сбой шлюза) → бросает (это «
   );
 });
 
-test("probeSessionAlive: запрос идёт на /private/api/v1 с Cookie и Origin", async () => {
+test("probeSessionAlive: запрос идёт на /private/api/v1 с готовым Cookie-заголовком и Origin", async () => {
   let seenUrl = "";
   let seenHeaders: Record<string, string> = {};
   await probeSessionAlive(
     { apiUrl: "https://api.example.com/gateway/api/v1", webUrl: "https://web.example.com" },
-    "tok123",
+    "maracuya_chat_session=tok123; _ym_uid=1",
     (async (url: string, init?: RequestInit) => {
       seenUrl = String(url);
       seenHeaders = (init?.headers ?? {}) as Record<string, string>;
@@ -79,8 +82,41 @@ test("probeSessionAlive: запрос идёт на /private/api/v1 с Cookie и
     }) as unknown as typeof fetch,
   );
   assert.equal(seenUrl, "https://api.example.com/gateway/private/api/v1/users/me");
-  assert.equal(seenHeaders.Cookie, "maracuya_session=tok123");
+  assert.equal(seenHeaders.Cookie, "maracuya_chat_session=tok123; _ym_uid=1");
   assert.equal(seenHeaders.Origin, "https://web.example.com");
+});
+
+test("buildGatewayCookieHeader: шлёт ВСЕ домен-куки шлюза, отсекает чужой домен (yandex)", () => {
+  const target = {
+    apiUrl: "https://api.maracuya.dev/gateway/api/v1",
+    webUrl: "https://chat.maracuya.dev",
+  };
+  const state = JSON.stringify({
+    cookies: [
+      { name: "maracuya_chat_session", value: "abc", domain: ".maracuya.dev" },
+      { name: "_ym_uid", value: "111", domain: ".maracuya.dev" },
+      { name: "yandexuid", value: "999", domain: ".yandex.ru" },
+    ],
+    origins: [],
+  });
+  // Сессионная кука называется maracuya_chat_session (не maracuya_session) —
+  // именно поэтому отбор по имени давал ложную «протухла»; шлём все свои куки.
+  assert.equal(
+    buildGatewayCookieHeader(state, target),
+    "maracuya_chat_session=abc; _ym_uid=111",
+  );
+});
+
+test("buildGatewayCookieHeader: нет подходящих кук / битый JSON → null", () => {
+  const target = {
+    apiUrl: "https://api.maracuya.dev/gateway/api/v1",
+    webUrl: "https://chat.maracuya.dev",
+  };
+  assert.equal(
+    buildGatewayCookieHeader(JSON.stringify({ cookies: [], origins: [] }), target),
+    null,
+  );
+  assert.equal(buildGatewayCookieHeader("не json", target), null);
 });
 
 // ── gatewayTargetFromEnv ────────────────────────────────────────────────────────
