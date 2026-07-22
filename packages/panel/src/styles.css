@@ -787,6 +787,13 @@ body::before {
   position: sticky;
   top: var(--hud-h);
   height: calc(100vh - var(--hud-h));
+  /* Рейл зафиксирован по высоте вьюпорта — при длинном меню (много разделов +
+     подсказки + селектор темы внизу) контент выше высоты обрезался и низ был
+     недостижим. overflow-y:auto даёт рейлу собственную прокрутку; min-height:0
+     — чтобы flex-колонка могла ужиматься и реально включать скролл. */
+  overflow-y: auto;
+  min-height: 0;
+  scrollbar-width: thin;
 }
 
 .sidebar__section {
