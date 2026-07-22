@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { motion } from "framer-motion";
 import { routeToHash, THEME_OPTIONS, type Route, type Theme } from "../hooks";
 import { Select } from "./Select";
@@ -6,7 +5,6 @@ import {
   IconAccounts,
   IconAnalytics,
   IconCatalog,
-  IconChevron,
   IconDashboard,
   IconGallery,
   IconHelp,
@@ -85,6 +83,7 @@ const NAV_ITEMS: NavItem[] = [
  * Иерархия сайдбара: категории с под-пунктами (дерево с неоновым коннектором).
  * Это ЧИСТО группировка отображения — пункты те же NAV_ITEMS, по имени
  * маршрута; сами маршруты/хоткеи не меняются и не дублируются.
+ * Дерево всегда полностью раскрыто (без сворачивания/шевронов).
  */
 const NAV_GROUPS: { id: string; label: string; routeNames: Route["name"][] }[] =
   [
@@ -120,21 +119,6 @@ function isActive(route: Route, current: Route): boolean {
   if (route.name === "dashboard")
     return current.name === "dashboard" || current.name === "run-detail";
   return route.name === current.name;
-}
-
-/** Ключ localStorage для свёрнутых категорий сайдбара (persist между сессиями). */
-const SIDEBAR_COLLAPSE_KEY = "qa-panel-sidebar-collapsed";
-
-function readCollapsedGroups(): Set<string> {
-  try {
-    const raw = window.localStorage.getItem(SIDEBAR_COLLAPSE_KEY);
-    if (raw === null) return new Set();
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((v): v is string => typeof v === "string"));
-  } catch {
-    return new Set();
-  }
 }
 
 /** Один пункт навигации (лист дерева) — общая разметка для сгруппированных и standalone пунктов. */
@@ -193,64 +177,31 @@ export function Sidebar({
   /** Число ожидающих HITL-запросов — бейдж рисуется только когда > 0. */
   hitlPending?: number;
 }): JSX.Element {
-  const [collapsedGroups, setCollapsedGroups] =
-    useState<Set<string>>(readCollapsedGroups);
-
-  function toggleGroup(id: string): void {
-    setCollapsedGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      try {
-        window.localStorage.setItem(
-          SIDEBAR_COLLAPSE_KEY,
-          JSON.stringify([...next]),
-        );
-      } catch {
-        /* localStorage недоступен (приватный режим и т.п.) — просто не персистим */
-      }
-      return next;
-    });
-  }
-
   return (
     <aside className="sidebar">
       <nav className="sidebar__nav sidebar__nav--tree" data-tour="nav">
         {NAV_GROUPS.map((group) => {
           const items = group.routeNames.map(findNavItem);
           const hasActive = items.some((item) => isActive(item.route, route));
-          // Категория с активным пунктом никогда не схлопывается — иначе
-          // пользователь не увидит, где он находится.
-          const collapsed = collapsedGroups.has(group.id) && !hasActive;
           return (
             <div
               className={`nav-group ${hasActive ? "nav-group--active" : ""}`}
               key={group.id}
             >
-              <button
-                type="button"
-                className="nav-group__header"
-                onClick={() => toggleGroup(group.id)}
-                aria-expanded={!collapsed}
-              >
-                <span className="nav-group__chevron">
-                  <IconChevron size={10} open={!collapsed} />
-                </span>
+              <div className="nav-group__header">
                 <span className="nav-group__label">{group.label}</span>
-              </button>
-              {!collapsed && (
-                <div className="nav-group__items">
-                  {items.map((item) => (
-                    <div className="nav-subitem" key={item.label}>
-                      <NavLeaf
-                        item={item}
-                        route={route}
-                        hitlPending={hitlPending}
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
+              </div>
+              <div className="nav-group__items">
+                {items.map((item) => (
+                  <div className="nav-subitem" key={item.label}>
+                    <NavLeaf
+                      item={item}
+                      route={route}
+                      hitlPending={hitlPending}
+                    />
+                  </div>
+                ))}
+              </div>
             </div>
           );
         })}
