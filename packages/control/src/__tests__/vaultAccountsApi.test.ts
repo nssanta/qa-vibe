@@ -1,0 +1,156 @@
+/**
+ * Юнит-тесты расширенных полей HTTP-ручек `PUT /vault/accounts` и
+ * `POST /vault/sessions` (метаданные менеджера сессий: service/plan/groupId/
+ * label/authMethod/oauthProvider/status и name/label/authMethod/service/
+ * expiresAt/domains соответственно).
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import { apiRouter } from "../http/api.js";
+import type { Store } from "../store/mongo.js";
+import type { Runner } from "../runner/runner.js";
+import type { HitlBroker } from "../hitl/broker.js";
+import { Vault } from "../vault/vault.js";
+import { LiveHub } from "../live/hub.js";
+import { FakeCollection } from "./fakeMongo.js";
+
+const KEY = "0".repeat(64);
+
+function makeStoreWithVault(): {
+  store: Store;
+  vault: Vault;
+  accounts: FakeCollection;
+  sessions: FakeCollection;
+} {
+  const accounts = new FakeCollection();
+  const sessions = new FakeCollection();
+  const store = {
+    vaultAccounts: accounts,
+    vaultSessions: sessions,
+  } as unknown as Store;
+  return { store, vault: new Vault(store, KEY), accounts, sessions };
+}
+
+async function startApi(
+  store: Store,
+  vault: Vault,
+): Promise<{ url: string; close: () => Promise<void> }> {
+  const app = express();
+  app.use(
+    "/api/v1/qa",
+    apiRouter({
+      store,
+      runner: {} as unknown as Runner,
+      catalogPath: "/nonexistent/catalog.json",
+      hitl: {} as unknown as HitlBroker,
+      vault,
+      live: new LiveHub(),
+    }),
+  );
+  const server = app.listen(0);
+  await new Promise<void>((r) => server.once("listening", () => r()));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close: () => new Promise<void>((r) => server.close(() => r())),
+  };
+}
+
+async function req(
+  url: string,
+  method: string,
+  body?: unknown,
+): Promise<{ status: number; json: Record<string, unknown> }> {
+  const res = await fetch(url, {
+    method,
+    headers: { "content-type": "application/json" },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  return {
+    status: res.status,
+    json: (await res.json().catch(() => ({}))) as Record<string, unknown>,
+  };
+}
+
+test("PUT /vault/accounts: пробрасывает расширенные поля менеджера сессий", async () => {
+  const { store, vault, accounts } = makeStoreWithVault();
+  const api = await startApi(store, vault);
+  try {
+    const res = await req(`${api.url}/api/v1/qa/vault/accounts`, "PUT", {
+      env: "dev",
+      role: "user",
+      email: "u@x.io",
+      secret: "p@ss",
+      service: "maracuya-web",
+      plan: "pro",
+      groupId: "507f1f77bcf86cd799439011",
+      label: "Основной QA",
+      authMethod: "oauth",
+      oauthProvider: "yandex",
+      status: "active",
+    });
+    assert.equal(res.status, 200);
+    const doc = accounts.docs[0];
+    assert.equal(doc?.service, "maracuya-web");
+    assert.equal(doc?.plan, "pro");
+    assert.equal(doc?.groupId, "507f1f77bcf86cd799439011");
+    assert.equal(doc?.label, "Основной QA");
+    assert.equal(doc?.authMethod, "oauth");
+    assert.equal(doc?.oauthProvider, "yandex");
+    assert.equal(doc?.status, "active");
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /vault/sessions: пробрасывает name/label/authMethod/service/expiresAt/domains", async () => {
+  const { store, vault, sessions } = makeStoreWithVault();
+  const api = await startApi(store, vault);
+  try {
+    const res = await req(`${api.url}/api/v1/qa/vault/sessions`, "POST", {
+      env: "dev",
+      role: "user",
+      email: "u@x.io",
+      storageState: { cookies: [], origins: [] },
+      name: "second",
+      label: "Второй аккаунт",
+      authMethod: "otp",
+      service: "maracuya-web",
+      expiresAt: "2030-01-01T00:00:00.000Z",
+      domains: ["chat.maracuya.dev", "admin-panel.maracuya.dev"],
+    });
+    assert.equal(res.status, 201);
+    const doc = sessions.docs[0];
+    assert.equal(doc?.name, "second");
+    assert.equal(doc?.label, "Второй аккаунт");
+    assert.equal(doc?.authMethod, "otp");
+    assert.equal(doc?.service, "maracuya-web");
+    assert.ok(doc?.expiresAt instanceof Date);
+    assert.deepEqual(doc?.domains, [
+      "chat.maracuya.dev",
+      "admin-panel.maracuya.dev",
+    ]);
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /vault/sessions: без name → сохраняется как основная сессия (name='')", async () => {
+  const { store, vault, sessions } = makeStoreWithVault();
+  const api = await startApi(store, vault);
+  try {
+    const res = await req(`${api.url}/api/v1/qa/vault/sessions`, "POST", {
+      env: "dev",
+      role: "user",
+      email: "u@x.io",
+      storageState: { cookies: [], origins: [] },
+    });
+    assert.equal(res.status, 201);
+    assert.equal(sessions.docs[0]?.name, "");
+  } finally {
+    await api.close();
+  }
+});

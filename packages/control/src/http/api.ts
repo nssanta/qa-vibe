@@ -12,8 +12,13 @@ import type {
   KnownIssueDoc,
   RunBrowserState,
   RunDoc,
+  VaultAuthMethod,
+  VaultOAuthProvider,
+  VaultPlan,
   VaultRole,
 } from "../store/types.js";
+import { gatewayTargetFromEnv } from "../vault/gatewayTarget.js";
+import { probeSessionAlive } from "../vault/gatewayProbe.js";
 import { lokiTargetFromEnv, queryLoki } from "../observability/loki.js";
 import { applyRunEvents, parseRunEvents } from "../runner/events.js";
 import { diffRuns } from "../analytics/diff.js";
@@ -34,6 +39,7 @@ import { diagnoseTest } from "../llm/diagnose.js";
 import { schedulesRouter } from "./routes/schedules.js";
 import { webhooksRouter } from "./routes/webhooks.js";
 import { accountsRouter } from "./routes/accounts.js";
+import { accountGroupsRouter } from "./routes/accountGroups.js";
 import { catalogGroupsRouter } from "./routes/catalogGroups.js";
 import { scenarioGroupsRouter } from "./routes/scenarioGroups.js";
 import { visualRouter } from "./routes/visual.js";
@@ -102,6 +108,8 @@ export function apiRouter(deps: {
   llm?: LlmClient;
   /** Менеджер cron-расписаний (для перерегистрации при CRUD /schedules). */
   scheduleManager?: ScheduleManager;
+  /** Реализация fetch для серверного пробинга сессии (тесты — стаб; default — глобальный fetch). */
+  fetchImpl?: typeof fetch;
 }): Router {
   const r = Router();
   r.use(json({ limit: "2mb" }));
@@ -285,6 +293,7 @@ export function apiRouter(deps: {
       live,
       accountId,
       role,
+      sessionName,
       browserState,
     } = req.body as {
       suite?: string;
@@ -296,6 +305,8 @@ export function apiRouter(deps: {
       accountId?: string;
       /** Роль выбранного аккаунта (маппится в enqueue как accountRole). */
       role?: string;
+      /** Имя именованной сессии выбранного аккаунта (см. RunDoc.sessionName). */
+      sessionName?: string;
       browserState?: RunBrowserState;
     };
     if (!env) {
@@ -326,6 +337,7 @@ export function apiRouter(deps: {
       ...(role && VAULT_ROLES.includes(role as VaultRole)
         ? { accountRole: role as VaultRole }
         : {}),
+      ...(sessionName !== undefined ? { sessionName } : {}),
       ...(browserState ? { browserState } : {}),
       trigger: { type: "api", actor },
     });
@@ -884,12 +896,32 @@ export function apiRouter(deps: {
   });
 
   r.put("/vault/accounts", async (req, res) => {
-    const { env, role, email, secret, note } = req.body as {
+    const {
+      env,
+      role,
+      email,
+      secret,
+      note,
+      service,
+      plan,
+      groupId,
+      label,
+      authMethod,
+      oauthProvider,
+      status,
+    } = req.body as {
       env?: string;
       role?: string;
       email?: string;
       secret?: string;
       note?: string;
+      service?: string;
+      plan?: VaultPlan;
+      groupId?: string;
+      label?: string;
+      authMethod?: VaultAuthMethod;
+      oauthProvider?: VaultOAuthProvider;
+      status?: "active" | "disabled";
     };
     if (!env || !email || !role || !VAULT_ROLES.includes(role as VaultRole)) {
       res
@@ -903,6 +935,13 @@ export function apiRouter(deps: {
       email,
       ...(secret !== undefined ? { secret } : {}),
       ...(note !== undefined ? { note } : {}),
+      ...(service !== undefined ? { service } : {}),
+      ...(plan !== undefined ? { plan } : {}),
+      ...(groupId !== undefined ? { groupId } : {}),
+      ...(label !== undefined ? { label } : {}),
+      ...(authMethod !== undefined ? { authMethod } : {}),
+      ...(oauthProvider !== undefined ? { oauthProvider } : {}),
+      ...(status !== undefined ? { status } : {}),
     });
     res.json({ ok: true });
   });
@@ -913,11 +952,30 @@ export function apiRouter(deps: {
   });
 
   r.post("/vault/sessions", async (req, res) => {
-    const { env, role, email, storageState } = req.body as {
+    const {
+      env,
+      role,
+      email,
+      storageState,
+      name,
+      label,
+      authMethod,
+      service,
+      expiresAt,
+      domains,
+    } = req.body as {
       env?: string;
       role?: string;
       email?: string;
       storageState?: unknown;
+      /** Имя именованной сессии в рамках аккаунта; не задано ⇒ "" (основная). */
+      name?: string;
+      label?: string;
+      authMethod?: VaultAuthMethod;
+      service?: string;
+      /** Предполагаемое протухание сессии (ISO-строка). */
+      expiresAt?: string;
+      domains?: string[];
     };
     if (!env || !email || !role || !VAULT_ROLES.includes(role as VaultRole)) {
       res
@@ -934,13 +992,64 @@ export function apiRouter(deps: {
       typeof storageState === "string"
         ? storageState
         : JSON.stringify(storageState);
-    const id = await deps.vault.saveSession(
-      env,
-      role as VaultRole,
-      email,
-      stateJson,
-    );
+    const id = await deps.vault.saveSession(env, role as VaultRole, email, stateJson, {
+      ...(name !== undefined ? { name } : {}),
+      ...(label !== undefined ? { label } : {}),
+      ...(authMethod !== undefined ? { authMethod } : {}),
+      ...(service !== undefined ? { service } : {}),
+      ...(expiresAt !== undefined ? { expiresAt: new Date(expiresAt) } : {}),
+      ...(domains !== undefined ? { domains } : {}),
+    });
     res.status(201).json({ id });
+  });
+
+  // ── Пробинг живости именованной сессии (серверный fetch к private-API шлюза) ──
+  r.post("/vault/sessions/:id/probe", async (req, res) => {
+    const meta = await deps.vault.getSessionStorageById(req.params.id);
+    if (!meta) {
+      res.status(404).json({ error: "session not found" });
+      return;
+    }
+    // Достаём куку maracuya_session из сохранённого storageState Playwright.
+    let cookieValue: string | undefined;
+    try {
+      const parsed = JSON.parse(meta.storageState) as {
+        cookies?: { name?: string; value?: string }[];
+      };
+      cookieValue = parsed.cookies?.find(
+        (c) => c.name === "maracuya_session",
+      )?.value;
+    } catch {
+      cookieValue = undefined;
+    }
+    if (!cookieValue) {
+      // Кука не найдена в storageState — пробировать нечем, сессия нерабочая.
+      await deps.vault.markSessionInvalid(req.params.id);
+      res.json({ alive: false });
+      return;
+    }
+    const target = gatewayTargetFromEnv(meta.env);
+    if (!target) {
+      res
+        .status(503)
+        .json({ error: `шлюз для окружения '${meta.env}' не сконфигурирован` });
+      return;
+    }
+    try {
+      const result = await probeSessionAlive(
+        target,
+        cookieValue,
+        deps.fetchImpl,
+      );
+      if (result.alive) {
+        await deps.vault.markSessionProbeOk(req.params.id);
+      } else {
+        await deps.vault.markSessionInvalid(req.params.id);
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({ error: `probe failed: ${String(err)}` });
+    }
   });
 
   r.delete("/vault/sessions/:id", async (req, res) => {
@@ -1111,7 +1220,7 @@ export function apiRouter(deps: {
     }
   });
 
-  // ── Точки расширения (accounts/schedules/webhooks/catalog-groups/visual/scenario-templates/live-input) монтирует бэкенд-агент здесь ──
+  // ── Точки расширения (accounts/account-groups/schedules/webhooks/catalog-groups/visual/scenario-templates/live-input) монтирует бэкенд-агент здесь ──
   r.use(
     schedulesRouter({
       store: deps.store,
@@ -1122,6 +1231,7 @@ export function apiRouter(deps: {
   );
   r.use(webhooksRouter({ store: deps.store }));
   r.use(accountsRouter({ vault: deps.vault }));
+  r.use(accountGroupsRouter({ store: deps.store }));
   r.use(
     catalogGroupsRouter({ store: deps.store, catalogPath: deps.catalogPath }),
   );

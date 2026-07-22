@@ -145,6 +145,91 @@ test("vault: сессии — save/get/list/invalidate/delete", async () => {
   assert.equal(sessions.docs.length, 0);
 });
 
+test("vault: getSessionStorageById/markSessionProbeOk — пробинг живости сессии", async () => {
+  const { vault, sessions } = makeVault(KEY);
+  const state = JSON.stringify({ cookies: [{ name: "maracuya_session", value: "t" }] });
+  const id = await vault.saveSession("dev", "user", "u@x.io", state, {
+    name: "second",
+    label: "Второй",
+    authMethod: "password",
+    service: "maracuya-web",
+    expiresAt: new Date("2030-01-01"),
+    domains: ["chat.maracuya.dev"],
+  });
+
+  // Расшифрованный storageState + метаданные по id.
+  const meta = await vault.getSessionStorageById(id);
+  assert.equal(meta?.env, "dev");
+  assert.equal(meta?.role, "user");
+  assert.equal(meta?.email, "u@x.io");
+  assert.equal(meta?.storageState, state);
+
+  // Невалидный/несуществующий id → null.
+  assert.equal(await vault.getSessionStorageById("not-an-id"), null);
+
+  // Проброшенные поля именованной сессии видны в listSessions.
+  const listed = await vault.listSessions();
+  assert.equal(listed[0]?.name, "second");
+  assert.equal(listed[0]?.label, "Второй");
+  assert.equal(listed[0]?.authMethod, "password");
+  assert.equal(listed[0]?.service, "maracuya-web");
+  assert.deepEqual(listed[0]?.domains, ["chat.maracuya.dev"]);
+
+  // Успешный пробинг — обновляет lastProbeAt/lastOkAt, снимает invalid.
+  await vault.markSessionInvalid(id);
+  assert.equal(sessions.docs[0]?.invalid, true);
+  assert.equal(await vault.markSessionProbeOk(id), true);
+  assert.equal(sessions.docs[0]?.invalid, false);
+  assert.ok(sessions.docs[0]?.lastProbeAt instanceof Date);
+  assert.ok(sessions.docs[0]?.lastOkAt instanceof Date);
+
+  // Невалидный id → false, ничего не трогает.
+  assert.equal(await vault.markSessionProbeOk("not-an-id"), false);
+});
+
+test("vault: upsertAccount пробрасывает расширенные поля менеджера сессий", async () => {
+  const { vault, accounts } = makeVault(KEY);
+  await vault.upsertAccount({
+    env: "dev",
+    role: "user",
+    email: "u@x.io",
+    secret: "p@ss",
+    service: "maracuya-web",
+    plan: "pro",
+    groupId: "507f1f77bcf86cd799439011",
+    label: "Основной QA",
+    authMethod: "password",
+    status: "active",
+  });
+  const doc = accounts.docs[0];
+  assert.equal(doc?.service, "maracuya-web");
+  assert.equal(doc?.plan, "pro");
+  assert.equal(doc?.groupId, "507f1f77bcf86cd799439011");
+  assert.equal(doc?.label, "Основной QA");
+  assert.equal(doc?.authMethod, "password");
+  assert.equal(doc?.status, "active");
+
+  const list = await vault.listAccounts();
+  assert.equal(list[0]?.plan, "pro");
+  assert.equal(list[0]?.label, "Основной QA");
+});
+
+test("vault: getSession(env, role, email, name) сужает выбор до именованной сессии", async () => {
+  const { vault } = makeVault(KEY);
+  const main = JSON.stringify({ who: "main" });
+  const second = JSON.stringify({ who: "second" });
+  await vault.saveSession("dev", "user", "u@x.io", main);
+  await vault.saveSession("dev", "user", "u@x.io", second, { name: "second" });
+
+  assert.equal(await vault.getSession("dev", "user", "u@x.io", ""), main);
+  assert.equal(
+    await vault.getSession("dev", "user", "u@x.io", "second"),
+    second,
+  );
+  // name не задан → прежнее поведение (последняя валидная среди всех).
+  assert.ok(await vault.getSession("dev", "user", "u@x.io"));
+});
+
 test("vault: getSession с email выбирает сессию ИМЕННО этого аккаунта (мульти-аккаунт)", async () => {
   const { vault } = makeVault(KEY);
   const stateA = JSON.stringify({ who: "a" });

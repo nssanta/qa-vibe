@@ -232,6 +232,8 @@ export class Runner {
     accountId?: string;
     /** Роль выбранного аккаунта (user|admin). */
     accountRole?: VaultRole;
+    /** Имя именованной сессии аккаунта (см. RunDoc.sessionName). */
+    sessionName?: string;
     /** Состояние браузера прогона (сброс кук/кэша, подмена ua/локали и т.п.). */
     browserState?: RunBrowserState;
   }): Promise<RunDoc> {
@@ -248,6 +250,9 @@ export class Runner {
       ...(typeof input.live === "boolean" ? { live: input.live } : {}),
       ...(input.accountId ? { accountId: input.accountId } : {}),
       ...(input.accountRole ? { accountRole: input.accountRole } : {}),
+      ...(input.sessionName !== undefined
+        ? { sessionName: input.sessionName }
+        : {}),
       ...(input.browserState ? { browserState: input.browserState } : {}),
     };
     const res = await this.store.runs.insertOne(doc);
@@ -380,9 +385,11 @@ export class Runner {
    *
    * Выбор аккаунта — реальный: email берётся из `run.accountId` (accountId =
    * email аккаунта) и прокидывается в vault, чтобы поднялась сессия ИМЕННО
-   * выбранного аккаунта, а не последняя по env+role среди всех.
+   * выбранного аккаунта, а не последняя по env+role среди всех. `run.sessionName`
+   * (если задан) дополнительно сужает выбор до конкретной именованной сессии
+   * этого аккаунта (см. VaultSessionDoc.name).
    *
-   * @param run Прогон (env + опциональные accountId/accountRole).
+   * @param run Прогон (env + опциональные accountId/accountRole/sessionName).
    * @returns Пути storageState + очистка + флаг authed/источник (для лога).
    */
   private async resolveSessionState(run: RunDoc): Promise<{
@@ -401,12 +408,14 @@ export class Runner {
       if (vault) {
         try {
           // accountId = email выбранного аккаунта: прокидываем в vault, чтобы
-          // поднять сессию именно его (а не последнюю по env+role).
+          // поднять сессию именно его (а не последнюю по env+role). sessionName
+          // (если задан) сужает выбор до конкретной именованной сессии аккаунта.
           const session = await materializeSession(
             vault,
             run.env,
             role,
             run.accountId,
+            run.sessionName,
           );
           if (session) {
             log.info("run session resolved", {

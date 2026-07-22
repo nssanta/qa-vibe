@@ -120,6 +120,11 @@ export interface RunDoc {
   accountId?: string;
   /** Роль выбранного аккаунта (user|admin). */
   accountRole?: VaultRole;
+  /**
+   * Имя именованной сессии аккаунта (см. VaultSessionDoc.name); пусто/не
+   * задано ⇒ прежнее поведение (последняя валидная сессия по env+role+email).
+   */
+  sessionName?: string;
   /** Состояние браузера прогона (сброс кук/кэша, подмена ua/локали и т.п.). */
   browserState?: RunBrowserState;
   /** Идентификатор раннера, взявшего прогон в работу (для параллельного раннера). */

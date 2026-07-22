@@ -324,6 +324,49 @@ export class Vault {
   }
 
   /**
+   * Достаёт сессию по id для серверного пробинга живости: метаданные +
+   * РАСШИФРОВАННЫЙ storageState (см. POST /vault/sessions/:id/probe).
+   *
+   * @param id Идентификатор сессии.
+   * @returns Метаданные и storageState, либо null (не найдена/невалидный id).
+   */
+  async getSessionStorageById(id: string): Promise<{
+    env: string;
+    role: VaultRole;
+    email: string;
+    storageState: string;
+  } | null> {
+    if (!ObjectId.isValid(id)) return null;
+    const doc = await this.store.vaultSessions.findOne({
+      _id: new ObjectId(id),
+    });
+    if (!doc) return null;
+    return {
+      env: doc.env,
+      role: doc.role,
+      email: doc.email,
+      storageState: this.open(doc.storageStateEnc),
+    };
+  }
+
+  /**
+   * Отмечает успешный пробинг живости сессии: обновляет lastProbeAt/lastOkAt
+   * и снимает invalid (сессия жива).
+   *
+   * @param id Идентификатор сессии.
+   * @returns true, если документ найден и обновлён.
+   */
+  async markSessionProbeOk(id: string): Promise<boolean> {
+    if (!ObjectId.isValid(id)) return false;
+    const now = new Date();
+    const res = await this.store.vaultSessions.updateOne(
+      { _id: new ObjectId(id) },
+      { $set: { lastProbeAt: now, lastOkAt: now, invalid: false } },
+    );
+    return res.matchedCount > 0;
+  }
+
+  /**
    * Удаляет сессию по id.
    *
    * @param id Идентификатор сессии.
