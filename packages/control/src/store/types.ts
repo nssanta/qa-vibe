@@ -235,7 +235,31 @@ export interface HitlPromptDoc {
 /** Роль аккаунта в тестах. */
 export type VaultRole = "user" | "admin";
 
-/** Тестовый аккаунт (qa_db.vault_accounts). Пароль хранится зашифрованным. */
+/**
+ * Способ получения сессии аккаунта (для UI/аудита; на само хранение НЕ влияет —
+ * все методы дают один артефакт storageState). См. дизайн менеджера сессий.
+ */
+export type VaultAuthMethod =
+  | "password"
+  | "otp"
+  | "paste-token"
+  | "oauth"
+  | "tier-seed"
+  | "admin-token"
+  | "guest";
+
+/** OAuth-провайдер (только при authMethod="oauth"). */
+export type VaultOAuthProvider =
+  "yandex" | "google" | "vk" | "ok" | "mail" | "telegram";
+
+/** Тариф/подписка аккаунта. */
+export type VaultPlan = "free" | "air" | "plus" | "pro";
+
+/**
+ * Тестовый аккаунт (qa_db.vault_accounts). Пароль хранится зашифрованным.
+ * Поля ниже секции «расширение» — опциональны и аддитивны: старые документы
+ * читаются как есть (недостающие поля трактуются дефолтами в коде).
+ */
 export interface VaultAccountDoc {
   _id?: ObjectId;
   env: string;
@@ -245,9 +269,29 @@ export interface VaultAccountDoc {
   secretEnc?: string;
   note?: string;
   updatedAt: Date;
+  // ── Расширение (менеджер сессий; всё опционально, обратносовместимо) ──
+  /** Сервис/поверхность аккаунта (напр. "maracuya-web"). Пусто ⇒ "maracuya-web". */
+  service?: string;
+  /** Тариф/подписка. */
+  plan?: VaultPlan;
+  /** Папка/группа аккаунтов (ObjectId AccountGroupDoc); пусто ⇒ корень. */
+  groupId?: string;
+  /** Человекочитаемая метка ("Яндекс-аккаунт QA #3"). */
+  label?: string;
+  /** Как получают сессию (влияет на доступные действия в UI). */
+  authMethod?: VaultAuthMethod;
+  /** OAuth-провайдер (только при authMethod="oauth"). */
+  oauthProvider?: VaultOAuthProvider;
+  /** Логическое отключение без удаления. Пусто ⇒ "active". */
+  status?: "active" | "disabled";
 }
 
-/** Сохранённая сессия Playwright (qa_db.vault_sessions). storageState зашифрован. */
+/**
+ * Сохранённая сессия Playwright (qa_db.vault_sessions). storageState зашифрован.
+ * Поддерживает МНОЖЕСТВЕННЫЕ именованные сессии на аккаунт: уникальность —
+ * (env, role, email, name); `name=""` (или отсутствие) = основная сессия
+ * (обратная совместимость со старым upsert по тройке).
+ */
 export interface VaultSessionDoc {
   _id?: ObjectId;
   env: string;
@@ -260,6 +304,34 @@ export interface VaultSessionDoc {
   lastOkAt?: Date;
   /** Помечена невалидной (протухла) — не использовать. */
   invalid?: boolean;
+  // ── Расширение (множественные именованные сессии + метаданные) ──
+  /** Имя сессии в рамках аккаунта; "" (или отсутствие) = основная. */
+  name?: string;
+  /** Подпись для UI. */
+  label?: string;
+  /** Каким методом захвачена (аудит/UX). */
+  authMethod?: VaultAuthMethod;
+  /** Какой сервис/домены покрывает. */
+  service?: string;
+  /** Момент захвата (= createdAt по смыслу; явное имя из ТЗ). */
+  capturedAt?: Date;
+  /** Предполагаемое протухание (если известно; иначе — пробинг). */
+  expiresAt?: Date;
+  /** Последняя проверка живости (пробинг). */
+  lastProbeAt?: Date;
+  /** Домены, присутствующие в storageState (для UI «кросс-сервис»). */
+  domains?: string[];
+}
+
+/**
+ * Папка/группа тестовых аккаунтов (qa_db.account_groups) — по образцу
+ * {@link CatalogGroupDoc}. Связь с аккаунтом — через VaultAccountDoc.groupId.
+ */
+export interface AccountGroupDoc {
+  _id?: ObjectId;
+  name: string;
+  note?: string;
+  createdAt: Date;
 }
 
 // ── Known issues (аннотация известных проблем на упавших тестах) ───────────────

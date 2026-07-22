@@ -1,5 +1,6 @@
 import { MongoClient, type Collection, type Db } from "mongodb";
 import type {
+  AccountGroupDoc,
   AiDiagnosisDoc,
   CatalogGroupDoc,
   CatalogOverrideDoc,
@@ -45,6 +46,18 @@ export class Store {
       { unique: true },
     );
     await this.vaultSessions.createIndex({ env: 1, role: 1 });
+    // Множественные именованные сессии на аккаунт: миграция старых доков без
+    // поля name (проставляем name:"" = основная), затем уникальный индекс по
+    // (env, role, email, name). Миграция ОБЯЗАТЕЛЬНА до индекса — иначе
+    // отсутствующее name трактуется как null и уникальность конфликтует.
+    await this.vaultSessions.updateMany(
+      { name: { $exists: false } },
+      { $set: { name: "" } },
+    );
+    await this.vaultSessions.createIndex(
+      { env: 1, role: 1, email: 1, name: 1 },
+      { unique: true },
+    );
     // Не более одного golden=true на suite+env (частичный уникальный индекс —
     // единственность гарантирована и на уровне Mongo, не только в коде POST /golden).
     await this.runs.createIndex(
@@ -67,6 +80,7 @@ export class Store {
     );
     await this.catalogGroups.createIndex({ name: 1 }, { unique: true });
     await this.scenarioGroups.createIndex({ name: 1 }, { unique: true });
+    await this.accountGroups.createIndex({ name: 1 }, { unique: true });
     // Полный журнал шагов прогона: постраничная выборка по (seq, _id) —
     // «после этого id» плюс отбор по конкретному прогону.
     await this.runEvents.createIndex({ seq: 1, _id: 1 });
@@ -123,6 +137,10 @@ export class Store {
 
   get catalogGroups(): Collection<CatalogGroupDoc> {
     return this.db.collection<CatalogGroupDoc>("catalog_groups");
+  }
+
+  get accountGroups(): Collection<AccountGroupDoc> {
+    return this.db.collection<AccountGroupDoc>("account_groups");
   }
 
   /** Именованные запускаемые наборы сценариев («Мои наборы», qa_db.scenario_groups). */
