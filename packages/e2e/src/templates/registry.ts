@@ -9,11 +9,15 @@
  * и MessageList, а не дублируют селекторы.
  */
 
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, type Download, type Page } from "@playwright/test";
 import type { Step } from "@qa/catalog";
 import { ChatPage } from "../pages/ChatPage";
+import { AgentsPanel } from "../pages/components/AgentsPanel";
+import { AttachmentPicker } from "../pages/components/AttachmentPicker";
 import { postVisualCheck, resolveVisualCheckEnv } from "./visualCheck";
 
 /**
@@ -58,6 +62,41 @@ const DOWNLOAD_WAIT_TIMEOUT_MS = 20_000;
 
 /** Порог diff-ratio визуальной проверки по умолчанию (см. шаг `visual_check`). */
 const DEFAULT_VISUAL_MAX_DIFF_RATIO = 0.05;
+
+/**
+ * Каталог встроенных файлов-примеров для шага `upload_file` — общий с
+ * RAG-волной тестов (`tests/web/auth/rag/fixtures`, см. `support.ts` /
+ * `file-in-chat.spec.ts`). Ассеты не дублируются: шаг ссылается на тот же
+ * файл, что уже используется живым тестом вложений.
+ */
+const UPLOAD_ASSETS_DIR = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../tests/web/auth/rag/fixtures",
+);
+
+/** Ассет по умолчанию для `upload_file`, если `fileName` не задан. */
+const DEFAULT_UPLOAD_ASSET = "qa-facts.txt";
+
+/**
+ * Провайдер моделей по умолчанию для шага `create_agent`. Схема шага не
+ * содержит отдельного поля «провайдер» (только `model`) — на дев-стенде
+ * единственный реально используемый провайдер моделей агента «Maracuya» (см.
+ * `agent-crud.spec.ts`/`agent-chat.spec.ts`), поэтому он захардкожен как
+ * единственно осмысленный дефолт.
+ */
+const DEFAULT_AGENT_PROVIDER = "Maracuya";
+
+/**
+ * Экранирует спецсимволы регулярного выражения — превращает произвольную
+ * строку в буквальный паттерн (используется для регистронезависимого поиска
+ * названия модели по подстроке в `create_agent`).
+ *
+ * @param value Произвольная строка (например `step.model`).
+ * @returns Строка, безопасная для использования внутри `new RegExp(...)`.
+ */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 /**
  * Сравнивает два PNG-скриншота на побайтовую идентичность (размер + хэш).
@@ -251,6 +290,219 @@ export async function executeStep(
         framesEqual(first, second),
         `экран не изменился за ${seconds}s — похоже на зависание`,
       ).toBeFalsy();
+      return;
+    }
+    case "reload_page": {
+      // Проверка персистентности после F5 — без ожидания "networkidle" (SSE-
+      // соединения чата держат сеть активной бесконечно).
+      await page.reload({ waitUntil: "domcontentloaded" });
+      return;
+    }
+    case "press_key": {
+      await page.keyboard.press(step.key);
+      return;
+    }
+    case "expect_url": {
+      if (step.contains !== undefined) {
+        // SPA-редиректы не всегда сопровождаются навигационным событием
+        // (client-side роутинг) — поллинг url() надёжнее, чем toHaveURL.
+        await expect
+          .poll(() => page.url(), {
+            timeout: 15_000,
+            message: `URL должен содержать «${step.contains}»`,
+          })
+          .toContain(step.contains);
+      } else {
+        await expect(page).toHaveURL(new RegExp(step.pattern!), {
+          timeout: 15_000,
+        });
+      }
+      return;
+    }
+    case "expect_hidden": {
+      // Тот же локатор, что в element_visible (фильтр по видимым совпадениям):
+      // если совпадений нет — Playwright трактует это как «hidden», а если
+      // ранее видимый элемент пропадает из фильтра на повторной попытке —
+      // toBeHidden() дожидается именно этого перехода.
+      const locator = step.selector
+        ? page.locator(step.selector).filter({ visible: true })
+        : page
+            .getByText(step.text!, { exact: false })
+            .filter({ visible: true });
+      await expect(locator.first()).toBeHidden({ timeout: 15_000 });
+      return;
+    }
+    case "expect_count": {
+      const count = await page.locator(step.selector).count();
+      const comparison = step.comparison ?? "eq";
+      const label = `количество элементов «${step.selector}» (${count})`;
+      if (comparison === "eq") {
+        expect(count, `${label} должно быть равно ${step.count}`).toBe(
+          step.count,
+        );
+      } else if (comparison === "gte") {
+        expect(
+          count,
+          `${label} должно быть не меньше ${step.count}`,
+        ).toBeGreaterThanOrEqual(step.count);
+      } else {
+        expect(
+          count,
+          `${label} должно быть не больше ${step.count}`,
+        ).toBeLessThanOrEqual(step.count);
+      }
+      return;
+    }
+    case "expect_attribute": {
+      const value = await page
+        .locator(step.selector)
+        .first()
+        .getAttribute(step.attribute);
+      if (step.equals !== undefined) {
+        expect(
+          value,
+          `${step.name}: атрибут «${step.attribute}» должен равняться «${step.equals}» (сейчас «${value}»)`,
+        ).toBe(step.equals);
+      } else if (step.contains !== undefined) {
+        expect(
+          value ?? "",
+          `${step.name}: атрибут «${step.attribute}» должен содержать «${step.contains}» (сейчас «${value}»)`,
+        ).toContain(step.contains);
+      } else {
+        expect(
+          value,
+          `${step.name}: атрибут «${step.attribute}» должен присутствовать на элементе`,
+        ).not.toBeNull();
+      }
+      return;
+    }
+    case "rename_chat": {
+      const chat = new ChatPage(page);
+      await chat.sidebar.renameActiveChat(step.title);
+      await expect(
+        page.getByText("Чат переименован", { exact: true }),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(chat.sidebar.chatRow(step.title)).toBeVisible({
+        timeout: 10_000,
+      });
+      return;
+    }
+    case "delete_chat": {
+      const chat = new ChatPage(page);
+      await chat.sidebar.deleteActiveChat();
+      await expect(page.getByText("Удалено", { exact: true })).toBeVisible({
+        timeout: 10_000,
+      });
+      return;
+    }
+    case "regenerate": {
+      const chat = new ChatPage(page);
+      // Кнопка «Перегенерировать» рендерится только у СВОЕГО (user) сообщения
+      // (MessageActions.isUser-ветка фронта) — берём последнюю такую кнопку
+      // на всей странице (scope = body), а не последний контейнер ленты
+      // (последний контейнер — обычно ответ ассистента, где этой кнопки нет).
+      const regenerateButton = chat.messages.actionButton(
+        "Перегенерировать",
+        page.locator("body"),
+      );
+      await expect(regenerateButton).toBeVisible({ timeout: 15_000 });
+      const messageCountBefore = await chat.messages.containers().count();
+      const regenerateAsk = chat.composer.waitForAskResponse(60_000);
+      await regenerateButton.click();
+      const response = await regenerateAsk;
+      expect(
+        response.ok(),
+        `POST …/llm/user/chat/ask (regenerate) → ${response.status()}`,
+      ).toBeTruthy();
+      // Композер возвращается в состояние send после окончания стриминга.
+      await expect(page.locator('[data-state="send"]')).toBeVisible({
+        timeout: 60_000,
+      });
+      // Регенерация заменяет ответ на месте — число сообщений не растёт.
+      await expect(chat.messages.containers()).toHaveCount(messageCountBefore);
+      return;
+    }
+    case "reply_message": {
+      const chat = new ChatPage(page);
+      const assistantMessage = chat.messages.last();
+      await chat.messages.actionButton("Ещё", assistantMessage).click();
+      await chat.messages.moreMenuItem("Ответить").click();
+      // Цитата подставляется в композер асинхронно — дожидаемся её появления
+      // перед отправкой, иначе можно отправить сообщение без цитаты (гонка).
+      await expect(chat.composer.shell()).toBeVisible({ timeout: 10_000 });
+      const replyAsk = chat.composer.waitForAskResponse(60_000);
+      await chat.composer.send(step.message);
+      const response = await replyAsk;
+      expect(
+        response.ok(),
+        `POST …/llm/user/chat/ask (reply) → ${response.status()}`,
+      ).toBeTruthy();
+      return;
+    }
+    case "delete_message": {
+      const chat = new ChatPage(page);
+      const messageCountBefore = await chat.messages.containers().count();
+      const assistantMessage = chat.messages.last();
+      await chat.messages.actionButton("Ещё", assistantMessage).click();
+      await chat.messages.moreMenuItem("Удалить").click();
+      // DeleteModal: подтверждение необратимого удаления.
+      await chat.messages.deleteConfirmButton().click();
+      await expect(chat.messages.containers()).toHaveCount(
+        messageCountBefore - 1,
+        { timeout: 15_000 },
+      );
+      return;
+    }
+    case "create_agent": {
+      const agents = new AgentsPanel(page);
+      await agents.open();
+      await agents.openCreateDialog();
+      await agents.fillBasics(step.name, step.prompt);
+      if (step.model !== undefined) {
+        await agents.selectProviderAndModel(
+          DEFAULT_AGENT_PROVIDER,
+          new RegExp(escapeRegExp(step.model), "i"),
+        );
+      }
+      await agents.save();
+      await expect(
+        agents.saveSuccessToast(),
+        "после «Сохранить» должен появиться тост об успехе",
+      ).toBeVisible({ timeout: 15_000 });
+      // «Сохранить» не закрывает диалог сам (см. докстринг AgentsPanel) —
+      // закрываем явно.
+      await agents.closeDialog();
+      await expect(agents.dialog()).toBeHidden({ timeout: 10_000 });
+      await expect(agents.row(step.name)).toBeVisible({ timeout: 15_000 });
+      return;
+    }
+    case "delete_agent": {
+      const agents = new AgentsPanel(page);
+      await agents.open();
+      await agents.search(step.name);
+      await agents.deleteAgent(step.name);
+      await expect(agents.row(step.name)).toHaveCount(0, { timeout: 15_000 });
+      return;
+    }
+    case "upload_file": {
+      const fileName = step.fileName ?? DEFAULT_UPLOAD_ASSET;
+      const filePath = resolve(UPLOAD_ASSETS_DIR, fileName);
+      // Белый список: fileName приходит из БД/LLM-черновика — не даём ему
+      // выйти за пределы каталога встроенных ассетов (../../etc/passwd и т.п.).
+      const rel = relative(UPLOAD_ASSETS_DIR, filePath);
+      const withinAssetsDir =
+        rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+      expect(
+        withinAssetsDir,
+        `fileName «${fileName}» должен указывать на встроенный ассет внутри каталога примеров, без выхода за его пределы`,
+      ).toBeTruthy();
+      expect(
+        existsSync(filePath),
+        `встроенный ассет «${fileName}» не найден в ${UPLOAD_ASSETS_DIR}`,
+      ).toBeTruthy();
+      const attachments = new AttachmentPicker(page);
+      await attachments.attach(filePath);
+      await attachments.waitUploaded(fileName);
       return;
     }
   }

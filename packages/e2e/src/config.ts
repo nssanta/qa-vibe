@@ -39,6 +39,36 @@ export const auth = {
   verificationCode: process.env.E2E_VERIFICATION_CODE?.trim() || "",
   mongoUri: process.env.E2E_MONGO_URI?.trim() || "",
   adminToken: process.env.E2E_ADMIN_TOKEN?.trim() || "",
+  // Пароль для тарифных qa-tier-<plan>@maracuya.dev аккаунтов (сеются в Mongo
+  // и логинятся паролем — см. global-setup.ts). Общий для всех 4 тарифов,
+  // не секрет продакшена (аккаунты существуют только на dev/local).
+  tierSeedPassword: env("E2E_TIER_SEED_PASSWORD", "Qa-Tier-Seed-2026!"),
+} as const;
+
+/**
+ * Точки подключения для сидинга (`src/seed/*`): Mongo шлюза и внутренний API
+ * оплаты. Читаются напрямую из env (а не из `profile`), т.к. это секреты
+ * стенда, а не часть публичного профиля URL/capability.
+ */
+export const seedTargets = {
+  mongoUri: auth.mongoUri,
+  gatewayUrl: urls.api,
+  paymentInternalUrl: process.env.PAYMENT_INTERNAL_URL?.trim() || "",
+  paymentServiceToken: process.env.PAYMENT_SERVICE_TOKEN?.trim() || "",
+} as const;
+
+/**
+ * Фолбэк-сессии для платных тарифов: durable-значение cookie
+ * `maracuya_session` заранее выданного аккаунта. Используется, только если
+ * профиль НЕ умеет `internal-seeding` (напр. прод) — сидинг через Mongo там
+ * недоступен. См. README о cookie-only ограничении (глобальный сетап всё
+ * равно предпочитает internal-seeding, если он доступен).
+ */
+export const tierSessionEnv = {
+  free: process.env.E2E_SESSION_FREE?.trim() || "",
+  air: process.env.E2E_SESSION_AIR?.trim() || "",
+  plus: process.env.E2E_SESSION_PLUS?.trim() || "",
+  pro: process.env.E2E_SESSION_PRO?.trim() || "",
 } as const;
 
 export const flags = {
@@ -57,4 +87,14 @@ export const storageState = {
   guest: resolve(authDir, "guest.json"),
   user: resolve(authDir, "user.json"),
   admin: resolve(authDir, "admin.json"),
+  // Один файл на платный тариф — по образцу web-auth (см. tests/tiers/*,
+  // playwright.config.ts projects web-free/air/plus/pro). global-setup ВСЕГДА
+  // создаёт эти файлы (реальными или пустыми), чтобы проекты не падали на
+  // отсутствующем storageState.
+  tiers: {
+    free: resolve(authDir, "tier-free.json"),
+    air: resolve(authDir, "tier-air.json"),
+    plus: resolve(authDir, "tier-plus.json"),
+    pro: resolve(authDir, "tier-pro.json"),
+  },
 } as const;

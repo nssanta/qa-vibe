@@ -27,6 +27,11 @@ export class ModelSwitcher {
     return this.options().filter({ hasText: name });
   }
 
+  /** Конкретная опция по `data-bot-id` (нужен, когда видимое название не уникально/неизвестно заранее). */
+  optionById(botId: string): Locator {
+    return this.dialog().locator(`button[data-bot-id="${botId}"]`);
+  }
+
   /** Открывает диалог выбора. */
   async open(): Promise<void> {
     await this.toggle().click();

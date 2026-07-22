@@ -100,3 +100,19 @@ export interface LoginResult {
   cookies: Cookie[];
   userId?: string;
 }
+
+/**
+ * Результат принудительного выставления подписки (см. `subscription.ts`).
+ * Поля — camelCase-проекция ответа payment-service (JSON там snake_case:
+ * `plan`, `status`, `current_period_end`), 1-в-1 с Go-эталоном SubscriptionResult
+ * (api-gateway/internal/service/admin_service.go:838-844).
+ *
+ * @property plan - тариф, подтверждённый payment-service.
+ * @property status - статус подписки (например `active`), если сервис его вернул.
+ * @property currentPeriodEnd - дата окончания периода (ISO-строка), если сервис её вернул.
+ */
+export interface SubscriptionResult {
+  plan: string;
+  status?: string;
+  currentPeriodEnd?: string;
+}

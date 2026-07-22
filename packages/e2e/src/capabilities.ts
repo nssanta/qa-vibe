@@ -2,27 +2,51 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { authDir, profile } from "./config";
 import type { EnvCapability } from "./env";
+import { PAID_TIERS, type PaidTier } from "./tiers";
 
 export interface Capabilities {
   guestOk: boolean;
   userAuth: boolean;
   adminAuth: boolean;
+  /** Доступность предсеянной сессии по каждому платному тарифу (см. tests/tiers). */
+  tiers: Record<PaidTier, boolean>;
   notes: string[];
+}
+
+/** Пустой снимок tier-доступности — все тарифы недоступны. */
+function emptyTiers(): Record<PaidTier, boolean> {
+  return Object.fromEntries(PAID_TIERS.map((t) => [t, false])) as Record<
+    PaidTier,
+    boolean
+  >;
 }
 
 /**
  * Прочитать снимок доступности аутентификации, записанный global-setup.
  *
- * @returns Снимок capabilities (guest/user/admin) либо пустой снимок, если файл
- *   ещё не создан или нечитаем.
+ * @returns Снимок capabilities (guest/user/admin/tiers) либо пустой снимок,
+ *   если файл ещё не создан или нечитаем.
  */
 export function capabilities(): Capabilities {
   try {
-    return JSON.parse(
+    const parsed = JSON.parse(
       readFileSync(resolve(authDir, "capabilities.json"), "utf8"),
-    ) as Capabilities;
+    ) as Partial<Capabilities>;
+    return {
+      guestOk: parsed.guestOk ?? false,
+      userAuth: parsed.userAuth ?? false,
+      adminAuth: parsed.adminAuth ?? false,
+      tiers: parsed.tiers ?? emptyTiers(),
+      notes: parsed.notes ?? [],
+    };
   } catch {
-    return { guestOk: false, userAuth: false, adminAuth: false, notes: [] };
+    return {
+      guestOk: false,
+      userAuth: false,
+      adminAuth: false,
+      tiers: emptyTiers(),
+      notes: [],
+    };
   }
 }
 

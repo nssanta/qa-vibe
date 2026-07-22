@@ -1,7 +1,14 @@
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Cookie } from "@playwright/test";
-import { auth, authDir, storageState } from "./config";
+import {
+  auth,
+  authDir,
+  seedTargets,
+  storageState,
+  tierSessionEnv,
+  urls,
+} from "./config";
 import {
   bootstrapGuest,
   requestLoginCode,
@@ -9,15 +16,25 @@ import {
   sessionFromToken,
 } from "./auth/gateway";
 import { retrieveVerificationCode } from "./auth/codeRetriever";
+import { passwordLoginCapture } from "./auth/captureSession";
+import { hasEnvCapability } from "./capabilities";
+import { bcryptHasher, seedVerifiedUser, setSubscription } from "./seed";
+import { PAID_TIERS, type PaidTier } from "./tiers";
 
 interface Capabilities {
   guestOk: boolean;
   userAuth: boolean;
   adminAuth: boolean;
+  tiers: Record<PaidTier, boolean>;
   notes: string[];
 }
 
 const EMPTY_STATE = { cookies: [] as Cookie[], origins: [] as unknown[] };
+
+/** Email тарифного qa-аккаунта: один предсеянный аккаунт на тариф, стабильный между прогонами. */
+function tierEmail(tier: PaidTier): string {
+  return `qa-tier-${tier}@maracuya.dev`;
+}
 
 async function writeState(path: string, cookies: Cookie[]): Promise<void> {
   await writeFile(
@@ -81,12 +98,92 @@ async function tryUserSession(notes: string[]): Promise<Cookie[] | null> {
   }
 }
 
+/**
+ * Устанавливает сессию для одного платного тарифа — приоритет отдаётся
+ * сидингу (аккаунт полностью под нашим контролем, тариф гарантированно
+ * правильный); фолбэк — инъекция заранее выданной cookie для стендов без
+ * `internal-seeding` (см. `E2E_SESSION_<TIER>` в `.env.example`).
+ *
+ * Путь A (`internal-seeding`): upsert предверифицированного qa-tier-<plan>@
+ * maracuya.dev в Mongo шлюза (идемпотентно — повторный запуск просто логинит
+ * существующего пользователя), `setSubscription` на нужный план (кроме free —
+ * свежий аккаунт и так Free), затем ПОЛНЫЙ storageState через нативный
+ * парольный вход (`passwordLoginCapture`) — простая инъекция cookie
+ * недостаточна для этого фронта (см. докстринг `auth/captureSession.ts`).
+ *
+ * Путь B (фолбэк, без internal-seeding — напр. прод): инъекция значения
+ * cookie `maracuya_session` из `E2E_SESSION_<TIER>`. ВНИМАНИЕ (находка): по
+ * той же причине, что и путь A — этого достаточно для API-проверок
+ * (`page.request`, тариф/роль через гейтвей), но НЕ гарантированно
+ * достаточно, чтобы сам SPA-фронт увидел авторизованного пользователя
+ * (bootstrap идёт кросс-доменным browser-fetch, который httpOnly-куку из
+ * storageState не наследует) — UI-гейтинг (`tests/tiers/gating.spec.ts`)
+ * может не отработать на этом пути. Предпочитайте internal-seeding, где он
+ * доступен.
+ *
+ * Ошибка любого шага НЕ валит весь global-setup — тир помечается
+ * недоступным (caps.tiers[tier] = false) и соответствующие тесты
+ * самоскипаются (см. `requireTier()` в `fixtures/web.ts`).
+ *
+ * @param tier - тариф, для которого устанавливаем сессию.
+ * @param notes - общий массив заметок setup (мутируется, как и в остальных helper'ах файла).
+ * @returns true, если сессия установлена (реальная или через фолбэк).
+ */
+async function setupTierSession(
+  tier: PaidTier,
+  notes: string[],
+): Promise<boolean> {
+  const outPath = storageState.tiers[tier];
+
+  if (hasEnvCapability("internal-seeding")) {
+    try {
+      const email = tierEmail(tier);
+      const seeded = await seedVerifiedUser(seedTargets, {
+        email,
+        password: auth.tierSeedPassword,
+        hasher: bcryptHasher,
+      });
+      if (tier !== "free") {
+        await setSubscription(seedTargets, seeded.userId, tier);
+      }
+      await passwordLoginCapture({
+        webUrl: urls.web,
+        apiUrl: urls.api,
+        email,
+        password: auth.tierSeedPassword,
+        outPath,
+      });
+      notes.push(`tier ${tier}: засеян и залогинен (userId=${seeded.userId})`);
+      return true;
+    } catch (err) {
+      notes.push(`tier ${tier}: сидинг не удался — ${(err as Error).message}`);
+      // падаем в фолбэк ниже, если он настроен для этого стенда
+    }
+  }
+
+  const cookieToken = tierSessionEnv[tier];
+  if (cookieToken) {
+    await writeState(outPath, sessionFromToken(cookieToken).cookies);
+    notes.push(
+      `tier ${tier}: сессия внедрена из E2E_SESSION_${tier.toUpperCase()} (фолбэк — см. предупреждение в докстринге setupTierSession)`,
+    );
+    return true;
+  }
+
+  await writeFile(outPath, JSON.stringify(EMPTY_STATE, null, 2), "utf8");
+  notes.push(
+    `tier ${tier}: недоступен — нет internal-seeding и не задан E2E_SESSION_${tier.toUpperCase()}`,
+  );
+  return false;
+}
+
 async function globalSetup(): Promise<void> {
   await mkdir(authDir, { recursive: true });
   const caps: Capabilities = {
     guestOk: false,
     userAuth: false,
     adminAuth: false,
+    tiers: { free: false, air: false, plus: false, pro: false },
     notes: [],
   };
 
@@ -121,6 +218,11 @@ async function globalSetup(): Promise<void> {
         "utf8",
       );
     }
+  }
+
+  // Per-tier sessions (free/air/plus/pro) — see setupTierSession docstring.
+  for (const tier of PAID_TIERS) {
+    caps.tiers[tier] = await setupTierSession(tier, caps.notes);
   }
 
   // Admin session is seeded per-context from E2E_ADMIN_TOKEN (sessionStorage), so the

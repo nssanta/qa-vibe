@@ -169,6 +169,31 @@ export class Sidebar {
   }
 
   /**
+   * Переименовывает ТЕКУЩИЙ открытый чат: открывает инлайн-редактирование
+   * через контекстное меню (`startRenameActiveChat`), вписывает новое
+   * название и подтверждает Enter. Ждать, что заголовок применился (тост,
+   * строка с новым названием), — на вызывающей стороне (см. шаг `rename_chat`
+   * в `templates/registry.ts`), метод здесь только про механику ввода.
+   */
+  async renameActiveChat(title: string): Promise<void> {
+    await this.startRenameActiveChat();
+    const input = this.renameInput();
+    await input.fill(title);
+    await input.press("Enter");
+  }
+
+  /**
+   * Удаляет ТЕКУЩИЙ открытый чат через контекстное меню и подтверждение
+   * (DeleteModal). Ждать, что чат пропал, — на вызывающей стороне (см. шаг
+   * `delete_chat` в `templates/registry.ts`).
+   */
+  async deleteActiveChat(): Promise<void> {
+    await this.openActiveChatMenu();
+    await this.chatMenuItem("Удалить").click();
+    await this.deleteChatConfirmButton().click();
+  }
+
+  /**
    * Пункт открытого контекстного меню чата (`.mc-menu-item`, ChatMenu.tsx).
    * Подписи — реальные русские строки локали (`chat.json` → `sidebar.*`).
    */

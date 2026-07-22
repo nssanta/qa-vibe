@@ -128,6 +128,50 @@ function buildProjects(): Project[] {
         storageState: customStorageState(),
       },
     },
+    // Один проект на платный тариф: гоняют общую матрицу tests/tiers,
+    // самоскипаются, если global-setup не смог засеять/внедрить сессию этого
+    // тарифа (см. requireTier() в fixtures/web.ts). metadata.tier — то, по
+    // чему спек узнаёт, каким тарифом он сейчас исполняется (projectTier()).
+    {
+      name: "web-free",
+      testDir: "./tests/tiers",
+      metadata: { tier: "free" },
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: urls.web,
+        storageState: storageState.tiers.free,
+      },
+    },
+    {
+      name: "web-air",
+      testDir: "./tests/tiers",
+      metadata: { tier: "air" },
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: urls.web,
+        storageState: storageState.tiers.air,
+      },
+    },
+    {
+      name: "web-plus",
+      testDir: "./tests/tiers",
+      metadata: { tier: "plus" },
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: urls.web,
+        storageState: storageState.tiers.plus,
+      },
+    },
+    {
+      name: "web-pro",
+      testDir: "./tests/tiers",
+      metadata: { tier: "pro" },
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: urls.web,
+        storageState: storageState.tiers.pro,
+      },
+    },
     {
       name: "admin",
       testDir: "./tests/admin",

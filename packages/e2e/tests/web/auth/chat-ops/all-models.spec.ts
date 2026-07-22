@@ -42,25 +42,26 @@ test.describe("web · chat-ops · перебор моделей", () => {
     // параметризовать test() именами на этапе сбора тестов Playwright
     // невозможно — вместо этого один тест с циклом внутри и test.step() на
     // каждую модель для читаемого лога шагов.
-    const modelNames = await test.step("собрать список доступных моделей", async () => {
-      await chat.modelSwitcher.open();
-      await expect(chat.modelSwitcher.dialog()).toBeVisible({
-        timeout: 10_000,
+    const modelNames =
+      await test.step("собрать список доступных моделей", async () => {
+        await chat.modelSwitcher.open();
+        await expect(chat.modelSwitcher.dialog()).toBeVisible({
+          timeout: 10_000,
+        });
+        const options = chat.modelSwitcher.options();
+        await expect(options.first()).toBeVisible({ timeout: 10_000 });
+        const total = await options.count();
+        const labels: string[] = [];
+        for (let i = 0; i < total; i += 1) {
+          const label = (await options.nth(i).innerText()).trim();
+          if (label) labels.push(label);
+        }
+        await page.keyboard.press("Escape");
+        await expect(chat.modelSwitcher.dialog()).toBeHidden({
+          timeout: 10_000,
+        });
+        return labels;
       });
-      const options = chat.modelSwitcher.options();
-      await expect(options.first()).toBeVisible({ timeout: 10_000 });
-      const total = await options.count();
-      const labels: string[] = [];
-      for (let i = 0; i < total; i += 1) {
-        const label = (await options.nth(i).innerText()).trim();
-        if (label) labels.push(label);
-      }
-      await page.keyboard.press("Escape");
-      await expect(chat.modelSwitcher.dialog()).toBeHidden({
-        timeout: 10_000,
-      });
-      return labels;
-    });
 
     expect(
       modelNames.length,
@@ -92,9 +93,8 @@ test.describe("web · chat-ops · перебор моделей", () => {
           });
         });
 
-        const replyText = await test.step(
-          "отправить сообщение и дождаться ответа",
-          async () => {
+        const replyText =
+          await test.step("отправить сообщение и дождаться ответа", async () => {
             const ask = chat.composer.waitForAskResponse();
             await chat.composer.send("Ответь одним словом: тест");
             const response = await ask;
@@ -106,8 +106,7 @@ test.describe("web · chat-ops · перебор моделей", () => {
               timeout: 60_000,
             });
             return (await chat.messages.last().innerText()).trim();
-          },
-        );
+          });
 
         await test.step("проверить, что ответ непустой", async () => {
           expect(

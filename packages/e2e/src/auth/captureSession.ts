@@ -65,6 +65,96 @@ async function readStoreRole(page: Page): Promise<string | undefined> {
   });
 }
 
+/** Параметры нативного парольного захвата сессии (см. `passwordLoginCapture`). */
+export interface PasswordCaptureOptions {
+  /** Базовый URL SPA (chat.*), для appVersion и baseURL контекста. */
+  webUrl: string;
+  /** Базовый URL API-шлюза (уже с префиксом /gateway/api/v1), для нативного fetch-логина. */
+  apiUrl: string;
+  email: string;
+  password: string;
+  /** Путь, куда сохранить полный storageState (куки + localStorage). */
+  outPath: string;
+}
+
+/** Результат успешного захвата — роль пользователя из zustand-стора после логина. */
+export interface PasswordCaptureResult {
+  role: string;
+}
+
+/**
+ * Нативный парольный вход изнутри headless-страницы + сохранение полного
+ * storageState. Общее ядро для CLI `auth:capture` (см. `main()` ниже) и
+ * tier-сессий в `global-setup.ts` — оба нуждаются в ТОЧНО ТАКОМ же обходе
+ * кросс-доменного httpOnly-cookie ограничения (см. докстринг модуля, п.1):
+ * простая инъекция cookie в storageState недостаточна, нужен реальный
+ * `fetch(..., { credentials: "include" })` изнутри страницы, чтобы Set-Cookie
+ * осел в cookie jar браузера как настоящий.
+ *
+ * @param opts - параметры захвата (см. `PasswordCaptureOptions`).
+ * @returns Роль пользователя после успешного входа.
+ * @throws Error, если логин не удался или приложение не подхватило сессию.
+ */
+export async function passwordLoginCapture(
+  opts: PasswordCaptureOptions,
+): Promise<PasswordCaptureResult> {
+  const metaRes = await fetch(`${opts.webUrl}/meta.json?_t=${Date.now()}`);
+  const appVersion = String(
+    ((await metaRes.json()) as { version?: unknown }).version ?? "",
+  );
+
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({
+      baseURL: opts.webUrl,
+      locale: "ru-RU",
+    });
+    const page = await context.newPage();
+    await page.addInitScript((v) => {
+      localStorage.setItem("appVersion", v);
+      localStorage.setItem("cookieConsentAccepted", "true");
+    }, appVersion);
+    await page.goto("/chat", { waitUntil: "domcontentloaded" });
+
+    const result = await page.evaluate(
+      async ({ api, email, password }) => {
+        const r = await fetch(`${api}/users/login`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        });
+        const body = (await r.json().catch(() => ({}))) as {
+          user?: { role?: string };
+        };
+        return { status: r.status, role: body.user?.role };
+      },
+      { api: opts.apiUrl, email: opts.email, password: opts.password },
+    );
+
+    if (result.status !== 200 || result.role === "guest" || !result.role) {
+      throw new Error(
+        `Вход по паролю не удался: status=${result.status}, role=${result.role}`,
+      );
+    }
+
+    // Перезагружаем чат — приложение поднимает сессию по настоящей куке.
+    await page.goto("/chat", { waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(5000);
+    const role = await readStoreRole(page);
+    if (role === "guest" || role === undefined) {
+      throw new Error(
+        `Приложение не подхватило сессию (роль в сторе: ${role}).`,
+      );
+    }
+
+    await context.storageState({ path: opts.outPath });
+    return { role };
+  } finally {
+    await browser.close();
+  }
+}
+
 /** Email аккаунта для захвата: E2E_CAPTURE_EMAIL, иначе E2E_USER_EMAIL (`auth.userEmail`). */
 function resolveEmail(): string {
   return (process.env.E2E_CAPTURE_EMAIL ?? "").trim() || auth.userEmail;
@@ -119,29 +209,31 @@ async function main(): Promise<void> {
   const outPath = resolveOutPath();
   const headed = isHeaded();
 
-  // Текущая версия приложения — чтобы отключить форс-reload первой загрузки.
-  const metaRes = await fetch(`${urls.web}/meta.json?_t=${Date.now()}`);
-  const appVersion = String(
-    ((await metaRes.json()) as { version?: unknown }).version ?? "",
-  );
-
-  const browser = await chromium.launch({ headless: !headed });
-  const context = await browser.newContext({
-    baseURL: urls.web,
-    locale: "ru-RU",
-  });
-  const page = await context.newPage();
-  await page.addInitScript((v) => {
-    localStorage.setItem("appVersion", v);
-    localStorage.setItem("cookieConsentAccepted", "true");
-  }, appVersion);
-
-  await page.goto("/chat", { waitUntil: "domcontentloaded" });
-
   let storeRole: string;
 
   if (headed) {
+    // Ручной режим держит браузер/страницу открытыми весь вход человека —
+    // не выражается через `passwordLoginCapture` (тот делает headless
+    // одношаговый парольный вход), поэтому остаётся инлайн.
+    const metaRes = await fetch(`${urls.web}/meta.json?_t=${Date.now()}`);
+    const appVersion = String(
+      ((await metaRes.json()) as { version?: unknown }).version ?? "",
+    );
+    const browser = await chromium.launch({ headless: false });
+    const context = await browser.newContext({
+      baseURL: urls.web,
+      locale: "ru-RU",
+    });
+    const page = await context.newPage();
+    await page.addInitScript((v) => {
+      localStorage.setItem("appVersion", v);
+      localStorage.setItem("cookieConsentAccepted", "true");
+    }, appVersion);
+    await page.goto("/chat", { waitUntil: "domcontentloaded" });
+
     storeRole = await waitForManualLogin(page);
+    await context.storageState({ path: outPath });
+    await browser.close();
   } else {
     const password = resolvePassword();
     if (!password) {
@@ -150,47 +242,23 @@ async function main(): Promise<void> {
           "packages/e2e/.env, либо запусти в ручном режиме (E2E_CAPTURE_HEADED=1).",
       );
     }
-
-    // Нативный вход по паролю изнутри страницы — Set-Cookie ляжет в jar браузера.
-    const result = await page.evaluate(
-      async ({ api, email, password }) => {
-        const r = await fetch(`${api}/users/login`, {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, password }),
-        });
-        const body = (await r.json().catch(() => ({}))) as {
-          user?: { role?: string };
-        };
-        return { status: r.status, role: body.user?.role };
-      },
-      { api: urls.api, email, password },
-    );
-
-    if (result.status !== 200 || result.role === "guest" || !result.role) {
-      await browser.close();
+    try {
+      const result = await passwordLoginCapture({
+        webUrl: urls.web,
+        apiUrl: urls.api,
+        email,
+        password,
+        outPath,
+      });
+      storeRole = result.role;
+    } catch (err) {
       throw new Error(
-        `Вход по паролю не удался: status=${result.status}, role=${result.role}. ` +
-          "Проверь E2E_CAPTURE_EMAIL/E2E_CAPTURE_PASSWORD (или E2E_USER_EMAIL/E2E_USER_PASSWORD).",
+        `${(err as Error).message}. Проверь E2E_CAPTURE_EMAIL/E2E_CAPTURE_PASSWORD ` +
+          "(или E2E_USER_EMAIL/E2E_USER_PASSWORD).",
       );
     }
-
-    // Перезагружаем чат — приложение поднимает сессию по настоящей куке.
-    await page.goto("/chat", { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(5000);
-    const role = await readStoreRole(page);
-    if (role === "guest" || role === undefined) {
-      await browser.close();
-      throw new Error(
-        `Приложение не подхватило сессию (роль в сторе: ${role}).`,
-      );
-    }
-    storeRole = role;
   }
 
-  await context.storageState({ path: outPath });
-  await browser.close();
   // eslint-disable-next-line no-console
   console.log(
     `\n[auth:capture] Сессия сохранена → ${outPath}\n  role=${storeRole}, email=${email}\n`,

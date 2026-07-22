@@ -5,6 +5,10 @@ import { Int32 } from "mongodb";
 import { buildUserDocument } from "../seed/mongoUsers";
 import { buildCreditBody, creditErrorMessage } from "../seed/credits";
 import { parseSetCookie } from "../seed/login";
+import {
+  buildSetSubscriptionBody,
+  setSubscriptionErrorMessage,
+} from "../seed/subscription";
 
 // Юниты покрывают только чистые построители/парсеры. Сетевые вызовы и живая
 // Mongo сюда не входят (это отдельные интеграционные тесты).
@@ -132,4 +136,30 @@ test("parseSetCookie: без Domain берёт fallbackDomain", () => {
 test("parseSetCookie: невалидная строка -> null", () => {
   assert.equal(parseSetCookie("", "d"), null);
   assert.equal(parseSetCookie("novalue", "d"), null);
+});
+
+test("buildSetSubscriptionBody: форма тела 1-в-1 с Go-эталоном", () => {
+  const end = new Date("2036-07-22T00:00:00.000Z");
+  const body = buildSetSubscriptionBody("plus", end);
+  assert.deepEqual(body, {
+    plan: "plus",
+    set_by: "qa-e2e-seed",
+    current_period_end: "2036-07-22T00:00:00.000Z",
+  });
+});
+
+test("buildSetSubscriptionBody: без явной даты подставляет far future (>1 года вперёд)", () => {
+  const body = buildSetSubscriptionBody("pro");
+  const end = new Date(body.current_period_end as string);
+  const inOneYear = new Date();
+  inOneYear.setFullYear(inOneYear.getFullYear() + 1);
+  assert.ok(
+    end.getTime() > inOneYear.getTime(),
+    "дата должна быть далеко в будущем",
+  );
+});
+
+test("setSubscriptionErrorMessage: включает статус и тело", () => {
+  const msg = setSubscriptionErrorMessage(400, "invalid plan");
+  assert.equal(msg, "seed/setSubscription: status=400 body=invalid plan");
 });

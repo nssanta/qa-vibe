@@ -11,6 +11,7 @@ export type {
   PasswordHasher,
   CreditResult,
   LoginResult,
+  SubscriptionResult,
 } from "./types";
 
 export {
@@ -34,3 +35,10 @@ export type { CreditBody } from "./credits";
 export { loginWithPassword, parseSetCookie } from "./login";
 
 export { bcryptHasher } from "./bcryptHasher";
+
+export {
+  buildSetSubscriptionBody,
+  setSubscriptionErrorMessage,
+  setSubscription,
+} from "./subscription";
+export type { SetSubscriptionBody } from "./subscription";

@@ -57,4 +57,37 @@ export class ChatPage extends BasePage {
     await option.click();
     await expect(this.modelSwitcher.dialog()).toBeHidden({ timeout: 10_000 });
   }
+
+  /**
+   * Кликает опцию переключателя по `data-bot-id`, НЕ дожидаясь закрытия
+   * диалога — в отличие от `selectModel` (по имени), клик по боту с более
+   * высоким классом модели, чем позволяет тариф, гейтится модалкой апгрейда
+   * (`ChoosePlan`/`limitModalContent.ts`) вместо обычного выбора, и диалог
+   * переключателя в этом случае может остаться открытым или закрыться без
+   * смены модели — вызывающий сам решает, чего ждать дальше (см.
+   * `tests/tiers/gating.spec.ts`).
+   *
+   * @param botId `data-bot-id` опции в открытом диалоге переключателя.
+   */
+  async openSwitcherAndClickBot(botId: string): Promise<void> {
+    await this.modelSwitcher.open();
+    await expect(this.modelSwitcher.dialog()).toBeVisible({ timeout: 10_000 });
+    const option = this.modelSwitcher.optionById(botId);
+    await option.scrollIntoViewIfNeeded();
+    await expect(option).toBeVisible({ timeout: 10_000 });
+    await option.click();
+  }
+
+  /**
+   * Модалка апгрейда тарифа (`ChoosePlan`) по точному заголовку. Компонент не
+   * рендерит `role="dialog"` (см. maracuya_web/.../ChoosePlan.tsx) — заголовок
+   * это обычный `<p>` внутри оверлея, поэтому ищем по тексту, как и в
+   * остальных местах, где e2e ловит эту модалку (см. `demo.spec.ts`
+   * `loginModal`).
+   *
+   * @param title Точный заголовок модалки (см. `tiers.ts` MODAL_TITLE).
+   */
+  upgradeModalByTitle(title: string): Locator {
+    return this.page.getByText(title, { exact: true });
+  }
 }
