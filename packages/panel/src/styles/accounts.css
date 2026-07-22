@@ -90,6 +90,40 @@
   padding-bottom: 2px;
 }
 
+/* ── Форма аккаунта: читаемые группы полей (fieldset «Кто»/«Доступ»/…) ───────
+   Сброс браузерных дефолтов fieldset (рамка/паддинг/min-width) + свой лёгкий
+   разделитель между группами (не рамка вокруг каждой — спокойнее смотрится). */
+.acc-form__section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px;
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 0 0;
+  border: none;
+  border-top: 1px dashed var(--rule);
+}
+
+.acc-form__section:first-of-type {
+  padding-top: 0;
+  border-top: none;
+}
+
+.acc-form__section--tail {
+  align-items: center;
+}
+
+.acc-form__legend {
+  flex: 1 1 100%;
+  padding: 0;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+}
+
 /* ── Доска «Папки аккаунтов» (по образцу .catalog-folder* из catalog-extra.css,
    но самодостаточно в своём файле — секция «Аккаунты» не тянет чужой CSS-модуль). */
 
@@ -211,6 +245,117 @@
   justify-content: space-between;
   gap: 8px;
   color: var(--text);
+}
+
+/* Лёгкий разделитель между метаданными карточки и группой кнопок действий. */
+.acc-mini-card__actions {
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px dashed var(--rule);
+}
+
+/* ── Список сессий (SessionCard) — карточки вместо голой широкой таблицы ────
+   Email крупно и заметно; env/роль/имя сессии — чипами; метод/сервис/домены —
+   второй ряд чипов (пустое — тихой приглушённой подписью, не «—»); даты —
+   компактной сгруппированной строкой снизу; действия — отдельной группой. */
+.sess-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.sess-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  transition: border-color 0.15s ease-out;
+}
+
+.sess-card:hover {
+  border-color: var(--border-strong);
+}
+
+.sess-card--invalid {
+  border-left: 2px solid var(--c-err);
+}
+
+.sess-card__main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sess-card__identity {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sess-card__email {
+  font-size: 15px;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.sess-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+}
+
+.sess-card__meta-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.sess-card__meta-item--wide {
+  flex: 1 1 220px;
+}
+
+.sess-card__meta-k {
+  color: var(--text-muted);
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  flex-shrink: 0;
+}
+
+.sess-card__dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--rule);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.sess-card__date {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.sess-card__date .hint {
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+}
+
+.sess-card__actions {
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
 }
 
 /* ── Мастер «Добавить сессию» (AddSessionWizard) ──────────────────────────── */

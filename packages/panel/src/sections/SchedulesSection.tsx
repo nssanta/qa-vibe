@@ -1,6 +1,14 @@
 import { useState } from "react";
 import { ApiError } from "../api";
-import { deleteSchedule, describeCron, listSchedules, updateSchedule, type Schedule } from "../api/schedules";
+import {
+  deleteSchedule,
+  describeCron,
+  formatNextRunAt,
+  listSchedules,
+  nextRunAfter,
+  updateSchedule,
+  type Schedule,
+} from "../api/schedules";
 import { ApiErrorBanner, Banner } from "../components/Banner";
 import { confirmDialog } from "../components/ConfirmModal";
 import { IconSchedule } from "../components/icons";
@@ -140,12 +148,17 @@ export function SchedulesSection(): JSX.Element {
                 </tr>
               </thead>
               <tbody>
-                {schedules.map((s) => (
+                {schedules.map((s) => {
+                  const nextRun = s.enabled ? nextRunAfter(s.cron) : null;
+                  return (
                   <tr key={s._id ?? `${s.name}-${s.cron}`}>
                     <td>{s.name}</td>
                     <td>
                       <div>{describeCron(s.cron)}</div>
                       <span className="hint">{s.cron}</span>
+                      {nextRun !== null && (
+                        <div className="hint schedule-next-run">▸ ближайший: {formatNextRunAt(nextRun)}</div>
+                      )}
                     </td>
                     <td>
                       {s.suite ?? "—"} <span className="hint">· {s.env}</span>
@@ -187,7 +200,8 @@ export function SchedulesSection(): JSX.Element {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

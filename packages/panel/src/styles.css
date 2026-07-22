@@ -1539,10 +1539,20 @@ button:active:not(:disabled) {
   margin: 0;
   padding: 5px;
   list-style: none;
+  /* Ширина — ПО КОНТЕНТУ (не уже триггера, не режет длинные подписи опций
+     эллипсисом): реальные min/max ставит инлайн-стиль компонента (см.
+     Select.tsx, pos.width/pos.maxWidth), а этот width:max-content — то, что
+     между ними решает фактический размер. */
+  width: max-content;
   max-height: 260px;
   overflow-y: auto;
+  overflow-x: hidden;
+  /* Явные токены темы, без исключений и фолбэков на системные цвета —
+     дропдаун ни в одной из 7 тем не должен показывать белую/системную
+     поверхность (баг: «белая коробка не в теме»). */
   background-color: var(--bg-panel);
   background-image: var(--panel-grad);
+  color: var(--text);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   box-shadow: var(--elev), var(--glow-soft);
@@ -1595,7 +1605,7 @@ button:active:not(:disabled) {
 
 .ui-select__option {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   padding: 7px 9px;
   border-radius: 3px;
@@ -1625,11 +1635,15 @@ button:active:not(:disabled) {
   color: var(--accent);
 }
 
+/* Подпись опции показывается ПОЛНОСТЬЮ, без обрезки эллипсисом (баг: «Пароль
+   (AP…», «OAuth (соц…») — список сам раскрывается по контенту (см.
+   .ui-select__menu { width: max-content }), так что обрезать текст незачем;
+   на случай совсем узкого вьюпорта (список упёрся в maxWidth) — перенос
+   строк вместо потери текста, а не тихая обрезка. */
 .ui-select__opt-label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 /* ── Модал подтверждения (свой, вместо window.confirm) ────────────────────── */
