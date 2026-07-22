@@ -53,3 +53,107 @@
   color: var(--c-err);
   font-size: 12px;
 }
+
+/* ── Шаг 1: чек-лист фаз сборки шагов ИИ (DraftProgress) ──────────────────────
+   Заменяет голое «СОБИРАЮ…» — видно, что именно сейчас делает ИИ: пройденные
+   фазы отмечены галочкой, текущая — подсвечена и пульсирует, будущие тусклые. */
+.draft-progress {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.draft-progress__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+  transition: color 0.2s ease-out;
+}
+
+.draft-progress__mark {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  transition:
+    color 0.2s ease-out,
+    border-color 0.2s ease-out,
+    background 0.2s ease-out;
+}
+
+.draft-progress__item--done {
+  color: var(--text);
+}
+
+.draft-progress__item--done .draft-progress__mark {
+  border-color: color-mix(in srgb, var(--c-ok) 55%, transparent);
+  color: var(--c-ok);
+}
+
+.draft-progress__item--active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.draft-progress__item--active .draft-progress__mark {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  animation: draft-progress-pulse 1.1s ease-in-out infinite;
+}
+
+.draft-progress__item--pending {
+  opacity: 0.5;
+}
+
+@keyframes draft-progress-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+}
+
+/* ── Шаг 2: появление шагов таймлайна по одному при монтировании ─────────────
+   Играет один раз при первом появлении узла (свежесобранный ИИ список,
+   добавленный вручную шаг) — на переключение/правку уже смонтированных
+   строк не влияет, т.к. CSS-анимация не перезапускается при обновлении
+   пропсов, только при mount (см. animationDelay в TimelineStep). */
+@keyframes wizard-tl-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.wizard-tl {
+  animation: wizard-tl-in 0.3s ease-out backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .draft-progress__item--active .draft-progress__mark {
+    animation: none;
+  }
+  .wizard-tl {
+    animation: none;
+  }
+}

@@ -83,28 +83,44 @@ const CAPABILITIES: Capability[] = [
 ];
 
 /**
- * Скелетон будущих шагов — 4 мерцающие карточки-заглушки, пока ИИ думает.
- * Заменяет голую полоску-лоадер: сразу показывает, что появится таймлайн шагов.
+ * Фазы «мышления» ИИ при сборке шагов — честная имитация процесса: реального
+ * пошагового фидбека от бэкенда нет (aiDraft — один запрос/ответ без
+ * промежуточных событий), но пользователю нужно видеть, что именно сейчас
+ * происходит, а не голое «СОБИРАЮ…». Фаза продвигается по таймеру, пока идёт
+ * запрос (см. эффект на drafting в компоненте секции).
  */
-function DraftSkeleton(): JSX.Element {
+const DRAFT_PHASES = [
+  "Читаю описание",
+  "Раскладываю на шаги из белого списка",
+  "Подбираю параметры шагов",
+  "Собираю сценарий",
+] as const;
+
+/**
+ * Живой чек-лист фаз сборки: пройденные фазы — с галочкой, текущая — с
+ * анимированной меткой и «бегущим» многоточием, будущие — приглушены.
+ */
+function DraftProgress({ phase }: { phase: number }): JSX.Element {
   return (
-    <div className="draft-skeleton" aria-hidden="true">
-      {Array.from({ length: 4 }).map((_, i) => (
-        <div
-          className="draft-skeleton__card"
-          key={i}
-          style={{ animationDelay: `${i * 0.12}s` }}
-        >
-          <div className="draft-skeleton__node" />
-          <div className="draft-skeleton__body">
-            <div
-              className="skeleton"
-              style={{ width: `${52 + (i % 3) * 14}%`, height: 12 }}
-            />
-          </div>
-        </div>
-      ))}
-    </div>
+    <ul className="draft-progress" aria-hidden="true">
+      {DRAFT_PHASES.map((label, i) => {
+        const state = i < phase ? "done" : i === phase ? "active" : "pending";
+        return (
+          <li
+            key={label}
+            className={`draft-progress__item draft-progress__item--${state}`}
+          >
+            <span className="draft-progress__mark">
+              {state === "done" ? "✓" : state === "active" ? "●" : "○"}
+            </span>
+            <span className="draft-progress__label">
+              {label}
+              {state === "active" && <span className="term-log__dots" />}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -234,6 +250,12 @@ function TimelineStep({
         (invalid ? " wizard-tl--invalid" : "") +
         (index === total - 1 ? " wizard-tl--last" : "")
       }
+      // Появление по одному при первом монтировании (только что собранный ИИ
+      // список или добавленный вручную шаг) — задержка растёт по индексу и
+      // упирается в потолок, чтобы длинные сценарии не тянулись секундами.
+      // На уже смонтированные шаги (правка/переключение) не влияет — CSS
+      // анимация не переигрывается при обновлении пропсов, только при mount.
+      style={{ animationDelay: `${Math.min(index, 10) * 70}ms` }}
     >
       <div className="wizard-tl__rail" aria-hidden="true">
         <span className="wizard-tl__num">
@@ -379,8 +401,21 @@ export function CreateSection({
 
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
+  // Текущая фаза «мышления» ИИ для DraftProgress (см. эффект ниже).
+  const [draftPhase, setDraftPhase] = useState(0);
   // Инструкция для ИИ-правки текущих шагов (шаг 2): «добавь проверку X» и т.п.
   const [editInstruction, setEditInstruction] = useState("");
+
+  // Пока идёт сборка/правка (drafting) — по таймеру продвигаем фазу прогресса,
+  // чтобы «СОБИРАЮ…» не висело голой надписью. Останавливается на последней
+  // фазе, если ответ задерживается дольше цикла.
+  useEffect(() => {
+    if (!drafting) return;
+    const id = setInterval(() => {
+      setDraftPhase((p) => (p < DRAFT_PHASES.length - 1 ? p + 1 : p));
+    }, 1700);
+    return () => clearInterval(id);
+  }, [drafting]);
 
   const [title, setTitle] = useState("");
   const [scenarioDesc, setScenarioDesc] = useState("");
@@ -427,18 +462,17 @@ export function CreateSection({
   // ── Действия ────────────────────────────────────────────────────────────────
 
   /**
-   * Собрать шаги с ИИ. Кнопка активна всегда: при пустом поле подставляем первый
-   * пример и собираем по нему (с тостом «Взял пример — замени на своё»).
+   * Собрать шаги с ИИ по описанию из поля. Кнопка в разметке задизейблена при
+   * пустом описании — сюда пустой текст дойти не должен, но подстраховываемся
+   * (никакой молчаливой подстановки примера — это сбивало с толку: было
+   * непонятно, «само отправилось» или нет).
    */
   const runDraft = async (): Promise<void> => {
-    let text = description.trim();
-    if (text === "") {
-      text = EXAMPLES[0]!.text;
-      setDescription(text);
-      pushSuccessToast("Взял пример — замени на своё");
-    }
+    const text = description.trim();
+    if (text === "") return;
     setDrafting(true);
     setDraftError(null);
+    setDraftPhase(0);
     try {
       const res = await aiDraft(text);
       setSteps(res.steps.map((s) => ({ ...s })));
@@ -787,12 +821,10 @@ export function CreateSection({
                 {drafting ? (
                   <div className="wizard-drafting">
                     <div className="wizard-drafting__label">
-                      <span className="term-log__dots">
-                        ИИ читает описание и собирает шаги
-                      </span>
+                      <span>ИИ строит план теста</span>
                       <span className="hint">обычно 5–20 секунд</span>
                     </div>
-                    <DraftSkeleton />
+                    <DraftProgress phase={draftPhase} />
                   </div>
                 ) : draftError !== null ? (
                   <div
@@ -816,7 +848,15 @@ export function CreateSection({
                 ) : null}
 
                 <div className="actions">
-                  <button onClick={() => void runDraft()} disabled={drafting}>
+                  <button
+                    onClick={() => void runDraft()}
+                    disabled={drafting || description.trim() === ""}
+                    title={
+                      !drafting && description.trim() === ""
+                        ? "Сначала опиши тест выше — или выбери пример ниже"
+                        : undefined
+                    }
+                  >
                     {drafting ? "Собираю…" : "🤖 Собрать шаги с ИИ"}
                   </button>
                   <button
@@ -827,6 +867,13 @@ export function CreateSection({
                     или собери вручную →
                   </button>
                 </div>
+
+                {!drafting && description.trim() === "" && (
+                  <p className="hint">
+                    опиши тест в поле выше или выбери пример ниже — тогда
+                    включится сборка с ИИ
+                  </p>
+                )}
 
                 {!drafting && (
                   <div className="wizard-examples">
