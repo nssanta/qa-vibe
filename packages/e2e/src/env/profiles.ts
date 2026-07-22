@@ -20,7 +20,7 @@ export type EnvCapability =
   "mongo-direct" | "internal-seeding" | "credit-topup" | "llm" | "chat-spend";
 
 /** Способ получения кода верификации при passwordless-логине. */
-export type CodeRetrieval = "mongo" | "env" | "hitl" | "none";
+export type CodeRetrieval = "mongo" | "env" | "hitl" | "grafana" | "none";
 
 /** Имя встроенного профиля окружения. */
 export type EnvName = "local" | "dev" | "prod";
@@ -131,6 +131,7 @@ export const CODE_RETRIEVALS: readonly CodeRetrieval[] = [
   "mongo",
   "env",
   "hitl",
+  "grafana",
   "none",
 ];
 

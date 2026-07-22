@@ -33,9 +33,10 @@ export const auth = {
   accessToken: process.env.E2E_ACCESS_TOKEN?.trim() || "",
   userEmail: env("E2E_USER_EMAIL", "tester@maracuya.ru"),
   // Стратегия получения кода берётся из профиля (учтён QA_CODE_STRATEGY /
-  // легаси E2E_CODE_STRATEGY). Тип расширен значением 'hitl'; codeRetriever
-  // обрабатывает неизвестные ему стратегии как «кода нет» (self-skip).
-  codeStrategy: profile.codeRetrieval as "env" | "mongo" | "none" | "hitl",
+  // легаси E2E_CODE_STRATEGY). Тип расширен значениями 'hitl' и 'grafana';
+  // codeRetriever обрабатывает неизвестные ему стратегии как «кода нет» (self-skip).
+  codeStrategy: profile.codeRetrieval as
+    "env" | "mongo" | "none" | "hitl" | "grafana",
   verificationCode: process.env.E2E_VERIFICATION_CODE?.trim() || "",
   mongoUri: process.env.E2E_MONGO_URI?.trim() || "",
   adminToken: process.env.E2E_ADMIN_TOKEN?.trim() || "",
@@ -43,6 +44,35 @@ export const auth = {
   // и логинятся паролем — см. global-setup.ts). Общий для всех 4 тарифов,
   // не секрет продакшена (аккаунты существуют только на dev/local).
   tierSeedPassword: env("E2E_TIER_SEED_PASSWORD", "Qa-Tier-Seed-2026!"),
+} as const;
+
+/**
+ * Grafana/Loki-доступ для стратегии кода `grafana` (см. `auth.codeStrategy`
+ * и `src/auth/grafana.ts`): вычитываем одноразовый код логина из логов
+ * gateway через datasource-proxy Grafana, без доступа к Mongo/почте —
+ * актуально там, где прямой Mongo недоступен (напр. прод, см.
+ * `env/profiles.ts` — там `codeRetrieval` профиля `prod` остаётся `env` по
+ * умолчанию, `grafana` включается точечным оверрайдом QA_CODE_STRATEGY).
+ * Наша Grafana принимает HTTP Basic Auth напрямую на все API-эндпоинты (см.
+ * CLAUDE.md, раздел «Доступ к логам» — проверено вживую), поэтому отдельного
+ * cookie-логина не требуется.
+ * `gatewayContainer` — значение лейбла `service_name` в Loki для gateway
+ * (НЕ Docker `container`, несмотря на историческое имя переменной): прод —
+ * суффикс `-ru` (`api-gateway-ru`), dev-стенд — суффикс `-dev`
+ * (`api-gateway-dev`). `lokiDatasource` — uid датасорса Loki; пусто —
+ * автоопределение по типу (общий uid для prod/dev см. в CLAUDE.md).
+ */
+export const grafana = {
+  url: env("GRAFANA_URL", "https://grafana.maracuya.ru"),
+  user: env("GRAFANA_USER", "admin"),
+  password: process.env.GRAFANA_PASSWORD?.trim() || "",
+  lokiDatasource: process.env.GRAFANA_LOKI_DS?.trim() || "",
+  gatewayContainer: env("GRAFANA_GATEWAY_CONTAINER", "api-gateway-ru"),
+  timeoutMs: Math.max(
+    1000,
+    Number(env("GRAFANA_CODE_TIMEOUT_MS", "45000")) || 45000,
+  ),
+  pollMs: Math.max(500, Number(env("GRAFANA_CODE_POLL_MS", "2500")) || 2500),
 } as const;
 
 /**
