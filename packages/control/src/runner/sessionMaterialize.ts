@@ -13,12 +13,14 @@ import type { VaultRole } from "../store/types.js";
 export interface SessionSource {
   /**
    * Расшифрованный storageState для env+role (опционально сужается по email
-   * конкретного аккаунта) или null, если валидной сессии нет.
+   * конкретного аккаунта и/или имени именованной сессии) или null, если
+   * валидной сессии нет.
    */
   getSession(
     env: string,
     role: VaultRole,
     email?: string,
+    name?: string,
   ): Promise<string | null>;
 }
 
@@ -45,6 +47,8 @@ export interface MaterializedSession {
  * @param role   Роль аккаунта (user|admin).
  * @param email  Email выбранного аккаунта (опционально); непустой сужает поиск
  *               сессии до этого аккаунта (см. Vault.getSession).
+ * @param name   Имя именованной сессии аккаунта (опционально); задано (в т.ч.
+ *               "") — сужает поиск до конкретной именованной сессии.
  * @returns Материализованная сессия или null, если валидной сессии в vault нет.
  */
 export async function materializeSession(
@@ -52,8 +56,9 @@ export async function materializeSession(
   env: string,
   role: VaultRole,
   email?: string,
+  name?: string,
 ): Promise<MaterializedSession | null> {
-  const json = await source.getSession(env, role, email);
+  const json = await source.getSession(env, role, email, name);
   if (json === null || json === "") return null;
   // Уникальный подкаталог во временном каталоге ОС (ВНЕ artifactsDir).
   const tmpRoot = await mkdtemp(join(tmpdir(), "qa-session-"));
