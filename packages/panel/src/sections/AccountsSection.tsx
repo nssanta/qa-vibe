@@ -2,34 +2,61 @@ import { useState, type FormEvent } from "react";
 import "../styles/accounts.css";
 import { ApiError } from "../api";
 import {
+  AUTH_METHOD_OPTIONS,
+  OAUTH_PROVIDER_OPTIONS,
+  PLAN_OPTIONS,
   ROLE_OPTIONS,
   accountKey,
   deleteAccount,
   deleteSession,
   invalidateSession,
+  listAccountGroups,
   listAccounts,
   listSessions,
+  moveAccountToGroup,
+  probeSession,
   upsertAccount,
+  type AccountGroup,
   type VaultAccount,
+  type VaultAccountStatus,
+  type VaultAuthMethod,
+  type VaultOAuthProvider,
+  type VaultPlan,
   type VaultRole,
   type VaultSession,
 } from "../api/accounts";
+import { AccountFolderBoard } from "../components/AccountFolderBoard";
+import { AddSessionWizard } from "../components/AddSessionWizard";
 import { ApiErrorBanner } from "../components/Banner";
 import { confirmDialog } from "../components/ConfirmModal";
 import { LiveDot } from "../components/LiveDot";
-import { Select } from "../components/Select";
+import { Select, type SelectOption } from "../components/Select";
 import { SkeletonRows } from "../components/Skeleton";
+import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { ENV_LABELS, KNOWN_ENVS } from "../constants";
 import { formatDateTime } from "../format";
-import { useFetch } from "../hooks";
+import { emitGlobalRefresh, useFetch } from "../hooks";
 
-/** Команда e2e-захвата ручного входа — показывается в инструкции ниже. */
+/** Команда e2e-захвата ручного входа — показывается в общей инструкции ниже (см. также AddSessionWizard). */
 const CAPTURE_CMD =
   "QA_ENV=dev E2E_CAPTURE_HEADED=1 E2E_CAPTURE_EMAIL=you@example.com npm run auth:capture --workspace @qa/e2e";
 
 /** Опции окружения для select формы аккаунта (переиспользуем подписи из constants.ts). */
 const ENV_OPTIONS = KNOWN_ENVS.map((env) => ({ value: env, label: ENV_LABELS[env] ?? env }));
+
+/** Опции с ведущим «не указан» — для опциональных Select-полей формы аккаунта. */
+const PLAN_SELECT_OPTIONS: SelectOption[] = [{ value: "", label: "— не указан —" }, ...PLAN_OPTIONS];
+const AUTH_METHOD_SELECT_OPTIONS: SelectOption[] = [{ value: "", label: "— не указан —" }, ...AUTH_METHOD_OPTIONS];
+const OAUTH_PROVIDER_SELECT_OPTIONS: SelectOption[] = [
+  { value: "", label: "— не указан —" },
+  ...OAUTH_PROVIDER_OPTIONS,
+];
+
+/** Человекочитаемая подпись метода входа по значению (для таблицы сессий). */
+const AUTH_METHOD_LABELS: Record<string, string> = Object.fromEntries(
+  AUTH_METHOD_OPTIONS.map((o) => [o.value, o.label]),
+);
 
 /** Цветной пилл-статус сохранённой сессии (жива/протухла) — в тон StatusBadge, но с русскими подписями. */
 function SessionStatusPill({ invalid }: { invalid: boolean }): JSX.Element {
@@ -50,19 +77,43 @@ function SessionStatusPill({ invalid }: { invalid: boolean }): JSX.Element {
   );
 }
 
+/** Цветной пилл-статус аккаунта (активен/отключён). */
+function AccountStatusPill({ status }: { status: VaultAccountStatus | undefined }): JSX.Element {
+  const disabled = status === "disabled";
+  const color = disabled ? "var(--text-muted)" : "var(--c-ok)";
+  return (
+    <span
+      className="badge"
+      style={{ color }}
+      title={disabled ? "Аккаунт отключён логически (не удалён)" : "Аккаунт активен"}
+    >
+      <span className="badge__dot" aria-hidden="true" />
+      {disabled ? "отключён" : "активен"}
+    </span>
+  );
+}
+
 /**
  * Форма добавления/правки аккаунта vault. `initial === null` — создание нового;
  * иначе — правка существующего (идентифицирующие поля env/role/email в этом
  * случае показываются как есть, менять можно только пароль и заметку — они
  * составляют уникальный ключ на бэке, менять его через upsert нельзя, это
  * создало бы дублирующую запись, а не обновило текущую).
+ *
+ * Метаданные менеджера сессий (label/service/plan/authMethod/oauthProvider) —
+ * опциональны: пустые в payload не шлём (см. upsertAccount, «пустые не слать»).
+ * `groupId`/`status` шлём ВСЕГДА (это управляемые Select/Switch с осмысленным
+ * значением по умолчанию «без папки»/«активен», а не «не трогали» — в отличие
+ * от свободных текстовых полей, где пусто значит «не указывать»).
  */
 function AccountForm({
   initial,
+  groups,
   onCancel,
   onSaved,
 }: {
   initial: VaultAccount | null;
+  groups: AccountGroup[];
   onCancel: () => void;
   onSaved: () => void;
 }): JSX.Element {
@@ -72,7 +123,19 @@ function AccountForm({
   const [email, setEmail] = useState(initial?.email ?? "");
   const [secret, setSecret] = useState("");
   const [note, setNote] = useState(initial?.note ?? "");
+  const [label, setLabel] = useState(initial?.label ?? "");
+  const [service, setService] = useState(initial?.service ?? "");
+  const [plan, setPlan] = useState<VaultPlan | "">(initial?.plan ?? "");
+  const [authMethod, setAuthMethod] = useState<VaultAuthMethod | "">(initial?.authMethod ?? "");
+  const [oauthProvider, setOauthProvider] = useState<VaultOAuthProvider | "">(initial?.oauthProvider ?? "");
+  const [status, setStatus] = useState<VaultAccountStatus>(initial?.status ?? "active");
+  const [groupId, setGroupId] = useState(initial?.groupId ?? "");
   const [saving, setSaving] = useState(false);
+
+  const groupOptions: SelectOption[] = [
+    { value: "", label: "— без папки —" },
+    ...groups.map((g) => ({ value: g._id, label: g.name })),
+  ];
 
   const canSave = env.trim() !== "" && email.trim() !== "";
 
@@ -87,6 +150,13 @@ function AccountForm({
         email: email.trim(),
         ...(secret.trim() !== "" ? { secret: secret.trim() } : {}),
         ...(note.trim() !== "" ? { note: note.trim() } : {}),
+        ...(label.trim() !== "" ? { label: label.trim() } : {}),
+        ...(service.trim() !== "" ? { service: service.trim() } : {}),
+        ...(plan !== "" ? { plan } : {}),
+        ...(authMethod !== "" ? { authMethod } : {}),
+        ...(authMethod === "oauth" && oauthProvider !== "" ? { oauthProvider } : {}),
+        groupId,
+        status,
       });
       pushSuccessToast(isEdit ? `Аккаунт «${email}» обновлён` : `Аккаунт «${email}» добавлен`);
       onSaved();
@@ -150,6 +220,66 @@ function AccountForm({
           placeholder="например: для регресса"
         />
       </label>
+
+      <label>
+        Метка
+        <input
+          type="text"
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          placeholder="например: Яндекс-аккаунт QA #3"
+        />
+      </label>
+      <label>
+        Сервис
+        <input
+          type="text"
+          value={service}
+          onChange={(e) => setService(e.target.value)}
+          placeholder="maracuya-web"
+        />
+      </label>
+      <label>
+        Тариф
+        <Select
+          value={plan}
+          onChange={(v) => setPlan(v as VaultPlan | "")}
+          options={PLAN_SELECT_OPTIONS}
+          ariaLabel="Тариф"
+        />
+      </label>
+      <label>
+        Метод входа
+        <Select
+          value={authMethod}
+          onChange={(v) => setAuthMethod(v as VaultAuthMethod | "")}
+          options={AUTH_METHOD_SELECT_OPTIONS}
+          ariaLabel="Метод входа"
+        />
+      </label>
+      {authMethod === "oauth" && (
+        <label>
+          OAuth-провайдер
+          <Select
+            value={oauthProvider}
+            onChange={(v) => setOauthProvider(v as VaultOAuthProvider | "")}
+            options={OAUTH_PROVIDER_SELECT_OPTIONS}
+            ariaLabel="OAuth-провайдер"
+          />
+        </label>
+      )}
+      <label>
+        Папка
+        <Select value={groupId} onChange={setGroupId} options={groupOptions} ariaLabel="Папка" />
+      </label>
+      <div className="acc-form__switch">
+        <Switch
+          checked={status === "active"}
+          onChange={(next) => setStatus(next ? "active" : "disabled")}
+          label="Аккаунт активен"
+        />
+      </div>
+
       <div className="actions">
         <button type="submit" disabled={!canSave || saving}>
           {saving ? "Сохраняю…" : isEdit ? "Сохранить" : "Добавить"}
@@ -162,14 +292,77 @@ function AccountForm({
   );
 }
 
-/** Блок «Аккаунты»: список vault-аккаунтов + форма добавления/правки + удаление. */
+/** Компактная карточка аккаунта — тело для доски папок (см. AccountFolderBoard). */
+function AccountMiniCard({
+  account,
+  busy,
+  onEdit,
+  onAddSession,
+  onDelete,
+}: {
+  account: VaultAccount;
+  busy: boolean;
+  onEdit: () => void;
+  onAddSession: () => void;
+  onDelete: () => void;
+}): JSX.Element {
+  const hasLabel = account.label !== undefined && account.label !== "";
+  return (
+    <div className="acc-mini-card">
+      <div className="acc-mini-card__head">
+        <strong>{hasLabel ? account.label : account.email}</strong>
+        <AccountStatusPill status={account.status} />
+      </div>
+      {hasLabel && <span className="hint">{account.email}</span>}
+      <div className="chip-row">
+        <span className="chip chip--muted">{account.env}</span>
+        <span className="chip chip--muted">{account.role}</span>
+        {account.plan !== undefined && <span className="chip">{account.plan}</span>}
+        {account.service !== undefined && account.service !== "" && (
+          <span className="chip chip--muted">{account.service}</span>
+        )}
+      </div>
+      {account.authMethod !== undefined && (
+        <span className="hint">{AUTH_METHOD_LABELS[account.authMethod] ?? account.authMethod}</span>
+      )}
+      <div className="acc-row-actions">
+        <button type="button" className="btn-sm" disabled={busy} onClick={onEdit}>
+          Изменить
+        </button>
+        <button type="button" className="btn-sm" disabled={busy} onClick={onAddSession}>
+          + Сессия
+        </button>
+        <button type="button" className="btn-sm btn-sm--danger" disabled={busy} onClick={onDelete}>
+          {busy ? "…" : "Удалить"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Блок «Аккаунты»: список vault-аккаунтов + форма добавления/правки, доска
+ * папок (AccountFolderBoard) и мастер «Добавить сессию» (AddSessionWizard),
+ * запускаемый с конкретного аккаунта (env/role/email уже известны).
+ */
 function AccountsBlock(): JSX.Element {
   const accountsQuery = useFetch((signal) => listAccounts(signal), { intervalMs: 20000 });
+  const groupsQuery = useFetch((signal) => listAccountGroups(signal), { intervalMs: 30000 });
   const [formTarget, setFormTarget] = useState<"new" | VaultAccount | null>(null);
   const [deletingKeys, setDeletingKeys] = useState<Set<string>>(new Set());
+  const [movingKeys, setMovingKeys] = useState<Set<string>>(new Set());
+  const [wizardTarget, setWizardTarget] = useState<VaultAccount | null>(null);
 
   const accounts = accountsQuery.data?.accounts ?? [];
   const showSkeleton = accountsQuery.loading && accountsQuery.data === null;
+
+  // /account-groups может ещё не быть примонтирован бэкенд-агентом — 404/501
+  // трактуем как «модуль скоро появится» (groupsNotReady), не как поломку.
+  const groupsNotReady =
+    groupsQuery.error instanceof ApiError && (groupsQuery.error.status === 404 || groupsQuery.error.status === 501);
+  const groups = groupsQuery.data?.groups ?? [];
+  const groupsOtherError = groupsNotReady ? null : groupsQuery.error;
+  const groupNameById = new Map(groups.map((g) => [g._id, g.name]));
 
   const onSaved = (): void => {
     setFormTarget(null);
@@ -207,6 +400,29 @@ function AccountsBlock(): JSX.Element {
     }
   };
 
+  /** Переместить аккаунт в папку (null — «Без папки») — доска папок и фолбэк-селект ведут сюда. */
+  const onMoveAccount = async (a: VaultAccount, groupId: string | null): Promise<void> => {
+    const key = accountKey(a);
+    setMovingKeys((prev) => new Set(prev).add(key));
+    try {
+      await moveAccountToGroup({ env: a.env, role: a.role, email: a.email, groupId });
+      pushSuccessToast(groupId === null ? `«${a.email}» — без папки` : `«${a.email}» перемещён`);
+      accountsQuery.refresh();
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {
+        pushErrorToast("Перемещение по папкам пока не реализовано на бэке");
+      } else {
+        pushErrorToast(`Не удалось переместить «${a.email}»: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    } finally {
+      setMovingKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
+
   return (
     <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
       <div className="panel-block__header">
@@ -232,6 +448,7 @@ function AccountsBlock(): JSX.Element {
         <AccountForm
           key={formTarget === "new" ? "new" : accountKey(formTarget)}
           initial={formTarget === "new" ? null : formTarget}
+          groups={groups}
           onCancel={() => setFormTarget(null)}
           onSaved={onSaved}
         />
@@ -257,6 +474,7 @@ function AccountsBlock(): JSX.Element {
                 <th>Роль</th>
                 <th>Email</th>
                 <th>Пароль</th>
+                <th>Папка</th>
                 <th>Заметка</th>
                 <th>Обновлён</th>
                 <th />
@@ -278,6 +496,13 @@ function AccountsBlock(): JSX.Element {
                         <span className="hint">не задан</span>
                       )}
                     </td>
+                    <td>
+                      {a.groupId !== undefined && a.groupId !== "" ? (
+                        groupNameById.get(a.groupId) ?? <span className="hint">—</span>
+                      ) : (
+                        <span className="hint">без папки</span>
+                      )}
+                    </td>
                     <td>{a.note !== undefined && a.note !== "" ? a.note : <span className="hint">—</span>}</td>
                     <td>{formatDateTime(a.updatedAt)}</td>
                     <td>
@@ -289,6 +514,14 @@ function AccountsBlock(): JSX.Element {
                           onClick={() => setFormTarget(a)}
                         >
                           Изменить
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-sm"
+                          disabled={busy}
+                          onClick={() => setWizardTarget(a)}
+                        >
+                          + Сессия
                         </button>
                         <button
                           type="button"
@@ -307,18 +540,74 @@ function AccountsBlock(): JSX.Element {
           </table>
         </div>
       )}
+
+      {!showSkeleton && accounts.length > 0 && (
+        <AccountFolderBoard
+          accounts={accounts}
+          groups={groups}
+          groupsLoading={groupsQuery.loading}
+          groupsNotReady={groupsNotReady}
+          groupsOtherError={groupsOtherError}
+          refreshGroups={groupsQuery.refresh}
+          movingKeys={movingKeys}
+          onMoveAccount={(a, groupId) => void onMoveAccount(a, groupId)}
+          renderCard={(a) => (
+            <AccountMiniCard
+              account={a}
+              busy={deletingKeys.has(accountKey(a)) || movingKeys.has(accountKey(a))}
+              onEdit={() => setFormTarget(a)}
+              onAddSession={() => setWizardTarget(a)}
+              onDelete={() => void onDelete(a)}
+            />
+          )}
+        />
+      )}
+
+      {wizardTarget !== null && (
+        <AddSessionWizard
+          account={wizardTarget}
+          onClose={() => setWizardTarget(null)}
+          onCreated={() => emitGlobalRefresh()}
+        />
+      )}
     </section>
   );
 }
 
-/** Блок «Сессии»: сохранённые Playwright-сессии + инвалидация/удаление. */
+/** Блок «Сессии»: сохранённые Playwright-сессии + проверка живости/инвалидация/удаление. */
 function SessionsBlock(): JSX.Element {
   const sessionsQuery = useFetch((signal) => listSessions(signal), { intervalMs: 15000 });
   const [invalidatingIds, setInvalidatingIds] = useState<Set<string>>(new Set());
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
+  const [probingIds, setProbingIds] = useState<Set<string>>(new Set());
 
   const sessions = sessionsQuery.data?.sessions ?? [];
   const showSkeleton = sessionsQuery.loading && sessionsQuery.data === null;
+
+  const onProbe = async (s: VaultSession): Promise<void> => {
+    setProbingIds((prev) => new Set(prev).add(s.id));
+    try {
+      const result = await probeSession(s.id);
+      pushSuccessToast(
+        result.alive
+          ? `Сессия «${s.email}» жива${result.role !== undefined ? ` (роль: ${result.role})` : ""}`
+          : `Сессия «${s.email}» протухла`,
+      );
+      sessionsQuery.refresh();
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 503 || err.status === 502)) {
+        pushErrorToast("Проверить не удалось (стенд/сеть недоступны)");
+      } else {
+        pushErrorToast(`Не удалось проверить: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    } finally {
+      setProbingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(s.id);
+        return next;
+      });
+    }
+  };
 
   const onInvalidate = async (s: VaultSession): Promise<void> => {
     setInvalidatingIds((prev) => new Set(prev).add(s.id));
@@ -376,6 +665,7 @@ function SessionsBlock(): JSX.Element {
 
       <p className="help-lead">
         Сохранённые Playwright-сессии (storageState) — переиспользуются прогонами вместо входа на каждый запуск.
+        Кнопка «Проверить» дёргает серверный пробинг живости прямо сейчас, не дожидаясь следующего прогона.
       </p>
 
       {sessionsQuery.error !== null && <ApiErrorBanner error={sessionsQuery.error} />}
@@ -386,8 +676,8 @@ function SessionsBlock(): JSX.Element {
         <div className="empty-state">
           <div className="empty-state__title">▸ Сессий пока нет</div>
           <div className="empty-state__hint">
-            Появятся после ручного захвата входа (см. инструкцию ниже) — тогда прогоны смогут переиспользовать вход
-            вместо повторной авторизации.
+            Появятся после захвата входа — жми «+ Сессия» на строке аккаунта выше (мастер подскажет способ) или см.
+            общую инструкцию ниже.
           </div>
         </div>
       )}
@@ -399,9 +689,14 @@ function SessionsBlock(): JSX.Element {
               <tr>
                 <th>Env</th>
                 <th>Роль</th>
-                <th>Email</th>
+                <th>Сессия</th>
+                <th>Метод</th>
+                <th>Сервис</th>
+                <th>Домены</th>
                 <th>Создана</th>
-                <th>Последний ОК</th>
+                <th>Истекает</th>
+                <th>Посл. ОК</th>
+                <th>Проверено</th>
                 <th>Статус</th>
                 <th />
               </tr>
@@ -410,19 +705,66 @@ function SessionsBlock(): JSX.Element {
               {sessions.map((s) => {
                 const invalidating = invalidatingIds.has(s.id);
                 const deleting = deletingIds.has(s.id);
+                const probing = probingIds.has(s.id);
                 const isInvalid = s.invalid === true;
+                const hasNameOrLabel =
+                  (s.name !== undefined && s.name !== "") || (s.label !== undefined && s.label !== "");
                 return (
                   <tr key={s.id} className={isInvalid ? "table__row--danger" : undefined}>
                     <td>{s.env}</td>
                     <td>{s.role}</td>
-                    <td>{s.email}</td>
+                    <td>
+                      <div>{s.email}</div>
+                      {hasNameOrLabel && (
+                        <div className="hint">
+                          {s.name !== undefined && s.name !== "" ? s.name : "основная"}
+                          {s.label !== undefined && s.label !== "" ? ` · ${s.label}` : ""}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      {s.authMethod !== undefined ? (
+                        AUTH_METHOD_LABELS[s.authMethod] ?? s.authMethod
+                      ) : (
+                        <span className="hint">—</span>
+                      )}
+                    </td>
+                    <td>
+                      {s.service !== undefined && s.service !== "" ? s.service : <span className="hint">—</span>}
+                    </td>
+                    <td>
+                      {s.domains !== undefined && s.domains.length > 0 ? (
+                        <div className="chip-row">
+                          {s.domains.map((d) => (
+                            <span className="chip chip--muted" key={d}>
+                              {d}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="hint">—</span>
+                      )}
+                    </td>
                     <td>{formatDateTime(s.createdAt)}</td>
+                    <td>{s.expiresAt !== undefined ? formatDateTime(s.expiresAt) : <span className="hint">—</span>}</td>
                     <td>{s.lastOkAt !== undefined ? formatDateTime(s.lastOkAt) : <span className="hint">—</span>}</td>
+                    <td>
+                      {s.lastProbeAt !== undefined ? formatDateTime(s.lastProbeAt) : <span className="hint">—</span>}
+                    </td>
                     <td>
                       <SessionStatusPill invalid={isInvalid} />
                     </td>
                     <td>
                       <div className="acc-row-actions">
+                        <button
+                          type="button"
+                          className="btn-sm"
+                          disabled={probing}
+                          onClick={() => void onProbe(s)}
+                          title="Проверить живость сессии прямо сейчас"
+                        >
+                          {probing ? "проверяю…" : "Проверить"}
+                        </button>
                         <button
                           type="button"
                           className="btn-sm"
@@ -471,6 +813,10 @@ function ManualLoginGuide(): JSX.Element {
         </button>
         {open && (
           <div className="acc-guide__body">
+            <p className="hint">
+              Актуальный способ — кнопка «+ Сессия» на строке аккаунта выше (мастер «Добавить сессию») даёт точную
+              команду под конкретный env/email. Ниже — общая инструкция для быстрого ознакомления.
+            </p>
             <p>
               Некоторые сценарии требуют входа через соцпровайдера (например, Яндекс), который нельзя пройти
               программно паролем. Для них — разовый ручной вход прямо на машине разработчика:
@@ -500,8 +846,9 @@ function ManualLoginGuide(): JSX.Element {
 }
 
 /**
- * Раздел «Аккаунты»: vault-аккаунты для запуска под входом, сохранённые
- * Playwright-сессии и инструкция по разовому ручному входу (соцпровайдеры).
+ * Раздел «Аккаунты»: vault-аккаунты для запуска под входом (с папками и
+ * расширенными метаданными), сохранённые Playwright-сессии (с пробингом
+ * живости и мастером добавления) и инструкция по разовому ручному входу.
  */
 export function AccountsSection(): JSX.Element {
   return (
