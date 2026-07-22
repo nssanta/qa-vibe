@@ -27,7 +27,17 @@ export interface SelectOption {
 /** Вычисленная позиция раскрытого списка (fixed, в координатах вьюпорта). */
 interface MenuPos {
   left: number;
+  /** Минимальная ширина списка — не уже триггера. */
   width: number;
+  /**
+   * Максимальная ширина списка — сам список раскрывается ПО КОНТЕНТУ
+   * (см. `.ui-select__menu { width: max-content }`) между `width` и этим
+   * пределом, чтобы длинные подписи опций не резались эллипсисом (баг:
+   * «Пароль (AP…», «OAuth (соц…»). Ограничен и разумным максимумом, и
+   * границей вьюпорта (список анкерится левым краем к триггеру и не должен
+   * вылезать за правый край экрана).
+   */
+  maxWidth: number;
   /** Раскрытие вверх (не хватило места снизу). */
   up: boolean;
   /** Верхняя граница (для раскрытия вниз). */
@@ -99,9 +109,15 @@ export function Select({
         placement === "auto"
           ? spaceBelow < 260 && spaceAbove > spaceBelow
           : placement === "up";
+      // Список раскрывается ПО КОНТЕНТУ (не уже триггера, но и не обрезает
+      // длинные подписи опций эллипсисом) — верхний предел: разумный максимум
+      // (480px) И граница вьюпорта справа от левого края триггера (список
+      // анкерится левым краем и не должен вылезать за экран).
+      const maxWidth = Math.max(r.width, Math.min(480, window.innerWidth - r.left - margin));
       setPos({
         left: r.left,
         width: r.width,
+        maxWidth,
         up,
         ...(up
           ? { bottom: window.innerHeight - r.top + gap }
@@ -192,7 +208,13 @@ export function Select({
             style={{
               position: "fixed",
               left: `${pos.left}px`,
-              width: `${pos.width}px`,
+              // Не фиксированная ширина — минимум (не уже триггера) и максимум
+              // (разумный предел + граница вьюпорта), а сама ширина — по
+              // контенту (см. `.ui-select__menu { width: max-content }` в
+              // styles.css). Раньше жёсткая `width: pos.width` резала длинные
+              // подписи опций эллипсисом — эту жёсткость убрали.
+              minWidth: `${pos.width}px`,
+              maxWidth: `${pos.maxWidth}px`,
               ...(pos.up
                 ? { bottom: `${pos.bottom ?? 0}px` }
                 : { top: `${pos.top ?? 0}px` }),

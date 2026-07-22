@@ -169,116 +169,130 @@ function AccountForm({
 
   return (
     <form className="run-form acc-form" data-augmented-ui="tl-clip br-clip border" onSubmit={(e) => void submit(e)}>
-      {isEdit ? (
-        <div className="acc-form__identity">
-          <span className="chip chip--muted">{initial.env}</span>
-          <span className="chip chip--muted">{initial.role}</span>
-          <strong>{initial.email}</strong>
-        </div>
-      ) : (
-        <>
-          <label>
-            Окружение
-            <Select value={env} onChange={setEnv} options={ENV_OPTIONS} ariaLabel="Окружение" />
-          </label>
-          <label>
-            Роль
-            <Select
-              value={role}
-              onChange={(v) => setRole(v as VaultRole)}
-              options={ROLE_OPTIONS}
-              ariaLabel="Роль"
-            />
-          </label>
-          <label>
-            Email
-            <input
-              type="text"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="qa@example.com"
-              required
-            />
-          </label>
-        </>
-      )}
-      <label>
-        Пароль
-        <input
-          type="password"
-          value={secret}
-          onChange={(e) => setSecret(e.target.value)}
-          placeholder={isEdit ? "оставь пустым — не менять" : "опционально"}
-        />
-      </label>
-      <label className="acc-form__note">
-        Заметка
-        <input
-          type="text"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="например: для регресса"
-        />
-      </label>
+      <fieldset className="acc-form__section">
+        <legend className="acc-form__legend">Кто</legend>
+        {isEdit ? (
+          <div className="acc-form__identity">
+            <span className="chip chip--muted">{initial.env}</span>
+            <span className="chip chip--muted">{initial.role}</span>
+            <strong>{initial.email}</strong>
+          </div>
+        ) : (
+          <>
+            <label>
+              Окружение
+              <Select value={env} onChange={setEnv} options={ENV_OPTIONS} ariaLabel="Окружение" />
+            </label>
+            <label>
+              Роль
+              <Select
+                value={role}
+                onChange={(v) => setRole(v as VaultRole)}
+                options={ROLE_OPTIONS}
+                ariaLabel="Роль"
+              />
+            </label>
+            <label>
+              Email аккаунта
+              <input
+                type="text"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="qa@example.com"
+                required
+              />
+            </label>
+          </>
+        )}
+      </fieldset>
 
-      <label>
-        Метка
-        <input
-          type="text"
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          placeholder="например: Яндекс-аккаунт QA #3"
-        />
-      </label>
-      <label>
-        Сервис
-        <input
-          type="text"
-          value={service}
-          onChange={(e) => setService(e.target.value)}
-          placeholder="maracuya-web"
-        />
-      </label>
-      <label>
-        Тариф
-        <Select
-          value={plan}
-          onChange={(v) => setPlan(v as VaultPlan | "")}
-          options={PLAN_SELECT_OPTIONS}
-          ariaLabel="Тариф"
-        />
-      </label>
-      <label>
-        Метод входа
-        <Select
-          value={authMethod}
-          onChange={(v) => setAuthMethod(v as VaultAuthMethod | "")}
-          options={AUTH_METHOD_SELECT_OPTIONS}
-          ariaLabel="Метод входа"
-        />
-      </label>
-      {authMethod === "oauth" && (
+      <fieldset className="acc-form__section">
+        <legend className="acc-form__legend">Доступ</legend>
         <label>
-          OAuth-провайдер
-          <Select
-            value={oauthProvider}
-            onChange={(v) => setOauthProvider(v as VaultOAuthProvider | "")}
-            options={OAUTH_PROVIDER_SELECT_OPTIONS}
-            ariaLabel="OAuth-провайдер"
+          Пароль
+          <input
+            type="password"
+            value={secret}
+            onChange={(e) => setSecret(e.target.value)}
+            placeholder={isEdit ? "оставь пустым — не менять" : "опционально"}
           />
         </label>
-      )}
-      <label>
-        Папка
-        <Select value={groupId} onChange={setGroupId} options={groupOptions} ariaLabel="Папка" />
-      </label>
-      <div className="acc-form__switch">
-        <Switch
-          checked={status === "active"}
-          onChange={(next) => setStatus(next ? "active" : "disabled")}
-          label="Аккаунт активен"
-        />
-      </div>
+        <label>
+          Метод входа
+          <Select
+            value={authMethod}
+            onChange={(v) => setAuthMethod(v as VaultAuthMethod | "")}
+            options={AUTH_METHOD_SELECT_OPTIONS}
+            ariaLabel="Метод входа"
+          />
+        </label>
+        {authMethod === "oauth" && (
+          <label>
+            OAuth-провайдер
+            <Select
+              value={oauthProvider}
+              onChange={(v) => setOauthProvider(v as VaultOAuthProvider | "")}
+              options={OAUTH_PROVIDER_SELECT_OPTIONS}
+              ariaLabel="OAuth-провайдер"
+            />
+          </label>
+        )}
+      </fieldset>
+
+      <fieldset className="acc-form__section">
+        <legend className="acc-form__legend">Организация и метаданные</legend>
+        <label>
+          Название/метка
+          <input
+            type="text"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="например: Яндекс-аккаунт QA #3"
+          />
+        </label>
+        <label>
+          Сервис
+          <input
+            type="text"
+            value={service}
+            onChange={(e) => setService(e.target.value)}
+            placeholder="maracuya-web"
+          />
+        </label>
+        <label>
+          Тариф
+          <Select
+            value={plan}
+            onChange={(v) => setPlan(v as VaultPlan | "")}
+            options={PLAN_SELECT_OPTIONS}
+            ariaLabel="Тариф"
+          />
+        </label>
+        <label>
+          Папка
+          <Select value={groupId} onChange={setGroupId} options={groupOptions} ariaLabel="Папка" />
+        </label>
+      </fieldset>
+
+      <fieldset className="acc-form__section acc-form__section--tail">
+        <legend className="acc-form__legend">Прочее</legend>
+        <label className="acc-form__note">
+          Заметка
+          <input
+            type="text"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="например: для регресса"
+          />
+        </label>
+        <div className="acc-form__switch">
+          <Switch
+            checked={status === "active"}
+            onChange={(next) => setStatus(next ? "active" : "disabled")}
+            label="Аккаунт активен"
+          />
+        </div>
+      </fieldset>
 
       <div className="actions">
         <button type="submit" disabled={!canSave || saving}>
@@ -322,10 +336,12 @@ function AccountMiniCard({
           <span className="chip chip--muted">{account.service}</span>
         )}
       </div>
-      {account.authMethod !== undefined && (
+      {account.authMethod !== undefined ? (
         <span className="hint">{AUTH_METHOD_LABELS[account.authMethod] ?? account.authMethod}</span>
+      ) : (
+        <span className="hint">способ входа не указан</span>
       )}
-      <div className="acc-row-actions">
+      <div className="acc-row-actions acc-mini-card__actions">
         <button type="button" className="btn-sm" disabled={busy} onClick={onEdit}>
           Изменить
         </button>
@@ -574,9 +590,135 @@ function AccountsBlock(): JSX.Element {
   );
 }
 
-/** Блок «Сессии»: сохранённые Playwright-сессии + проверка живости/инвалидация/удаление. */
+/**
+ * Одна карточка сессии — вместо строки в голой широкой таблице. Email —
+ * крупно и заметно; env/роль/имя сессии — чипами рядом; метод/сервис/домены —
+ * чипами во втором ряду (пустые значения — тихой приглушённой подписью, а не
+ * голым «—»); даты — компактной сгруппированной строкой снизу; действия —
+ * отдельной группой кнопок под тонким разделителем.
+ */
+function SessionCard({
+  session: s,
+  invalidating,
+  deleting,
+  probing,
+  onProbe,
+  onInvalidate,
+  onDelete,
+}: {
+  session: VaultSession;
+  invalidating: boolean;
+  deleting: boolean;
+  probing: boolean;
+  onProbe: () => void;
+  onInvalidate: () => void;
+  onDelete: () => void;
+}): JSX.Element {
+  const isInvalid = s.invalid === true;
+  const sessionName = s.name !== undefined && s.name !== "" ? s.name : "основная";
+
+  return (
+    <div className={`sess-card ${isInvalid ? "sess-card--invalid" : ""}`}>
+      <div className="sess-card__main">
+        <div className="sess-card__identity">
+          <strong className="sess-card__email">{s.email}</strong>
+          <div className="chip-row">
+            <span className="chip chip--muted">{s.env}</span>
+            <span className="chip chip--muted">{s.role}</span>
+            <span className="chip">{sessionName}</span>
+            {s.label !== undefined && s.label !== "" && <span className="hint">· {s.label}</span>}
+          </div>
+        </div>
+        <SessionStatusPill invalid={isInvalid} />
+      </div>
+
+      <div className="sess-card__meta">
+        <div className="sess-card__meta-item">
+          <span className="sess-card__meta-k">способ</span>
+          {s.authMethod !== undefined ? (
+            <span className="chip">{AUTH_METHOD_LABELS[s.authMethod] ?? s.authMethod}</span>
+          ) : (
+            <span className="hint">способ не указан</span>
+          )}
+        </div>
+        <div className="sess-card__meta-item">
+          <span className="sess-card__meta-k">сервис</span>
+          {s.service !== undefined && s.service !== "" ? (
+            <span className="chip chip--muted">{s.service}</span>
+          ) : (
+            <span className="hint">не указан</span>
+          )}
+        </div>
+        <div className="sess-card__meta-item sess-card__meta-item--wide">
+          <span className="sess-card__meta-k">домены</span>
+          {s.domains !== undefined && s.domains.length > 0 ? (
+            <div className="chip-row">
+              {s.domains.map((d) => (
+                <span className="chip chip--muted" key={d}>
+                  {d}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <span className="hint">не определены</span>
+          )}
+        </div>
+      </div>
+
+      <div className="sess-card__dates">
+        <span className="sess-card__date">
+          <span className="hint">создана</span> {formatDateTime(s.createdAt)}
+        </span>
+        <span className="sess-card__date">
+          <span className="hint">истекает</span>{" "}
+          {s.expiresAt !== undefined ? formatDateTime(s.expiresAt) : <span className="hint">неизвестно</span>}
+        </span>
+        <span className="sess-card__date">
+          <span className="hint">посл. ок</span>{" "}
+          {s.lastOkAt !== undefined ? formatDateTime(s.lastOkAt) : <span className="hint">ещё не было</span>}
+        </span>
+        <span className="sess-card__date">
+          <span className="hint">проверено</span>{" "}
+          {s.lastProbeAt !== undefined ? formatDateTime(s.lastProbeAt) : <span className="hint">никогда</span>}
+        </span>
+      </div>
+
+      <div className="acc-row-actions sess-card__actions">
+        <button
+          type="button"
+          className="btn-sm"
+          disabled={probing}
+          onClick={onProbe}
+          title="Проверить живость сессии прямо сейчас"
+        >
+          {probing ? "проверяю…" : "Проверить"}
+        </button>
+        <button
+          type="button"
+          className="btn-sm"
+          disabled={invalidating || isInvalid}
+          onClick={onInvalidate}
+          title={isInvalid ? "Сессия уже помечена протухшей" : "Пометить протухшей"}
+        >
+          {invalidating ? "…" : "Пометить протухшей"}
+        </button>
+        <button type="button" className="btn-sm btn-sm--danger" disabled={deleting} onClick={onDelete}>
+          {deleting ? "…" : "Удалить"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Блок «Сессии»: сохранённые Playwright-сессии + проверка живости/инвалидация/удаление.
+ * Плюс кнопка «+ Добавить сессию» прямо в шапке — standalone-запуск мастера
+ * (см. AddSessionWizard), нужна, когда до карточки аккаунта не добраться (в
+ * т.ч. когда аккаунтов ещё нет вовсе — раньше это был тупик).
+ */
 function SessionsBlock(): JSX.Element {
   const sessionsQuery = useFetch((signal) => listSessions(signal), { intervalMs: 15000 });
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [invalidatingIds, setInvalidatingIds] = useState<Set<string>>(new Set());
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
   const [probingIds, setProbingIds] = useState<Set<string>>(new Set());
@@ -660,7 +802,19 @@ function SessionsBlock(): JSX.Element {
     <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
       <div className="panel-block__header">
         <h2>Сессии</h2>
-        <LiveDot updatedAt={sessionsQuery.updatedAt} intervalMs={15000} stalled={sessionsQuery.error !== null} />
+        <div className="panel-block__header-actions">
+          <LiveDot updatedAt={sessionsQuery.updatedAt} intervalMs={15000} stalled={sessionsQuery.error !== null} />
+          {!wizardOpen && (
+            <button
+              type="button"
+              className="btn-sm"
+              onClick={() => setWizardOpen(true)}
+              title="Открыть мастер добавления сессии — сам предложит выбрать или ввести аккаунт"
+            >
+              ＋ Добавить сессию
+            </button>
+          )}
+        </div>
       </div>
 
       <p className="help-lead">
@@ -676,120 +830,34 @@ function SessionsBlock(): JSX.Element {
         <div className="empty-state">
           <div className="empty-state__title">▸ Сессий пока нет</div>
           <div className="empty-state__hint">
-            Появятся после захвата входа — жми «+ Сессия» на строке аккаунта выше (мастер подскажет способ) или см.
-            общую инструкцию ниже.
+            Появятся после захвата входа — жми «+ Сессия» на строке аккаунта выше (мастер подскажет способ), «＋
+            Добавить сессию» в шапке этого блока (если аккаунтов ещё нет вовсе), или см. общую инструкцию ниже.
           </div>
         </div>
       )}
 
       {sessions.length > 0 && (
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Env</th>
-                <th>Роль</th>
-                <th>Сессия</th>
-                <th>Метод</th>
-                <th>Сервис</th>
-                <th>Домены</th>
-                <th>Создана</th>
-                <th>Истекает</th>
-                <th>Посл. ОК</th>
-                <th>Проверено</th>
-                <th>Статус</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((s) => {
-                const invalidating = invalidatingIds.has(s.id);
-                const deleting = deletingIds.has(s.id);
-                const probing = probingIds.has(s.id);
-                const isInvalid = s.invalid === true;
-                const hasNameOrLabel =
-                  (s.name !== undefined && s.name !== "") || (s.label !== undefined && s.label !== "");
-                return (
-                  <tr key={s.id} className={isInvalid ? "table__row--danger" : undefined}>
-                    <td>{s.env}</td>
-                    <td>{s.role}</td>
-                    <td>
-                      <div>{s.email}</div>
-                      {hasNameOrLabel && (
-                        <div className="hint">
-                          {s.name !== undefined && s.name !== "" ? s.name : "основная"}
-                          {s.label !== undefined && s.label !== "" ? ` · ${s.label}` : ""}
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      {s.authMethod !== undefined ? (
-                        AUTH_METHOD_LABELS[s.authMethod] ?? s.authMethod
-                      ) : (
-                        <span className="hint">—</span>
-                      )}
-                    </td>
-                    <td>
-                      {s.service !== undefined && s.service !== "" ? s.service : <span className="hint">—</span>}
-                    </td>
-                    <td>
-                      {s.domains !== undefined && s.domains.length > 0 ? (
-                        <div className="chip-row">
-                          {s.domains.map((d) => (
-                            <span className="chip chip--muted" key={d}>
-                              {d}
-                            </span>
-                          ))}
-                        </div>
-                      ) : (
-                        <span className="hint">—</span>
-                      )}
-                    </td>
-                    <td>{formatDateTime(s.createdAt)}</td>
-                    <td>{s.expiresAt !== undefined ? formatDateTime(s.expiresAt) : <span className="hint">—</span>}</td>
-                    <td>{s.lastOkAt !== undefined ? formatDateTime(s.lastOkAt) : <span className="hint">—</span>}</td>
-                    <td>
-                      {s.lastProbeAt !== undefined ? formatDateTime(s.lastProbeAt) : <span className="hint">—</span>}
-                    </td>
-                    <td>
-                      <SessionStatusPill invalid={isInvalid} />
-                    </td>
-                    <td>
-                      <div className="acc-row-actions">
-                        <button
-                          type="button"
-                          className="btn-sm"
-                          disabled={probing}
-                          onClick={() => void onProbe(s)}
-                          title="Проверить живость сессии прямо сейчас"
-                        >
-                          {probing ? "проверяю…" : "Проверить"}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm"
-                          disabled={invalidating || isInvalid}
-                          onClick={() => void onInvalidate(s)}
-                          title={isInvalid ? "Сессия уже помечена протухшей" : "Пометить протухшей"}
-                        >
-                          {invalidating ? "…" : "Пометить протухшей"}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm btn-sm--danger"
-                          disabled={deleting}
-                          onClick={() => void onDelete(s)}
-                        >
-                          {deleting ? "…" : "Удалить"}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="sess-list">
+          {sessions.map((s) => (
+            <SessionCard
+              key={s.id}
+              session={s}
+              invalidating={invalidatingIds.has(s.id)}
+              deleting={deletingIds.has(s.id)}
+              probing={probingIds.has(s.id)}
+              onProbe={() => void onProbe(s)}
+              onInvalidate={() => void onInvalidate(s)}
+              onDelete={() => void onDelete(s)}
+            />
+          ))}
         </div>
+      )}
+
+      {wizardOpen && (
+        <AddSessionWizard
+          onClose={() => setWizardOpen(false)}
+          onCreated={() => emitGlobalRefresh()}
+        />
       )}
     </section>
   );

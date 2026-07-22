@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import {
   createSchedule,
   describeCron,
+  formatNextRunAt,
+  nextRunAfter,
   updateSchedule,
   type Schedule,
   type ScheduleInput,
@@ -56,6 +58,10 @@ export function ScheduleForm({
   const nameValid = name.trim() !== "";
   const cronValid = cron.trim() !== "";
 
+  // Ближайший момент срабатывания — считаем только для типовых схем (см.
+  // nextRunAfter в api/schedules.ts); для экзотики честно ничего не показываем.
+  const nextRun = useMemo(() => (cronValid ? nextRunAfter(cron) : null), [cron, cronValid]);
+
   const onSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
     if (!nameValid || !cronValid) return;
@@ -92,78 +98,92 @@ export function ScheduleForm({
 
   return (
     <form className="run-form schedule-form" onSubmit={(e) => void onSubmit(e)}>
-      <label>
-        Имя расписания
-        <input
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="например, ежедневная приёмка"
-          required
-        />
-      </label>
-
-      <label>
-        Набор (suite)
-        <Select
-          value={suite}
-          onChange={setSuite}
-          options={SUITE_PRESETS.map((s) => ({ value: s.id, label: `${s.title} (${s.id})` }))}
-          ariaLabel="Набор для автопрогона"
-        />
-      </label>
-
-      <label>
-        Env
-        <Select
-          value={env}
-          onChange={setEnv}
-          options={KNOWN_ENVS.map((s) => ({ value: s, label: ENV_LABELS[s] ?? s }))}
-          ariaLabel="Окружение"
-        />
-      </label>
-
-      <label>
-        Webhook (необязательно)
-        <input
-          type="text"
-          value={webhookUrl}
-          onChange={(e) => setWebhookUrl(e.target.value)}
-          placeholder="https://…, уведомит после прогона"
-        />
-      </label>
-
-      <div className="schedule-form__enabled">
-        <Switch checked={enabled} onChange={setEnabled} label="Включено" />
-      </div>
-
-      <div className="schedule-form__cron">
-        <label>
-          Cron-выражение
+      <fieldset className="schedule-form__section">
+        <legend className="schedule-form__legend">Основное</legend>
+        <label className="schedule-form__name">
+          Имя расписания
           <input
             type="text"
-            value={cron}
-            onChange={(e) => setCron(e.target.value)}
-            placeholder="0 6 * * *"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="например, ежедневная приёмка"
             required
           />
         </label>
-        <div className="chip-row chip-row--toggle">
-          {CRON_PRESETS.map((p) => (
-            <button
-              type="button"
-              key={p.cron}
-              className={`chip chip--toggle ${cron === p.cron ? "chip--selected" : ""}`}
-              onClick={() => setCron(p.cron)}
-            >
-              {p.label}
-            </button>
-          ))}
+      </fieldset>
+
+      <fieldset className="schedule-form__section">
+        <legend className="schedule-form__legend">Что и где</legend>
+        <label>
+          Набор сценариев
+          <Select
+            value={suite}
+            onChange={setSuite}
+            options={SUITE_PRESETS.map((s) => ({ value: s.id, label: `${s.title} (${s.id})` }))}
+            ariaLabel="Набор для автопрогона"
+          />
+        </label>
+        <label>
+          Окружение
+          <Select
+            value={env}
+            onChange={setEnv}
+            options={KNOWN_ENVS.map((s) => ({ value: s, label: ENV_LABELS[s] ?? s }))}
+            ariaLabel="Окружение"
+          />
+        </label>
+      </fieldset>
+
+      <fieldset className="schedule-form__section">
+        <legend className="schedule-form__legend">Когда</legend>
+        <div className="schedule-form__cron">
+          <label>
+            Cron-выражение
+            <input
+              type="text"
+              value={cron}
+              onChange={(e) => setCron(e.target.value)}
+              placeholder="0 6 * * *"
+              required
+            />
+          </label>
+          <div className="chip-row chip-row--toggle">
+            {CRON_PRESETS.map((p) => (
+              <button
+                type="button"
+                key={p.cron}
+                className={`chip chip--toggle ${cron === p.cron ? "chip--selected" : ""}`}
+                title={p.cron}
+                onClick={() => setCron(p.cron)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <span className="schedule-form__preview hint">
+            {cronValid ? `▸ ${describeCron(cron)}` : "введите cron-выражение"}
+          </span>
+          {cronValid && nextRun !== null && (
+            <span className="schedule-form__next-run">Ближайший запуск: {formatNextRunAt(nextRun)}</span>
+          )}
         </div>
-        <span className="schedule-form__preview hint">
-          {cronValid ? `▸ ${describeCron(cron)}` : "введите cron-выражение"}
-        </span>
-      </div>
+      </fieldset>
+
+      <fieldset className="schedule-form__section">
+        <legend className="schedule-form__legend">Дополнительно</legend>
+        <label>
+          Webhook (необязательно)
+          <input
+            type="text"
+            value={webhookUrl}
+            onChange={(e) => setWebhookUrl(e.target.value)}
+            placeholder="https://…, уведомит после прогона"
+          />
+        </label>
+        <div className="schedule-form__enabled">
+          <Switch checked={enabled} onChange={setEnabled} label="Включено" />
+        </div>
+      </fieldset>
 
       <div className="schedule-form__actions">
         <button type="submit" disabled={submitting || !nameValid || !cronValid}>

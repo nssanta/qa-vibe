@@ -215,3 +215,128 @@ export function describeCron(cronRaw: string): string {
 
   return `нестандартное выражение «${cron}» — сработает по стандартным правилам cron`;
 }
+
+// ── Ближайший следующий запуск ───────────────────────────────────────────────
+//
+// Считаем ТОЛЬКО для тех же типовых схем, что уже распознаёт describeCron
+// выше (интервал минут/часов, ежедневно, по дням недели, ежемесячно) — те же
+// парсеры полей (stepOf/numOf/parseDowField), просто вместо строки описания
+// вычисляем конкретный Date. Для нераспознанной комбинации (шаги вида */7,
+// конкретные месяцы и т.п.) — честно возвращаем null, не гадаем: UI просто не
+// показывает подсказку «ближайший запуск», без внешних cron-библиотек.
+
+/** Клонировать дату и выставить часы:минуты (секунды/мс — в ноль). */
+function atTime(base: Date, hour: number, minute: number): Date {
+  const d = new Date(base);
+  d.setHours(hour, minute, 0, 0);
+  return d;
+}
+
+/**
+ * Приблизительный следующий момент срабатывания cron-выражения — СТРОГО
+ * после `from`. Возвращает null, если схема выражения не входит в набор,
+ * который распознаёт describeCron (см. пояснение блока выше).
+ *
+ * @param cronRaw Cron-выражение (5 полей).
+ * @param from Момент отсчёта (по умолчанию — сейчас); параметр — ради тестируемости.
+ */
+export function nextRunAfter(cronRaw: string, from: Date = new Date()): Date | null {
+  const cron = cronRaw.trim();
+  const fields = cron.split(/\s+/);
+  if (fields.length !== 5) return null;
+  const min = fields[0]!;
+  const hour = fields[1]!;
+  const dom = fields[2]!;
+  const month = fields[3]!;
+  const dow = fields[4]!;
+
+  if (dom === "*" && month === "*") {
+    const minStep = stepOf(min);
+    const hourStep = stepOf(hour);
+    const minNum = numOf(min);
+    const hourNum = numOf(hour);
+
+    // Каждые N минут (в пределах часа: :00, :N, :2N, …).
+    if (minStep !== null && hour === "*" && dow === "*") {
+      const next = new Date(from);
+      next.setSeconds(0, 0);
+      const slot = Math.floor(next.getMinutes() / minStep) * minStep + minStep;
+      if (slot <= 59) {
+        next.setMinutes(slot);
+      } else {
+        next.setHours(next.getHours() + 1, 0, 0, 0);
+      }
+      return next;
+    }
+
+    // Каждый час, в :MM.
+    if (minNum !== null && hour === "*" && dow === "*") {
+      let next = atTime(from, from.getHours(), minNum);
+      if (next <= from) next = new Date(next.getTime() + 3_600_000);
+      return next;
+    }
+
+    // Каждые N часов (в :MM каждого раза) — слоты часов кратны hourStep от 00:00.
+    if (minNum !== null && hourStep !== null && dow === "*") {
+      for (let dayOffset = 0; dayOffset <= 1; dayOffset++) {
+        const dayStart = new Date(from);
+        dayStart.setDate(dayStart.getDate() + dayOffset);
+        dayStart.setHours(0, 0, 0, 0);
+        for (let h = 0; h < 24; h += hourStep) {
+          const candidate = atTime(dayStart, h, minNum);
+          if (candidate > from) return candidate;
+        }
+      }
+      return null;
+    }
+
+    // Ежедневно / по конкретным дням недели, в HH:MM.
+    if (minNum !== null && hourNum !== null) {
+      if (dow === "*") {
+        const next = atTime(from, hourNum, minNum);
+        return next > from ? next : atTime(new Date(from.getFullYear(), from.getMonth(), from.getDate() + 1), hourNum, minNum);
+      }
+      const days = parseDowField(dow);
+      if (days !== null && days.length > 0) {
+        for (let add = 0; add <= 7; add++) {
+          const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + add);
+          if (!days.includes(day.getDay())) continue;
+          const candidate = atTime(day, hourNum, minNum);
+          if (candidate > from) return candidate;
+        }
+      }
+      return null;
+    }
+  }
+
+  // Ежемесячно: конкретный день месяца, в HH:MM.
+  if (month === "*" && dow === "*") {
+    const domNum = numOf(dom);
+    const minNum = numOf(min);
+    const hourNum = numOf(hour);
+    if (domNum !== null && minNum !== null && hourNum !== null) {
+      for (let addMonth = 0; addMonth <= 12; addMonth++) {
+        const expectedMonth = (from.getMonth() + addMonth) % 12;
+        const candidate = new Date(from.getFullYear(), from.getMonth() + addMonth, domNum, hourNum, minNum, 0, 0);
+        // Защита от переполнения месяца (напр. 31-е число в феврале — такого
+        // дня не существует, JS молча перекатит дату в следующий месяц) —
+        // считаем совпадением, только если месяц не «уехал».
+        if (candidate.getMonth() !== expectedMonth) continue;
+        if (candidate > from) return candidate;
+      }
+      return null;
+    }
+  }
+
+  return null;
+}
+
+/** Компактно отформатировать «ближайший запуск» (без секунд — эта точность не нужна). */
+export function formatNextRunAt(d: Date): string {
+  return d.toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}

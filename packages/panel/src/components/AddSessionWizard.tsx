@@ -2,11 +2,17 @@ import { useState } from "react";
 import {
   AUTH_METHOD_OPTIONS,
   OAUTH_PROVIDER_OPTIONS,
+  ROLE_OPTIONS,
+  accountKey,
   createSession,
+  listAccounts,
   type VaultAccount,
   type VaultAuthMethod,
+  type VaultRole,
 } from "../api/accounts";
-import { targetHost } from "../constants";
+import { ENV_LABELS, KNOWN_ENVS, targetHost } from "../constants";
+import { useFetch } from "../hooks";
+import { Select } from "./Select";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
 
 /**
@@ -19,7 +25,23 @@ import { pushErrorToast, pushSuccessToast } from "./Toast";
  *    копируемая команда локального e2e (захват идёт ТАМ, не из браузера
  *    панели — см. `packages/e2e/src/auth/captureSession.ts` и
  *    `src/global-setup.ts`, откуда взяты точные имена env-переменных).
+ *
+ * Плюс необязательный ШАГ 0 (см. `AccountPickStage` ниже) — когда мастер
+ * запущен НЕ с карточки конкретного аккаунта (`account` не передан), а
+ * standalone из шапки блока «Сессии» (в т.ч. когда аккаунтов ещё нет вовсе).
  */
+
+/**
+ * Аккаунт-цель мастера: либо реальный `VaultAccount` из vault (с карточки),
+ * либо вручную введённые `env`/`role`/`email` (standalone-запуск, когда
+ * подходящего аккаунта в vault может ещё не быть). Остальные метаданные
+ * (service/plan/label/oauthProvider/...) в ручном случае просто отсутствуют —
+ * весь код мастера ниже уже трактует их как опциональные (`??`/проверки на
+ * `undefined`), так что более узкий `VaultAccount` подставляется сюда без
+ * проблем.
+ */
+type WizardAccount = Pick<VaultAccount, "env" | "role" | "email"> &
+  Partial<Omit<VaultAccount, "env" | "role" | "email">>;
 
 /**
  * Домен cookie сессии по умолчанию для окружения аккаунта — из `TARGET_HOST`
@@ -41,7 +63,7 @@ function defaultCookieDomain(env: string): string {
  * читающий эти переменные: `resolveEmail`/`resolvePassword`/`isHeaded`/
  * `E2E_CAPTURE_ROLE`).
  */
-function captureCmd(account: VaultAccount, opts: { headed: boolean; withPasswordPlaceholder?: boolean }): string {
+function captureCmd(account: WizardAccount, opts: { headed: boolean; withPasswordPlaceholder?: boolean }): string {
   const parts = [
     `QA_ENV=${account.env}`,
     ...(opts.headed ? ["E2E_CAPTURE_HEADED=1"] : []),
@@ -109,12 +131,17 @@ function TokenCaptureForm({
   onClose,
   onCreated,
 }: {
-  account: VaultAccount;
+  account: WizardAccount;
   method: "paste-token" | "admin-token";
   onClose: () => void;
   onCreated: () => void;
 }): JSX.Element {
   const [mode, setMode] = useState<"cookie" | "json">("cookie");
+  // Имя сессионной куки — РЕАЛЬНОЕ имя `maracuya_chat_session` (сверено в vault
+  // с настоящей сохранённой dev-сессией: рядом там же куки _ym_*, yandex.ru).
+  // Раньше было захардкожено неверное `maracuya_session` — вынесли полем,
+  // чтобы редактировать под конкретный стенд, если имя когда-то сменится.
+  const [cookieName, setCookieName] = useState("maracuya_chat_session");
   const [cookieValue, setCookieValue] = useState("");
   const [domain, setDomain] = useState(() => defaultCookieDomain(account.env));
   const [jsonText, setJsonText] = useState("");
@@ -126,7 +153,10 @@ function TokenCaptureForm({
   const [error, setError] = useState<string | null>(null);
 
   const canSave =
-    !saving && (mode === "cookie" ? cookieValue.trim() !== "" && domain.trim() !== "" : jsonText.trim() !== "");
+    !saving &&
+    (mode === "cookie"
+      ? cookieName.trim() !== "" && cookieValue.trim() !== "" && domain.trim() !== ""
+      : jsonText.trim() !== "");
 
   const submit = async (): Promise<void> => {
     if (!canSave) return;
@@ -141,7 +171,7 @@ function TokenCaptureForm({
         storageState = {
           cookies: [
             {
-              name: "maracuya_session",
+              name: cookieName.trim(),
               value: cookieValue.trim(),
               domain: dom,
               path: "/",
@@ -201,7 +231,16 @@ function TokenCaptureForm({
       {mode === "cookie" ? (
         <>
           <label>
-            Значение cookie «maracuya_session»
+            Имя куки сессии
+            <input
+              type="text"
+              value={cookieName}
+              onChange={(e) => setCookieName(e.target.value)}
+              placeholder="maracuya_chat_session"
+            />
+          </label>
+          <label>
+            Значение куки «{cookieName.trim() !== "" ? cookieName.trim() : "…"}»
             <input
               type="text"
               value={cookieValue}
@@ -283,7 +322,7 @@ function TokenCaptureForm({
 
 // ── Шаг 2: инструкционные карточки (захват — ЛОКАЛЬНЫМ e2e) ────────────────
 
-function PasswordInstruction({ account }: { account: VaultAccount }): JSX.Element {
+function PasswordInstruction({ account }: { account: WizardAccount }): JSX.Element {
   const cmd = captureCmd(account, { headed: false, withPasswordPlaceholder: true });
   return (
     <div className="acc-wizard-stage">
@@ -305,7 +344,7 @@ function PasswordInstruction({ account }: { account: VaultAccount }): JSX.Elemen
   );
 }
 
-function OtpInstruction({ account }: { account: VaultAccount }): JSX.Element {
+function OtpInstruction({ account }: { account: WizardAccount }): JSX.Element {
   const cmd = captureCmd(account, { headed: true });
   return (
     <div className="acc-wizard-stage">
@@ -324,7 +363,7 @@ function OtpInstruction({ account }: { account: VaultAccount }): JSX.Element {
   );
 }
 
-function OauthInstruction({ account }: { account: VaultAccount }): JSX.Element {
+function OauthInstruction({ account }: { account: WizardAccount }): JSX.Element {
   const cmd = captureCmd(account, { headed: true });
   const providerLabel =
     account.oauthProvider !== undefined
@@ -350,7 +389,7 @@ function OauthInstruction({ account }: { account: VaultAccount }): JSX.Element {
   );
 }
 
-function TierSeedInstruction({ account }: { account: VaultAccount }): JSX.Element {
+function TierSeedInstruction({ account }: { account: WizardAccount }): JSX.Element {
   const plan = account.plan ?? "free";
   const seedEmail = `qa-tier-${plan}@maracuya.dev`;
   const seedCmd = `QA_ENV=${account.env} npm run test --workspace @qa/e2e -- --project=web-${plan}`;
@@ -401,26 +440,170 @@ function GuestInstruction({ onClose }: { onClose: () => void }): JSX.Element {
   );
 }
 
+// ── Шаг 0 (опционально): выбор/ввод аккаунта для standalone-запуска ────────
+
+/** Опции окружения для select шага 0 (тот же список, что и в форме аккаунта — см. AccountsSection). */
+const WIZARD_ENV_OPTIONS = KNOWN_ENVS.map((env) => ({ value: env, label: ENV_LABELS[env] ?? env }));
+
+/**
+ * Шаг 0 мастера при standalone-запуске (кнопка «+ Добавить сессию» в шапке
+ * блока «Сессии», без готового аккаунта): выбрать существующий аккаунт из
+ * vault ИЛИ ввести env/роль/email вручную — на случай, когда аккаунтов в
+ * vault ещё нет вовсе (владелец иначе не может создать первую сессию).
+ */
+function AccountPickStage({
+  onPick,
+  onClose,
+}: {
+  onPick: (a: WizardAccount) => void;
+  onClose: () => void;
+}): JSX.Element {
+  const accountsQuery = useFetch((signal) => listAccounts(signal));
+  const accounts = accountsQuery.data?.accounts ?? [];
+
+  const [mode, setMode] = useState<"existing" | "manual">(accounts.length > 0 ? "existing" : "manual");
+  const [selectedKey, setSelectedKey] = useState("");
+  const [env, setEnv] = useState<string>(WIZARD_ENV_OPTIONS[0]?.value ?? "dev");
+  const [role, setRole] = useState<VaultRole>("user");
+  const [email, setEmail] = useState("");
+
+  const canContinue = mode === "existing" ? selectedKey !== "" : env.trim() !== "" && email.trim() !== "";
+
+  const submit = (): void => {
+    if (mode === "existing") {
+      const found = accounts.find((a) => accountKey(a) === selectedKey);
+      if (found !== undefined) onPick(found);
+      return;
+    }
+    onPick({ env: env.trim(), role, email: email.trim() });
+  };
+
+  return (
+    <div className="acc-wizard-stage">
+      <p className="modal__body">
+        Сессии нужен аккаунт (env + роль + email) — выбери уже существующий из vault или введи данные прямо здесь,
+        если подходящего аккаунта пока нет.
+      </p>
+
+      <div className="acc-wizard-mode-toggle" role="group" aria-label="Способ выбора аккаунта">
+        <button
+          type="button"
+          className="btn-sm"
+          aria-pressed={mode === "existing"}
+          disabled={accounts.length === 0}
+          onClick={() => setMode("existing")}
+        >
+          Существующий аккаунт
+        </button>
+        <button type="button" className="btn-sm" aria-pressed={mode === "manual"} onClick={() => setMode("manual")}>
+          Новый — ввести вручную
+        </button>
+      </div>
+
+      {mode === "existing" ? (
+        accounts.length === 0 ? (
+          <p className="hint">
+            Аккаунтов в vault пока нет — переключись на «Новый — ввести вручную» и укажи env/роль/email сам.
+          </p>
+        ) : (
+          <label>
+            Аккаунт
+            <Select
+              value={selectedKey}
+              onChange={setSelectedKey}
+              options={accounts.map((a) => ({
+                value: accountKey(a),
+                label: `${a.env} · ${a.role} · ${a.label !== undefined && a.label !== "" ? a.label : a.email}`,
+              }))}
+              ariaLabel="Аккаунт"
+            />
+          </label>
+        )
+      ) : (
+        <div className="acc-wizard-fields-row">
+          <label>
+            Окружение
+            <Select value={env} onChange={setEnv} options={WIZARD_ENV_OPTIONS} ariaLabel="Окружение" />
+          </label>
+          <label>
+            Роль
+            <Select value={role} onChange={(v) => setRole(v as VaultRole)} options={ROLE_OPTIONS} ariaLabel="Роль" />
+          </label>
+          <label>
+            Email
+            <input
+              type="text"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="qa@example.com"
+              autoFocus
+            />
+          </label>
+        </div>
+      )}
+
+      <div className="modal__actions">
+        <button type="button" className="modal__btn-ghost" onClick={onClose}>
+          Отмена
+        </button>
+        <button type="button" disabled={!canContinue} onClick={submit}>
+          Продолжить →
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ── Мастер целиком ──────────────────────────────────────────────────────────
 
 /**
- * Мастер «Добавить сессию» для конкретного (уже выбранного) аккаунта —
- * env/role/email известны заранее, спрашиваем только способ и детали.
+ * Мастер «Добавить сессию». Запускается двояко:
+ *  - с карточки аккаунта (`account` передан) — env/role/email уже известны,
+ *    сразу показываем шаг выбора способа входа (как раньше);
+ *  - standalone из шапки блока «Сессии» (`account` НЕ передан — в т.ч. когда
+ *    аккаунтов ещё нет вовсе) — первым шагом мастер сам просит выбрать
+ *    аккаунт из vault либо ввести env/роль/email вручную (`AccountPickStage`
+ *    выше), дальше — как обычно.
  */
 export function AddSessionWizard({
   account,
   onClose,
   onCreated,
 }: {
-  account: VaultAccount;
+  /** Не задан ⇒ standalone-запуск: мастер первым шагом сам спросит аккаунт. */
+  account?: WizardAccount;
   onClose: () => void;
   /** Сессия сохранена (paste-token/admin-token) — обновить список сессий. */
   onCreated: () => void;
 }): JSX.Element {
+  const [target, setTarget] = useState<WizardAccount | null>(account ?? null);
   const [method, setMethod] = useState<VaultAuthMethod | null>(null);
+  const standalone = account === undefined;
 
   const methodLabel = method !== null ? AUTH_METHOD_OPTIONS.find((o) => o.value === method)?.label ?? method : null;
   const showBareClose = method !== null && method !== "guest" && method !== "paste-token" && method !== "admin-token";
+
+  // Шаг 0 (только standalone, пока аккаунт-цель ещё не выбран/не введён).
+  if (target === null) {
+    return (
+      <div
+        className="modal-scrim"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div
+          className="modal acc-wizard-modal"
+          role="dialog"
+          aria-modal="true"
+          data-augmented-ui="tl-clip br-clip border"
+        >
+          <div className="modal__title">Добавить сессию — выбор аккаунта</div>
+          <AccountPickStage onPick={setTarget} onClose={onClose} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -432,20 +615,27 @@ export function AddSessionWizard({
       <div className="modal acc-wizard-modal" role="dialog" aria-modal="true" data-augmented-ui="tl-clip br-clip border">
         <div className="modal__title">{method === null ? "Добавить сессию — способ входа" : `Добавить сессию — ${methodLabel}`}</div>
         <p className="modal__body hint">
-          {account.env} · {account.role} · {account.email}
+          {target.env} · {target.role} · {target.email}
         </p>
 
         {method === null ? (
-          <div className="acc-wizard-methods">
-            {AUTH_METHOD_OPTIONS.map((o) => (
-              <button type="button" key={o.value} className="acc-wizard-method" onClick={() => setMethod(o.value)}>
-                <span className="acc-wizard-method__glyph" aria-hidden="true">
-                  {METHOD_GLYPH[o.value] ?? "◇"}
-                </span>
-                <span className="acc-wizard-method__label">{o.label}</span>
+          <>
+            <div className="acc-wizard-methods">
+              {AUTH_METHOD_OPTIONS.map((o) => (
+                <button type="button" key={o.value} className="acc-wizard-method" onClick={() => setMethod(o.value)}>
+                  <span className="acc-wizard-method__glyph" aria-hidden="true">
+                    {METHOD_GLYPH[o.value] ?? "◇"}
+                  </span>
+                  <span className="acc-wizard-method__label">{o.label}</span>
+                </button>
+              ))}
+            </div>
+            {standalone && (
+              <button type="button" className="link-button acc-wizard-back" onClick={() => setTarget(null)}>
+                ← сменить аккаунт
               </button>
-            ))}
-          </div>
+            )}
+          </>
         ) : (
           <>
             <button type="button" className="link-button acc-wizard-back" onClick={() => setMethod(null)}>
@@ -453,16 +643,16 @@ export function AddSessionWizard({
             </button>
 
             {method === "paste-token" && (
-              <TokenCaptureForm account={account} method="paste-token" onClose={onClose} onCreated={onCreated} />
+              <TokenCaptureForm account={target} method="paste-token" onClose={onClose} onCreated={onCreated} />
             )}
             {method === "admin-token" && (
-              <TokenCaptureForm account={account} method="admin-token" onClose={onClose} onCreated={onCreated} />
+              <TokenCaptureForm account={target} method="admin-token" onClose={onClose} onCreated={onCreated} />
             )}
             {method === "guest" && <GuestInstruction onClose={onClose} />}
-            {method === "password" && <PasswordInstruction account={account} />}
-            {method === "otp" && <OtpInstruction account={account} />}
-            {method === "oauth" && <OauthInstruction account={account} />}
-            {method === "tier-seed" && <TierSeedInstruction account={account} />}
+            {method === "password" && <PasswordInstruction account={target} />}
+            {method === "otp" && <OtpInstruction account={target} />}
+            {method === "oauth" && <OauthInstruction account={target} />}
+            {method === "tier-seed" && <TierSeedInstruction account={target} />}
           </>
         )}
 
