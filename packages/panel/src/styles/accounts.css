@@ -81,3 +81,276 @@
   white-space: pre;
   color: var(--accent);
 }
+
+/* ── Форма аккаунта: доп. поля (метаданные менеджера сессий) ─────────────── */
+
+.acc-form__switch {
+  display: flex;
+  align-items: center;
+  padding-bottom: 2px;
+}
+
+/* ── Доска «Папки аккаунтов» (по образцу .catalog-folder* из catalog-extra.css,
+   но самодостаточно в своём файле — секция «Аккаунты» не тянет чужой CSS-модуль). */
+
+.acc-folders {
+  margin-top: 16px;
+}
+
+.acc-folders__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.acc-folder {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-panel);
+  overflow: hidden;
+}
+
+.acc-folder--none {
+  border-style: dashed;
+}
+
+.acc-folder__header {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--bg-elevated);
+}
+
+.acc-folder__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.acc-folder__note {
+  margin: 4px 0 0;
+}
+
+.acc-folder__actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.acc-folder__body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  min-height: 64px;
+}
+
+.acc-folder__empty {
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 10px 4px;
+  text-align: center;
+}
+
+/* Форма создания/переименования папки. */
+.acc-folder-create {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0;
+}
+
+.acc-folder-create input[type="text"] {
+  flex: 1 1 160px;
+  min-width: 120px;
+}
+
+.acc-folder-create--inline {
+  margin: 0;
+}
+
+/* Одна карточка аккаунта внутри папки: тело (AccountMiniCard) + селект переноса. */
+.acc-folder-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-elevated);
+}
+
+.acc-folder-card__move {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--rule);
+}
+
+.acc-folder-card__move-trigger {
+  min-width: 140px;
+}
+
+/* Компактная карточка аккаунта (AccountMiniCard) — тело для доски папок. */
+.acc-mini-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.acc-mini-card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text);
+}
+
+/* ── Мастер «Добавить сессию» (AddSessionWizard) ──────────────────────────── */
+
+.modal.acc-wizard-modal {
+  width: min(640px, 100%);
+}
+
+.acc-wizard-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.acc-wizard-stage label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.acc-wizard-stage textarea {
+  width: 100%;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.acc-wizard-back {
+  align-self: flex-start;
+  margin-bottom: 2px;
+}
+
+/* Сетка карточек-способов (шаг 1). */
+.acc-wizard-methods {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+  margin: 4px 0 2px;
+}
+
+.acc-wizard-method {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--bg-elevated);
+  background-image: none;
+  border: 1px solid var(--border);
+  color: var(--text);
+  clip-path: none;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 500;
+  font-size: 12px;
+  text-align: left;
+  box-shadow: none;
+}
+
+.acc-wizard-method:hover:not(:disabled) {
+  filter: none;
+  transform: none;
+  box-shadow: none;
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.acc-wizard-method__glyph {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.acc-wizard-method__label {
+  line-height: 1.35;
+}
+
+/* Переключатель формата ввода (cookie / JSON) — тихие ghost-кнопки, активная
+   подсвечена accent-контуром (см. aria-pressed) вместо кричащей CTA-заливки. */
+.acc-wizard-mode-toggle {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.acc-wizard-mode-toggle .btn-sm {
+  background: none;
+  background-image: none;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.acc-wizard-mode-toggle .btn-sm:hover:not(:disabled) {
+  filter: none;
+  transform: none;
+  box-shadow: none;
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.acc-wizard-mode-toggle .btn-sm[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.acc-wizard-fields-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.acc-wizard-fields-row label {
+  flex: 1 1 140px;
+}
+
+/* Копируемая команда (шаг 2, инструкционные карточки) — моноширинная строка + кнопка рядом. */
+.acc-wizard-cmd-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.acc-wizard-cmd {
+  flex: 1 1 320px;
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acc-wizard-method {
+    transition: none;
+  }
+}
