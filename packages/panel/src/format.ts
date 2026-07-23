@@ -62,6 +62,24 @@ export function formatDateTime(iso: string | undefined): string {
 }
 
 /**
+ * Отформатировать ISO-дату как короткое время «ЧЧ:ММ:СС» (без даты) — для
+ * компактных строк табличных логов (консоль/сеть/SSE/логи сервера), где дата
+ * избыточна (весь прогон обычно укладывается в одни сутки).
+ *
+ * @param iso Момент события (ISO-строка).
+ */
+export function formatTimeShort(iso: string | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleTimeString("ru-RU", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+/**
  * Посчитать длительность прогона между createdAt/startedAt и finishedAt.
  *
  * Багфикс: раньше при отсутствии finishedAt длительность всегда считалась

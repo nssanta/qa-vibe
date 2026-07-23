@@ -421,6 +421,88 @@ export interface RunLogResponse {
   hasMore: boolean;
 }
 
+// ── Наблюдаемость браузера прогона: консоль/сеть/SSE (GET /runs/:seq/events, задача #19) ──
+
+/** Уровень консольного сообщения браузера. */
+export type BrowserConsoleLevel = "log" | "info" | "warn" | "error" | "debug";
+
+/** Полезная нагрузка события консоли браузера (`channel=console`). */
+export interface BrowserConsolePayload {
+  level: BrowserConsoleLevel;
+  text: string;
+  location?: string;
+  scenarioId?: string;
+}
+
+/** Полезная нагрузка сетевого события браузера (`channel=network`). */
+export interface BrowserNetworkPayload {
+  method: string;
+  url: string;
+  status?: number;
+  resourceType?: string;
+  durationMs?: number;
+  failed?: boolean;
+  errorText?: string;
+  scenarioId?: string;
+}
+
+/** Фаза SSE-потока браузера. */
+export type BrowserSsePhase = "open" | "message" | "error" | "close";
+
+/** Полезная нагрузка события SSE-потока браузера (`channel=sse`). */
+export interface BrowserSsePayload {
+  url: string;
+  phase: BrowserSsePhase;
+  eventName?: string;
+  dataPreview?: string;
+  bytes?: number;
+  scenarioId?: string;
+}
+
+/** Канал журнала `GET /runs/:seq/events`: `step` объединяет test-begin/test-end/step-end
+ *  (тот же журнал, что и GET /runs/:seq/log), остальные — браузерная наблюдаемость. */
+export type RunEventChannel = "console" | "network" | "sse" | "step";
+
+/** Тип записи в ответе `GET /runs/:seq/events` (журнал шагов + браузерные каналы). */
+export type RunEventEntryType = RunLogEventType | "console" | "network" | "sse";
+
+/** Одна запись журнала наблюдаемости прогона (см. GET /runs/:seq/events). */
+export interface RunEventEntry {
+  /** ObjectId записи (строкой) — курсор пагинации `after`, как в RunLogEvent. */
+  id: string;
+  ts: string;
+  type: RunEventEntryType;
+  payload:
+    | RunLogTestBeginPayload
+    | RunLogTestEndPayload
+    | RunLogStepEndPayload
+    | BrowserConsolePayload
+    | BrowserNetworkPayload
+    | BrowserSsePayload
+    | Record<string, unknown>;
+}
+
+/** Ответ GET /runs/:seq/events. */
+export interface RunEventsResponse {
+  events: RunEventEntry[];
+  nextAfter: string | null;
+  hasMore: boolean;
+}
+
+// ── Логи сервера (Grafana/Loki, GET /logs, задача #19) ──────────────────────
+
+/** Одна строка серверного лога (см. control/src/observability/loki.ts, LokiLine). */
+export interface ServerLogLine {
+  ts: string;
+  line: string;
+  service: string;
+}
+
+/** Ответ GET /logs. */
+export interface ServerLogsResponse {
+  lines: ServerLogLine[];
+}
+
 // ── HITL ─────────────────────────────────────────────────────────────────────
 //
 // Контракт добавлялся параллельным агентом во время работы над панелью —
