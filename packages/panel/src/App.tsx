@@ -6,6 +6,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ToastHost } from "./components/Toast";
 import { Tour } from "./components/Tour";
 import { useFetch, useHashRoute, useHotkeys, useTheme } from "./hooks";
+import { runsHealth } from "./runStats";
 import { DashboardSection } from "./sections/DashboardSection";
 import { RunDetailSection } from "./sections/RunDetailSection";
 import { CatalogSection } from "./sections/CatalogSection";
@@ -68,8 +69,14 @@ export function App(): JSX.Element {
     }
   };
 
-  // Лёгкий фоновый опрос последнего прогона — только для бейджа в заголовке вкладки.
-  const lastRun = useFetch((signal) => getRuns(1, signal), { intervalMs: 10000 });
+  // Лёгкий фоновый опрос последних прогонов — бейдж в заголовке вкладки (первый
+  // в списке — самый свежий) + ambient-индикатор здоровья тестов в HUD (см.
+  // HudBar, runsHealth в runStats.ts). Один запрос на оба потребителя.
+  const HUD_HEALTH_WINDOW = 10;
+  const lastRun = useFetch((signal) => getRuns(HUD_HEALTH_WINDOW, signal), {
+    intervalMs: 15000,
+  });
+  const health = runsHealth(lastRun.data?.runs ?? [], HUD_HEALTH_WINDOW);
 
   // Фоновый счётчик ожидающих HITL-запросов — для бейджа в навигации (показываем
   // ТОЛЬКО когда есть ожидающие). Модуль может быть не подключён (404) — тогда
@@ -87,7 +94,7 @@ export function App(): JSX.Element {
 
   return (
     <div className="app">
-      <HudBar online={online} updatedAt={lastRun.updatedAt} theme={theme} />
+      <HudBar online={online} updatedAt={lastRun.updatedAt} theme={theme} health={health} />
       <div className="app__body">
         <Sidebar
           route={route}

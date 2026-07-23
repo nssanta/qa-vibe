@@ -723,6 +723,71 @@ body::before {
   }
 }
 
+/* ── Ambient-индикатор здоровья прогонов (тихая точка у LINK-OK) ───────────
+   Не тревога, а фоновый сигнал: спокойный цвет + (только для «есть падения»)
+   мягкий низкоамплитудный пульс — НЕ мигалка. См. HudHealthDot в HudBar.tsx,
+   runsHealth в runStats.ts. */
+
+.hud-bar__health {
+  display: inline-flex;
+  align-items: center;
+  cursor: default;
+}
+
+.hud-bar__health-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.hud-bar__health--ok {
+  color: var(--c-ok);
+}
+
+.hud-bar__health--ok .hud-bar__health-dot {
+  box-shadow: var(--dot-glow);
+}
+
+.hud-bar__health--warn {
+  color: var(--c-warn);
+}
+
+.hud-bar__health--warn .hud-bar__health-dot {
+  box-shadow: var(--dot-glow);
+}
+
+.hud-bar__health--err {
+  color: var(--c-err);
+}
+
+.hud-bar__health--err .hud-bar__health-dot {
+  box-shadow: var(--dot-glow);
+  animation: health-pulse 2.6s ease-in-out infinite;
+}
+
+/* Данных ещё нет (ни одного завершённого прогона в окне) — приглушённая точка. */
+.hud-bar__health--unknown {
+  color: var(--text-muted);
+}
+
+.hud-bar__health--unknown .hud-bar__health-dot {
+  opacity: 0.4;
+}
+
+/* Низкая амплитуда, спокойный ритм — деликатное «дыхание», не мигалка. */
+@keyframes health-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.6;
+    transform: scale(1.15);
+  }
+}
+
 /* ── Единый live-индикатор разделов (в тон HUD SYNC/LINK-OK) ──────────────── */
 
 .live-dot {
@@ -3434,6 +3499,7 @@ body::after {
 @media (prefers-reduced-motion: reduce) {
   .badge__dot,
   .hud-bar__dot,
+  .hud-bar__health-dot,
   .run-progress__seg,
   .page > *,
   .panel-block,

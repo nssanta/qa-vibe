@@ -137,3 +137,42 @@ export function healthFromPassRate(pct: number, total: number): { label: string;
   if (pct >= 70) return { label: "есть трещины", tone: "warn" };
   return { label: "нездорово", tone: "err" };
 }
+
+/** Здоровье последних N ПРОГОНОВ (не тестов) — для ambient-индикатора в HudBar. */
+export interface RunsHealth {
+  /** `err` — среди учтённых прогонов есть падение; `ok` — все прошли; `warn` — иное (напр. только stopped вперемешку с passed, явных падений нет). */
+  tone: "ok" | "warn" | "err";
+  /** Сколько из учтённых прогонов прошли (passed). */
+  passed: number;
+  /** Сколько прогонов учтено (только завершённые: passed/failed/error/stopped). */
+  total: number;
+}
+
+/**
+ * «Здоровье» последних N прогонов для ambient-индикатора HUD (см. HudBar) —
+ * лёгкий фоновый сигнал «всё ок / есть трещины / есть падения», а не точный
+ * pass-rate теста (для него — healthFromPassRate). Смотрим только на
+ * ЗАВЕРШЁННЫЕ прогоны — running/queued ещё не о чём судить, молча пропускаем.
+ *
+ * @param runs Прогоны из GET /runs (порядок — новые → старые, как отдаёт бэк).
+ * @param n Сколько последних прогонов брать в окно.
+ * @returns `null`, если в окне ещё нет ни одного завершённого прогона (данных пока нет).
+ */
+export function runsHealth(runs: RunDoc[], n: number): RunsHealth | null {
+  const terminal = runs
+    .slice(0, n)
+    .filter(
+      (r) =>
+        r.status === "passed" ||
+        r.status === "failed" ||
+        r.status === "error" ||
+        r.status === "stopped",
+    );
+  if (terminal.length === 0) return null;
+
+  const passed = terminal.filter((r) => r.status === "passed").length;
+  const hasFailure = terminal.some((r) => r.status === "failed" || r.status === "error");
+  const tone: RunsHealth["tone"] = hasFailure ? "err" : passed === terminal.length ? "ok" : "warn";
+
+  return { tone, passed, total: terminal.length };
+}
