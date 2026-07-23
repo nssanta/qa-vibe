@@ -6,7 +6,10 @@ import type { Store } from "../../store/mongo.js";
 import type { CatalogGroupDoc, CustomScenarioDoc } from "../../store/types.js";
 import { StepsSchema } from "@qa/catalog";
 import { uniqueCustomId } from "../api.js";
-import { activeProjectStamp } from "../../store/projects.js";
+import {
+  activeProjectListFilter,
+  activeProjectStamp,
+} from "../../store/projects.js";
 
 /** Дефолтная «папка» кастомного сценария (когда вне пользовательских групп). */
 const DEFAULT_GROUP = "custom";
@@ -117,8 +120,12 @@ export function catalogGroupsRouter(deps: {
       });
       return;
     }
+    // Скоуп по активному проекту (см. код-ревью #18/#33): id глобально-уникален,
+    // поэтому без скоупа можно было бы перекинуть ЧУЖОЙ (другого проекта) тест по
+    // известному id. Легаси-доки без projectId видны под дефолтным проектом.
     const scenario = await deps.store.customScenarios.findOne({
       id: scenarioId,
+      ...(await activeProjectListFilter(deps.store)),
     });
     if (!scenario) {
       res.status(404).json({ error: "custom scenario not found" });
@@ -160,7 +167,12 @@ export function catalogGroupsRouter(deps: {
       res.status(400).json({ error: "scenarioId обязателен" });
       return;
     }
-    const src = await deps.store.customScenarios.findOne({ id: scenarioId });
+    // Скоуп по активному проекту (см. код-ревью #18/#33) — копировать можно
+    // только СВОЙ (текущего проекта) сценарий; id глобально-уникален.
+    const src = await deps.store.customScenarios.findOne({
+      id: scenarioId,
+      ...(await activeProjectListFilter(deps.store)),
+    });
     if (!src) {
       res.status(404).json({ error: "custom scenario not found" });
       return;
