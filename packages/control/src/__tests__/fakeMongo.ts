@@ -101,6 +101,18 @@ function cmp(a: unknown, b: unknown): number {
 /** Проверяет, удовлетворяет ли документ фильтру (ключи — dot-notation). */
 function matches(doc: Doc, filter: Record<string, unknown>): boolean {
   for (const [key, cond] of Object.entries(filter)) {
+    // $or/$and — массив под-фильтров (нужны для скоупа по активному проекту,
+    // см. store/projects.ts projectScopeFilter). Рекурсивно матчим каждый.
+    if (key === "$or") {
+      const arr = cond as Record<string, unknown>[];
+      if (!arr.some((f) => matches(doc, f))) return false;
+      continue;
+    }
+    if (key === "$and") {
+      const arr = cond as Record<string, unknown>[];
+      if (!arr.every((f) => matches(doc, f))) return false;
+      continue;
+    }
     const val = getPath(doc, key);
     if (cond instanceof ObjectId) {
       if (!(val instanceof ObjectId) || !val.equals(cond)) return false;

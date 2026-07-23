@@ -84,6 +84,13 @@ export interface RunDoc {
   suite: string;
   env: string;
   /**
+   * Проект, которому принадлежит прогон (штампуется активным проектом на
+   * момент создания, см. store/projects.ts). Опционально ради обратной
+   * совместимости: доки без projectId (заведённые до «Проектов») трактуются
+   * как принадлежащие ДЕФОЛТНОМУ проекту (см. belongsToActiveProject).
+   */
+  projectId?: string;
+  /**
    * Явный список id сценариев каталога (запуск «выбранных сценариев»).
    * Если задан и непуст — раннер игнорирует suite и резолвит стадии по нему.
    */
@@ -236,6 +243,9 @@ export interface HitlPromptDoc {
 }
 
 // ── Vault (аккаунты и сессии) ──────────────────────────────────────────────────
+// TODO(projects): аккаунты/сессии vault (и их папки AccountGroupDoc ниже) пока
+// НЕ скоупятся по активному проекту — см. store/projects.ts. Сознательно вне
+// рамок текущего захода (фундамент «Проекты»), чтобы ограничить риск.
 
 /** Роль аккаунта в тестах. */
 export type VaultRole = "user" | "admin";
@@ -379,6 +389,11 @@ export interface CustomScenarioDoc {
   version: number;
   createdAt: Date;
   updatedAt: Date;
+  /**
+   * Проект-владелец (штампуется активным проектом при создании). Опционально
+   * ради обратной совместимости — см. RunDoc.projectId.
+   */
+  projectId?: string;
 }
 
 // ── LLM-диагноз падений (кэш) ──────────────────────────────────────────────────
@@ -481,6 +496,9 @@ export interface VisualBaselineDoc {
  * Пользовательская папка (группа) каталога сценариев (qa_db.catalog_groups).
  * Позволяет раскладывать сценарии по своим папкам поверх структуры кода.
  * Уникальность — по name.
+ *
+ * TODO(projects): папки каталога пока НЕ скоупятся по активному проекту —
+ * см. store/projects.ts (осознанно вне рамок текущего захода).
  */
 export interface CatalogGroupDoc {
   _id?: ObjectId;
@@ -510,6 +528,11 @@ export interface ScenarioGroupDoc {
   scenarioIds: string[];
   createdAt: Date;
   updatedAt: Date;
+  /**
+   * Проект-владелец (штампуется активным проектом при создании). Опционально
+   * ради обратной совместимости — см. RunDoc.projectId.
+   */
+  projectId?: string;
 }
 
 // ── ИИ-агент сборки автотест-сценариев (ручной tool-loop) ──────────────────────
@@ -574,4 +597,63 @@ export interface AiAgentEventDoc {
 export interface SeqCounterDoc {
   _id: string;
   value: number;
+}
+
+// ── Проекты и профили целей (мульти-проектный фундамент) ───────────────────────
+
+/**
+ * Профиль цели (стенда) проекта: адреса шлюза/фронтенда/админки + метаданные
+ * куки сессии. Раньше это был хардкод BUILTIN в vault/gatewayTarget.ts —
+ * теперь данные, привязанные к проекту (см. {@link ProjectDoc.targets}).
+ */
+export interface TargetProfile {
+  /** Стабильный id цели в рамках проекта (не Mongo _id — плоская строка). */
+  id: string;
+  /** Человекочитаемое имя цели («Прод», «Дев», «Локалка»). */
+  name: string;
+  /** Имя окружения (dev/prod/local/…) — используется для резолва по env. */
+  env: string;
+  /** URL веб-фронтенда стенда. */
+  webUrl: string;
+  /** Базовый URL API-шлюза с префиксом /api/v1. */
+  apiUrl: string;
+  /** URL админки стенда (опционально). */
+  adminUrl?: string;
+  /** Имя сессионной куки (опционально; см. vault/gatewayProbe.ts). */
+  sessionCookieName?: string;
+  /** Домен сессионной куки (опционально). */
+  sessionCookieDomain?: string;
+  note?: string;
+}
+
+/**
+ * Проект (qa_db.projects) — верхнеуровневая единица мульти-проектности:
+ * держит НЕСКОЛЬКО {@link TargetProfile} («два лучше»), одна из которых
+ * активна (`activeTargetId`). Документы без явного projectId в других
+ * коллекциях (runs/custom_scenarios/scenario_groups) трактуются как
+ * принадлежащие ДЕФОЛТНОМУ проекту (`isDefault:true`, см. store/projects.ts).
+ */
+export interface ProjectDoc {
+  _id?: ObjectId;
+  name: string;
+  note?: string;
+  createdAt: Date;
+  targets: TargetProfile[];
+  /** Id активной цели проекта (см. TargetProfile.id); пусто = целей ещё нет. */
+  activeTargetId?: string;
+  /**
+   * Дефолтный проект («maracuya»), сеемый автоматически при первом обращении
+   * (см. ensureDefaultProject) — ровно один такой проект. Нельзя удалить
+   * (см. DELETE /projects/:id).
+   */
+  isDefault?: boolean;
+}
+
+/**
+ * Синглтон-настройка активного проекта (qa_db.settings, документ `_id:"active"`).
+ * Держит id (строкой) текущего активного {@link ProjectDoc}.
+ */
+export interface ActiveProjectSettingDoc {
+  _id: "active";
+  projectId: string;
 }

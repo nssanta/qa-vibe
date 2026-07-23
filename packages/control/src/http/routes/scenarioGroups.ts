@@ -3,6 +3,10 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Store } from "../../store/mongo.js";
 import type { ScenarioGroupDoc } from "../../store/types.js";
+import {
+  activeProjectListFilter,
+  activeProjectStamp,
+} from "../../store/projects.js";
 
 /** Слаг набора: латиница/цифры/дефис. */
 const SLUG_RE = /^[a-z0-9-]+$/;
@@ -70,8 +74,11 @@ export function scenarioGroupsRouter(deps: {
   const r = Router();
 
   r.get("/groups", async (_req, res) => {
+    // Скоуп по активному проекту (наборы без projectId — старые данные — видны
+    // под ДЕФОЛТНЫМ проектом, см. store/projects.ts).
+    const scopeFilter = await activeProjectListFilter(deps.store);
     const groups = await deps.store.scenarioGroups
-      .find()
+      .find(scopeFilter)
       .sort({ createdAt: -1 })
       .toArray();
     res.json({ groups });
@@ -112,6 +119,7 @@ export function scenarioGroupsRouter(deps: {
       scenarioIds: scenarioIds as string[],
       createdAt: now,
       updatedAt: now,
+      ...(await activeProjectStamp(deps.store)),
     };
     const result = await deps.store.scenarioGroups.insertOne(doc);
     doc._id = result.insertedId;

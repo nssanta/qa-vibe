@@ -20,6 +20,7 @@ import {
   pickClaimable,
 } from "./leases.js";
 import { materializeSession } from "./sessionMaterialize.js";
+import { activeProjectStamp } from "../store/projects.js";
 import { log } from "../log.js";
 
 /** Активный (исполняемый прямо сейчас) прогон в пуле раннера. */
@@ -238,6 +239,11 @@ export class Runner {
     browserState?: RunBrowserState;
   }): Promise<RunDoc> {
     const scenarios = input.scenarios?.filter((s) => s.trim() !== "");
+    // Штамп активного проекта — единая точка для ВСЕХ путей создания прогона
+    // (API /runs, cron-расписания, dry_run ИИ-агента, ежедневный крон), т.к.
+    // все они идут через enqueue. Молча пусто, если проект не резолвится
+    // (см. activeProjectStamp) — обратная совместимость.
+    const projectStamp = await activeProjectStamp(this.store);
     const doc: RunDoc = {
       seq: await this.store.nextRunSeq(),
       suite: input.suite ?? "",
@@ -254,6 +260,7 @@ export class Runner {
         ? { sessionName: input.sessionName }
         : {}),
       ...(input.browserState ? { browserState: input.browserState } : {}),
+      ...projectStamp,
     };
     const res = await this.store.runs.insertOne(doc);
     doc._id = res.insertedId;

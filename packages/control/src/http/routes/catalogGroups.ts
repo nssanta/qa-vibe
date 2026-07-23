@@ -6,6 +6,7 @@ import type { Store } from "../../store/mongo.js";
 import type { CatalogGroupDoc, CustomScenarioDoc } from "../../store/types.js";
 import { StepsSchema } from "@qa/catalog";
 import { uniqueCustomId } from "../api.js";
+import { activeProjectStamp } from "../../store/projects.js";
 
 /** Дефолтная «папка» кастомного сценария (когда вне пользовательских групп). */
 const DEFAULT_GROUP = "custom";
@@ -178,6 +179,7 @@ export function catalogGroupsRouter(deps: {
       version: 1,
       createdAt: now,
       updatedAt: now,
+      ...(await activeProjectStamp(deps.store)),
     };
     await deps.store.customScenarios.insertOne(doc);
     res.status(201).json({ scenario: doc });
@@ -227,6 +229,7 @@ export function catalogGroupsRouter(deps: {
       version: 1,
       createdAt: now,
       updatedAt: now,
+      ...(await activeProjectStamp(deps.store)),
     };
     await deps.store.customScenarios.insertOne(doc);
     res.status(201).json({ scenario: doc });

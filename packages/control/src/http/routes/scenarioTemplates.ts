@@ -3,6 +3,7 @@ import type { Store } from "../../store/mongo.js";
 import type { CustomScenarioDoc } from "../../store/types.js";
 import { SCENARIO_TEMPLATES } from "@qa/catalog";
 import { uniqueCustomId } from "../api.js";
+import { activeProjectStamp } from "../../store/projects.js";
 
 /**
  * Галерея готовых заготовок сценариев («много заготовок» — @qa/catalog).
@@ -42,6 +43,7 @@ export function scenarioTemplatesRouter(deps: { store: Store }): Router {
       version: 1,
       createdAt: now,
       updatedAt: now,
+      ...(await activeProjectStamp(deps.store)),
     };
     await deps.store.customScenarios.insertOne(doc);
     res.status(201).json({ scenario: doc });

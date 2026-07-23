@@ -1,6 +1,7 @@
 import { MongoClient, type Collection, type Db } from "mongodb";
 import type {
   AccountGroupDoc,
+  ActiveProjectSettingDoc,
   AiAgentEventDoc,
   AiAgentSessionDoc,
   AiDiagnosisDoc,
@@ -9,6 +10,7 @@ import type {
   CustomScenarioDoc,
   HitlPromptDoc,
   KnownIssueDoc,
+  ProjectDoc,
   RunDoc,
   RunEventLogDoc,
   ScenarioGroupDoc,
@@ -88,11 +90,12 @@ export class Store {
     await this.runEvents.createIndex({ seq: 1, _id: 1 });
     // ИИ-агент сборки сценариев: одна сессия — один документ (уникальный
     // sessionId), события сессии — постраничная выборка по (sessionId, seq).
-    await this.aiAgentSessions.createIndex(
-      { sessionId: 1 },
-      { unique: true },
-    );
+    await this.aiAgentSessions.createIndex({ sessionId: 1 }, { unique: true });
     await this.aiAgentEvents.createIndex({ sessionId: 1, seq: 1 });
+    // Проекты: быстрый поиск дефолтного проекта при сиде/фолбэке (см.
+    // store/projects.ts ensureDefaultProject). Настройка активного проекта —
+    // единственный документ `_id:"active"` (уникальность даёт сам _id).
+    await this.projects.createIndex({ isDefault: 1 });
     log.info("mongo connected", { db: this.dbName });
   }
 
@@ -159,6 +162,16 @@ export class Store {
 
   get counters(): Collection<SeqCounterDoc> {
     return this.db.collection<SeqCounterDoc>("counters");
+  }
+
+  /** Проекты (qa_db.projects) — фундамент мульти-проектности, см. store/projects.ts. */
+  get projects(): Collection<ProjectDoc> {
+    return this.db.collection<ProjectDoc>("projects");
+  }
+
+  /** Синглтон-настройки (qa_db.settings), сейчас — только активный проект. */
+  get settings(): Collection<ActiveProjectSettingDoc> {
+    return this.db.collection<ActiveProjectSettingDoc>("settings");
   }
 
   /** Полный журнал шагов прогонов (qa_db.run_events). */

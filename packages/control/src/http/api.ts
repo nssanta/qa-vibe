@@ -18,11 +18,15 @@ import type {
   VaultPlan,
   VaultRole,
 } from "../store/types.js";
-import { gatewayTargetFromEnv } from "../vault/gatewayTarget.js";
+import { gatewayTargetFromActiveProject } from "../vault/gatewayTarget.js";
 import {
   buildGatewayCookieHeader,
   probeSessionAlive,
 } from "../vault/gatewayProbe.js";
+import {
+  activeProjectListFilter,
+  activeProjectStamp,
+} from "../store/projects.js";
 import { lokiTargetFromEnv, queryLoki } from "../observability/loki.js";
 import { applyRunEvents, parseRunEvents } from "../runner/events.js";
 import { diffRuns } from "../analytics/diff.js";
@@ -53,6 +57,7 @@ import { scenarioGroupsRouter } from "./routes/scenarioGroups.js";
 import { visualRouter } from "./routes/visual.js";
 import { scenarioTemplatesRouter } from "./routes/scenarioTemplates.js";
 import { aiAgentRouter } from "./routes/aiAgent.js";
+import { projectsRouter } from "./routes/projects.js";
 import type { ScheduleManager } from "../schedules/manager.js";
 
 /** Допустимые виды HITL-запросов (валидация тела POST /hitl). */
@@ -122,8 +127,11 @@ export function apiRouter(deps: {
       }));
       // Подмешиваем кастомные сценарии из Mongo (kind:"custom"), чтобы панель
       // видела их в общем каталоге без отдельного эндпоинта. Архивные — скрыты.
+      // Скоуп по активному проекту (доки без projectId — старые данные — видны
+      // под ДЕФОЛТНЫМ проектом, см. store/projects.ts).
+      const scopeFilter = await activeProjectListFilter(deps.store);
       const custom = await deps.store.customScenarios
-        .find({ archived: false })
+        .find({ archived: false, ...scopeFilter })
         .toArray();
       const customScenarios = custom.map((c) => ({
         id: c.id,
@@ -167,9 +175,13 @@ export function apiRouter(deps: {
   // ── Кастомные сценарии (создание тестов без кода) ───────────────────────────
   r.get("/custom-scenarios", async (req, res) => {
     // По умолчанию — только активные; ?archived=true добавляет архивные.
-    const filter = req.query.archived === "true" ? {} : { archived: false };
+    const archivedFilter =
+      req.query.archived === "true" ? {} : { archived: false };
+    // Скоуп по активному проекту (доки без projectId — старые данные — видны
+    // под ДЕФОЛТНЫМ проектом, см. store/projects.ts).
+    const scopeFilter = await activeProjectListFilter(deps.store);
     const scenarios = await deps.store.customScenarios
-      .find(filter)
+      .find({ ...archivedFilter, ...scopeFilter })
       .sort({ updatedAt: -1 })
       .toArray();
     res.json({ scenarios });
@@ -213,6 +225,7 @@ export function apiRouter(deps: {
       version: 1,
       createdAt: now,
       updatedAt: now,
+      ...(await activeProjectStamp(deps.store)),
     };
     await deps.store.customScenarios.insertOne(doc);
     res.status(201).json({ scenario: doc });
@@ -493,8 +506,11 @@ export function apiRouter(deps: {
 
   r.get("/runs", async (req, res) => {
     const limit = Math.min(Number(req.query.limit ?? 30), 200);
+    // Скоуп по активному проекту (прогоны без projectId — старые данные —
+    // видны под ДЕФОЛТНЫМ проектом, см. store/projects.ts).
+    const scopeFilter = await activeProjectListFilter(deps.store);
     const runs = await deps.store.runs
-      .find({}, { projection: { perTest: 0 } })
+      .find(scopeFilter, { projection: { perTest: 0 } })
       .sort({ seq: -1 })
       .limit(limit)
       .toArray();
@@ -994,14 +1010,20 @@ export function apiRouter(deps: {
       typeof storageState === "string"
         ? storageState
         : JSON.stringify(storageState);
-    const id = await deps.vault.saveSession(env, role as VaultRole, email, stateJson, {
-      ...(name !== undefined ? { name } : {}),
-      ...(label !== undefined ? { label } : {}),
-      ...(authMethod !== undefined ? { authMethod } : {}),
-      ...(service !== undefined ? { service } : {}),
-      ...(expiresAt !== undefined ? { expiresAt: new Date(expiresAt) } : {}),
-      ...(domains !== undefined ? { domains } : {}),
-    });
+    const id = await deps.vault.saveSession(
+      env,
+      role as VaultRole,
+      email,
+      stateJson,
+      {
+        ...(name !== undefined ? { name } : {}),
+        ...(label !== undefined ? { label } : {}),
+        ...(authMethod !== undefined ? { authMethod } : {}),
+        ...(service !== undefined ? { service } : {}),
+        ...(expiresAt !== undefined ? { expiresAt: new Date(expiresAt) } : {}),
+        ...(domains !== undefined ? { domains } : {}),
+      },
+    );
     res.status(201).json({ id });
   });
 
@@ -1012,7 +1034,7 @@ export function apiRouter(deps: {
       res.status(404).json({ error: "session not found" });
       return;
     }
-    const target = gatewayTargetFromEnv(meta.env);
+    const target = await gatewayTargetFromActiveProject(deps.store, meta.env);
     if (!target) {
       res
         .status(503)
@@ -1174,9 +1196,7 @@ export function apiRouter(deps: {
       diagnosis: doc.diagnosis,
       ...(doc.cause !== undefined ? { cause: doc.cause } : {}),
       ...(doc.failedStep !== undefined ? { failedStep: doc.failedStep } : {}),
-      ...(doc.suggestion !== undefined
-        ? { suggestion: doc.suggestion }
-        : {}),
+      ...(doc.suggestion !== undefined ? { suggestion: doc.suggestion } : {}),
       ...(doc.confidence !== undefined ? { confidence: doc.confidence } : {}),
       ...(doc.likelyKnownIssue !== undefined
         ? { likelyKnownIssue: doc.likelyKnownIssue }
@@ -1275,6 +1295,7 @@ export function apiRouter(deps: {
   );
   r.use(visualRouter({ store: deps.store }));
   r.use(scenarioTemplatesRouter({ store: deps.store }));
+  r.use(projectsRouter({ store: deps.store }));
   r.use(
     aiAgentRouter({
       store: deps.store,
