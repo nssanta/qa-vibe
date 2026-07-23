@@ -153,6 +153,41 @@ export function takeCatalogSearchIntent(): string {
   }
 }
 
+// ── Переход к витрине «Что скоро» в Справке ────────────────────────────────────
+//
+// Пункты «В РАЗРАБОТКЕ» в сайдбаре (будущие фичи) — не маршруты, а ведут на уже
+// существующую витрину «Что скоро» в HelpSection: клик открывает Справку и
+// подсвечивает/прокручивает к этому блоку (не «переход в пустоту»). Намерение
+// кладём в sessionStorage (переживает смену hash), а HelpSection забирает его
+// один раз при монтировании — тот же паттерн, что и у поиска каталога выше.
+
+const HELP_SOON_INTENT_KEY = "qa-help-soon-intent";
+
+/** Открыть Справку и навести фокус на витрину «Что скоро». */
+export function openHelpSoon(): void {
+  try {
+    window.sessionStorage.setItem(HELP_SOON_INTENT_KEY, "1");
+  } catch {
+    /* sessionStorage может быть недоступен — просто откроем Справку без фокуса */
+  }
+  // Если мы уже на Справке, смены hash не будет и секция не перемонтируется —
+  // шлём событие вручную, чтобы она среагировала (навела фокус) на месте.
+  const onHelp = /^#\/?help\b/.test(window.location.hash);
+  window.location.hash = routeToHash({ name: "help" });
+  if (onHelp) window.dispatchEvent(new Event("qa:help-soon"));
+}
+
+/** Забрать (и очистить) намерение «показать витрину Скоро» при монтировании Справки. */
+export function takeHelpSoonIntent(): boolean {
+  try {
+    const v = window.sessionStorage.getItem(HELP_SOON_INTENT_KEY);
+    if (v !== null) window.sessionStorage.removeItem(HELP_SOON_INTENT_KEY);
+    return v !== null;
+  } catch {
+    return false;
+  }
+}
+
 function parseHash(hash: string): Route {
   const path = hash.replace(/^#/, "").replace(/^\/+/, "");
   const parts = path.split("/").filter(Boolean);

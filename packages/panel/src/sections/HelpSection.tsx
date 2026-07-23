@@ -1,12 +1,15 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TARGET_HOST } from "../constants";
+import { takeHelpSoonIntent } from "../hooks";
 import {
   IconAccounts,
-  IconCatalog,
+  IconAgent,
+  IconBlueTeam,
   IconCopy,
   IconDashboard,
   IconGallery,
   IconPalette,
+  IconRedTeam,
   IconSun,
   IconTrends,
 } from "../components/icons";
@@ -229,9 +232,14 @@ type SoonItem = {
 
 const SOON_ITEMS: SoonItem[] = [
   {
-    icon: IconAccounts,
-    title: "Red/Blue team режимы",
-    text: "Атакующий и защищающийся сценарии в одном прогоне — проверка со встречных сторон.",
+    icon: IconRedTeam,
+    title: "Red team (атака)",
+    text: "Атакующие сценарии: prompt-injection, обход ограничений, попытки сломать продукт со стороны злоумышленника.",
+  },
+  {
+    icon: IconBlueTeam,
+    title: "Blue team (защита)",
+    text: "Проверки защиты: что фильтры, лимиты и валидация отбивают атаку и не ломают легитимный поток.",
   },
   {
     icon: IconTrends,
@@ -239,14 +247,19 @@ const SOON_ITEMS: SoonItem[] = [
     text: "Профиль нагрузки поверх сценариев — как продукт держит параллельных пользователей.",
   },
   {
+    icon: IconAgent,
+    title: "Режим агента",
+    text: "Автономный агент сам проходит продукт по цели, а не по жёсткому скрипту — исследовательские прогоны.",
+  },
+  {
+    icon: IconAccounts,
+    title: "Мульти-актёр",
+    text: "Несколько ролей в одном сценарии — переписка, координация, гонки состояний.",
+  },
+  {
     icon: IconGallery,
     title: "Проверка макетов",
     text: "Сверка вёрстки с дизайн-макетом: визуальные диффы и отклонения раскладки.",
-  },
-  {
-    icon: IconCatalog,
-    title: "Мульти-актёрные сценарии",
-    text: "Несколько ролей в одном сценарии — переписка, координация, гонки состояний.",
   },
   {
     icon: IconDashboard,
@@ -290,6 +303,33 @@ function SoonCard({ icon, title, text }: SoonItem): JSX.Element {
  * рисованными SVG и визуальный словарь терминов. По-русски, в терминальном тоне.
  */
 export function HelpSection(): JSX.Element {
+  // Витрина «Что скоро» — цель перехода из сайдбара (пункты «В разработке»).
+  // При наличии намерения (или события, если мы уже на Справке) прокручиваем к
+  // блоку и кратко подсвечиваем его. Прокрутку глушим под reduced-motion.
+  const soonRef = useRef<HTMLElement>(null);
+  const [soonFocus, setSoonFocus] = useState(false);
+
+  useEffect(() => {
+    const reduce =
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    const focusSoon = (): void => {
+      const el = soonRef.current;
+      if (el === null) return;
+      el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+      setSoonFocus(true);
+      window.setTimeout(() => setSoonFocus(false), 1600);
+    };
+    // Переход с другой страницы: секция монтируется, намерение уже в sessionStorage.
+    let t: number | undefined;
+    if (takeHelpSoonIntent()) t = window.setTimeout(focusSoon, 60);
+    // Клик по «скоро», когда мы уже на Справке (перемонтирования нет) — по событию.
+    window.addEventListener("qa:help-soon", focusSoon);
+    return () => {
+      if (t !== undefined) window.clearTimeout(t);
+      window.removeEventListener("qa:help-soon", focusSoon);
+    };
+  }, []);
+
   return (
     <div className="page">
       <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
@@ -363,7 +403,11 @@ export function HelpSection(): JSX.Element {
         </div>
       </section>
 
-      <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
+      <section
+        ref={soonRef}
+        className={`panel-block ${soonFocus ? "panel-block--focus" : ""}`}
+        data-augmented-ui="tl-clip br-clip border"
+      >
         <div className="panel-block__header">
           <h2>Что скоро</h2>
           <span className="hint">в разработке · список пополняется</span>

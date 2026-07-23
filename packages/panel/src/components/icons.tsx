@@ -163,3 +163,41 @@ export function IconChevron({ size = 14, open = false }: IconProps & { open?: bo
     </svg>
   );
 }
+
+/* ── Иконки будущих фич («В РАЗРАБОТКЕ» в сайдбаре) ────────────────────────── */
+
+/** Red team (атака) — прицел-перекрестие. */
+export function IconRedTeam({ size = 18 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <circle cx="12" cy="12" r="7" />
+      <path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+/** Blue team (защита) — щит с галочкой. */
+export function IconBlueTeam({ size = 18 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <path d="M12 3l7 3v5c0 4.6-3 7.6-7 8.7-4-1.1-7-4.1-7-8.7V6z" />
+      <path d="M9 12l2.2 2.2L15 9.7" />
+    </svg>
+  );
+}
+
+/** Режим агента — робот-голова с антенной. */
+export function IconAgent({ size = 18 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <rect x="5" y="8" width="14" height="11" rx="2.5" />
+      <path d="M12 8V5" />
+      <circle cx="12" cy="3.6" r="1.3" />
+      <path d="M3 12.5v3M21 12.5v3" />
+      <circle cx="9.6" cy="13" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="14.4" cy="13" r="1.1" fill="currentColor" stroke="none" />
+      <path d="M9.6 16.3h4.8" />
+    </svg>
+  );
+}

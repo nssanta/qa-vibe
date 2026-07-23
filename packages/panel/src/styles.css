@@ -3503,6 +3503,7 @@ body::after {
   .run-progress__seg,
   .page > *,
   .panel-block,
+  .panel-block--focus,
   .stat-card,
   body::after,
   .mission-console::before,
@@ -3513,6 +3514,7 @@ body::after {
   .term-log__dots::after,
   .block-meter__cell,
   .live-screen__badge-dot,
+  .nav-tab--active::after,
   .tour__hole,
   .tour__pop,
   .tech-error[open] > .error-block {
@@ -4429,6 +4431,30 @@ body::after {
 
 :root[data-theme^="phosphor"] .soon-card__icon {
   filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 40%, transparent));
+}
+
+/* Кратковременная подсветка блока при переходе к нему из навигации (напр.
+   витрина «Что скоро» по клику на пункт «В разработке» в сайдбаре) — мягкий
+   акцентный ring + свечение, само гаснет и садится ровно на базовую тень
+   (--elev), без «моргания». Класс снимается по таймеру в секции. Только
+   токены темы. Гасится под prefers-reduced-motion (централизованный блок). */
+.panel-block--focus {
+  animation: panel-focus 1.6s ease-out 1;
+}
+
+@keyframes panel-focus {
+  0% {
+    box-shadow: var(--elev);
+  }
+  22% {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent),
+      0 0 16px -2px color-mix(in srgb, var(--accent) 45%, transparent),
+      var(--elev);
+  }
+  100% {
+    box-shadow: var(--elev);
+  }
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
