@@ -299,3 +299,49 @@ test("PUT/DELETE /schedules/:id: обновление и удаление", asyn
     await api.close();
   }
 });
+
+test("PUT /schedules/:id: частичный тумблер enabled не валится и не затирает поля", async () => {
+  const schedules = new FakeCollection();
+  const store = { schedules } as unknown as Store;
+  const { manager } = stubManager();
+  const api = await startApi(store, manager);
+  try {
+    const created = await req(`${api.url}/api/v1/qa/schedules`, "POST", {
+      name: "S",
+      cron: "0 6 * * *",
+      env: "dev",
+      scenarios: ["web.smoke"],
+      accountId: "acc1",
+      enabled: true,
+    });
+    const id = (created.json.schedule as { _id: string })._id;
+
+    // Тумблер шлёт ТОЛЬКО {enabled}; раньше это валилось на «name обязателен».
+    const off = await req(`${api.url}/api/v1/qa/schedules/${id}`, "PUT", {
+      enabled: false,
+    });
+    assert.equal(off.status, 200);
+    const s1 = off.json.schedule as {
+      enabled: boolean;
+      name: string;
+      scenarios?: string[];
+      accountId?: string;
+    };
+    assert.equal(s1.enabled, false);
+    assert.equal(s1.name, "S"); // не потеряно
+    assert.deepEqual(s1.scenarios, ["web.smoke"]); // не затёрто дефолтом
+    assert.equal(s1.accountId, "acc1"); // не затёрто дефолтом
+
+    const on = await req(`${api.url}/api/v1/qa/schedules/${id}`, "PUT", {
+      enabled: true,
+    });
+    assert.equal(on.status, 200);
+    assert.equal((on.json.schedule as { enabled: boolean }).enabled, true);
+    assert.deepEqual(
+      (on.json.schedule as { scenarios?: string[] }).scenarios,
+      ["web.smoke"],
+    );
+  } finally {
+    await api.close();
+  }
+});
