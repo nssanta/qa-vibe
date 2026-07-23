@@ -12,6 +12,7 @@ import type { RunDoc, RunTestResult } from "../store/types.js";
 import { isFailingStatus, testKey } from "../analytics/key.js";
 import { findPrevRun } from "../analytics/prevRun.js";
 import type {
+  DiagnoseBrowserDigest,
   DiagnoseContext,
   DiagnoseRegression,
   DiagnoseStepEntry,
@@ -19,6 +20,20 @@ import type {
 
 /** Сколько последних записей журнала шагов этого теста передавать модели. */
 const STEPS_TAIL_LIMIT = 20;
+
+/** Сколько ошибок консоли браузера подмешивать в дайджест диагноза (капа промпта). */
+const CONSOLE_ERRORS_LIMIT = 30;
+
+/** Сколько неуспешных сетевых запросов браузера подмешивать в дайджест диагноза. */
+const NETWORK_FAILURES_LIMIT = 30;
+
+/**
+ * Потолок «сырых» network-событий, из которых на JS-стороне отбираются
+ * неуспешные (failed/не-2xx). Проще и переносимее, чем собирать `$or` с
+ * диапазонами по `payload.status` (не все тестовые сторы это умеют матчить),
+ * а по объёму — тот же порядок, что и хвост журнала шагов (см. STEPS_TAIL_LIMIT).
+ */
+const NETWORK_RAW_SCAN_LIMIT = 500;
 
 /**
  * Тянет события журнала шагов (run_events) именно этого теста и возвращает
@@ -104,9 +119,70 @@ async function detectRegression(
 }
 
 /**
+ * Тянет капированный дайджест того, что видел браузер за этот прогон (задача
+ * #19): ошибки консоли (`level==="error"`) и неуспешные сетевые запросы
+ * (`failed` или статус вне 2xx). Оба типа событий — ЧИСТЫЙ лог (см.
+ * `runner/events.ts`), сюда попадают события ВСЕГО прогона (не только этого
+ * теста) — см. формулировку задачи «this run's console errors».
+ *
+ * @param store Store.
+ * @param seq   Номер прогона.
+ * @returns Дайджест (пустые массивы, если репортер не слал browser-события —
+ *          например, старые прогоны без наблюдаемости).
+ */
+async function fetchBrowserObservabilityDigest(
+  store: Store,
+  seq: number,
+): Promise<DiagnoseBrowserDigest> {
+  const [consoleDocs, networkDocs] = await Promise.all([
+    store.runEvents
+      .find({ seq, type: "console", "payload.level": "error" })
+      .sort({ _id: 1 })
+      .limit(CONSOLE_ERRORS_LIMIT)
+      .toArray(),
+    store.runEvents
+      .find({ seq, type: "network" })
+      .sort({ _id: 1 })
+      .limit(NETWORK_RAW_SCAN_LIMIT)
+      .toArray(),
+  ]);
+
+  const consoleErrors = consoleDocs.map((d) => {
+    const p = d.payload;
+    return {
+      text: typeof p.text === "string" ? p.text : "",
+      ...(typeof p.location === "string" ? { location: p.location } : {}),
+    };
+  });
+
+  const networkFailures = networkDocs
+    .filter((d) => {
+      const p = d.payload;
+      const status = typeof p.status === "number" ? p.status : undefined;
+      return (
+        p.failed === true ||
+        (status !== undefined && (status < 200 || status >= 300))
+      );
+    })
+    .slice(0, NETWORK_FAILURES_LIMIT)
+    .map((d) => {
+      const p = d.payload;
+      return {
+        method: typeof p.method === "string" ? p.method : "",
+        url: typeof p.url === "string" ? p.url : "",
+        ...(typeof p.status === "number" ? { status: p.status } : {}),
+        ...(typeof p.errorText === "string" ? { errorText: p.errorText } : {}),
+      };
+    });
+
+  return { consoleErrors, networkFailures };
+}
+
+/**
  * Собирает контекст для {@link diagnoseTest} по конкретному упавшему тесту
  * прогона: perTest error/status (из `test`), хвост run_events, диф с прошлым
- * прогоном, активную известную проблему (если есть).
+ * прогоном, активную известную проблему (если есть), дайджест браузерной
+ * наблюдаемости прогона (консоль-ошибки + неуспешные запросы, задача #19).
  *
  * @param store Store.
  * @param run   Прогон (нужны seq/suite/env для диффа и журнала шагов).
@@ -119,15 +195,17 @@ export async function buildDiagnoseContext(
   test: RunTestResult,
 ): Promise<DiagnoseContext> {
   const testId = testKey(test);
-  const [stepsTail, regression, knownIssues] = await Promise.all([
-    fetchStepsTail(store, run.seq, test),
-    detectRegression(store, run, testId),
-    store.knownIssues
-      .find({ testId, active: true })
-      .sort({ createdAt: -1 })
-      .limit(1)
-      .toArray(),
-  ]);
+  const [stepsTail, regression, knownIssues, browserDigest] =
+    await Promise.all([
+      fetchStepsTail(store, run.seq, test),
+      detectRegression(store, run, testId),
+      store.knownIssues
+        .find({ testId, active: true })
+        .sort({ createdAt: -1 })
+        .limit(1)
+        .toArray(),
+      fetchBrowserObservabilityDigest(store, run.seq),
+    ]);
   const knownIssue = knownIssues[0];
 
   return {
@@ -141,6 +219,7 @@ export async function buildDiagnoseContext(
     env: run.env,
     stepsTail,
     regression,
+    browserDigest,
     ...(knownIssue
       ? {
           knownIssue: {
