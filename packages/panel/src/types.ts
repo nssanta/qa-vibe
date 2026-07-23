@@ -287,10 +287,53 @@ export interface ScenarioTemplatesResponse {
   templates: ScenarioTemplate[];
 }
 
-/** Ответ POST /ai/diagnose — LLM-диагноз падения теста. */
+/**
+ * Ответ POST /ai/diagnose — LLM-диагноз падения теста.
+ *
+ * `diagnosis` — текст-резюме (для v1-фолбэка это единственное содержательное
+ * поле). Остальные поля — «ИИ-диагноз v2» (см. control/src/store/types.ts,
+ * AiDiagnosisDoc): опциональны, старые кэшированные записи их не несут —
+ * UI обязан деградировать к `diagnosis` как есть (см. AiDiagnosisCard).
+ */
 export interface AiDiagnoseResponse {
   diagnosis: string;
   cached?: boolean;
+  /** Вероятная причина падения (v2). */
+  cause?: string;
+  /** Какой именно шаг/действие упало (v2). */
+  failedStep?: string;
+  /** Что проверить в первую очередь (v2). */
+  suggestion?: string;
+  /** Уверенность модели в диагнозе (v2). */
+  confidence?: "low" | "medium" | "high";
+  /** Похоже ли на уже известную проблему (v2). */
+  likelyKnownIssue?: boolean;
+}
+
+/**
+ * Один закэшированный диагноз падения из bulk-ответа `GET /runs/:seq/diagnoses`
+ * (qa_db.ai_diagnoses, см. control/src/store/types.ts → AiDiagnosisDoc).
+ * Наполняется и авто-триггером control-plane на упавших прогонах, и ручным
+ * `POST /ai/diagnose`. Ключ для поиска диагноза конкретного теста — `testId`
+ * (см. testKey в format.ts).
+ */
+export interface AiDiagnosisEntry {
+  runSeq: number;
+  testId: string;
+  diagnosis: string;
+  model: string;
+  createdAt: string;
+  cause?: string;
+  failedStep?: string;
+  suggestion?: string;
+  confidence?: "low" | "medium" | "high";
+  likelyKnownIssue?: boolean;
+}
+
+/** Ответ GET /runs/:seq/diagnoses — bulk уже посчитанных диагнозов прогона. */
+export interface RunDiagnosesResponse {
+  seq: number;
+  diagnoses: AiDiagnosisEntry[];
 }
 
 /** Ответ GET /catalog. */

@@ -10,6 +10,7 @@ import type {
   HitlAnswerRequest,
   HitlPendingResponse,
   RunDetailResponse,
+  RunDiagnosesResponse,
   RunLogResponse,
   RunsListResponse,
   ScenarioTemplatesResponse,
@@ -474,18 +475,46 @@ export function deleteCustomScenario(
 /**
  * POST /ai/diagnose — LLM-диагноз падения теста по-русски.
  *
+ * Обычно панель уже читает готовый диагноз из bulk-ответа `GET /runs/:seq/diagnoses`
+ * (авто-сгенерённый control-plane на упавшем прогоне) — эта ручка нужна для
+ * незакэшированных случаев (авто-триггер не успел/выключен) и для «Пере-диагностировать»
+ * (`opts.force`).
+ *
  * @param runSeq Номер прогона.
  * @param testId Стабильный ключ теста (scenarioId ?? `title::project` — см. testKey в format.ts).
+ * @param opts.pro Считать более дорогой/точной моделью (`pro`) вместо дефолтной.
+ * @param opts.force Перезаписать уже закэшированный диагноз (`?force=1`), а не просто отдать кэш.
  * @throws ApiError(503) — LLM не сконфигурирована; ApiError(422) — LLM-ошибка.
  */
 export function aiDiagnose(
   runSeq: number,
   testId: string,
+  opts: { pro?: boolean; force?: boolean } = {},
 ): Promise<AiDiagnoseResponse> {
-  return apiFetch<AiDiagnoseResponse>("/ai/diagnose", {
+  const qs = opts.force === true ? "?force=1" : "";
+  return apiFetch<AiDiagnoseResponse>(`/ai/diagnose${qs}`, {
     method: "POST",
-    body: JSON.stringify({ runSeq, testId }),
+    body: JSON.stringify({
+      runSeq,
+      testId,
+      ...(opts.pro === true ? { pro: true } : {}),
+    }),
   });
+}
+
+/**
+ * GET /runs/:seq/diagnoses — bulk уже посчитанных диагнозов прогона (кэш
+ * qa_db.ai_diagnoses, ключ по testId). Панель тянет это один раз на деталке
+ * прогона вместо N точечных `POST /ai/diagnose` по каждому упавшему тесту —
+ * авто-диагноз control-plane уже посчитал их все на падении прогона.
+ *
+ * @param seq Номер прогона.
+ */
+export function getRunDiagnoses(
+  seq: number,
+  signal?: AbortSignal,
+): Promise<RunDiagnosesResponse> {
+  return apiFetch<RunDiagnosesResponse>(`/runs/${seq}/diagnoses`, { signal });
 }
 
 // ── Живой экран: обратный канал ввода (take-control) ─────────────────────────
