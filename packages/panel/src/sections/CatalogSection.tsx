@@ -578,6 +578,11 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
           pushSuccessToast(`Чекбоксы предзаполнены составом набора «${group.title}» — поправь и «Обновить набор»`);
         }}
         onCancelEdit={() => setEditingGroupName(null)}
+        scenarios={scenarios}
+        env={globalEnv}
+        accountId={parsedAccount?.accountId}
+        role={parsedAccount?.role}
+        navigate={navigate}
       />
 
       {scenarioGroupModal !== null && (

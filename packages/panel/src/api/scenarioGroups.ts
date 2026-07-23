@@ -1,4 +1,4 @@
-import { apiFetch } from "../api";
+import { apiFetch, type RunBrowserStateInput } from "../api";
 
 /**
  * API-модуль именованных наборов сценариев («Мои наборы»): гибкий список id
@@ -13,7 +13,58 @@ import { apiFetch } from "../api";
  * ВНИМАНИЕ: бэк-эндпоинты /groups могут отвечать 404/501, пока бэкенд-агент
  * их не примонтировал (или ещё не задеплоено). Вызывающий код трактует
  * 404/501 как «модуль ещё не готов» и деградирует UI, а не падает.
+ *
+ * ── Конфиг по тестам (per-сценарий оверрайды набора) ─────────────────────────
+ *
+ * Поверх простого «запустить весь набор одним прогоном» есть более гибкий
+ * режим: каждому сценарию набора можно точечно переопределить часть конфига
+ * запуска (env/аккаунт/роль/сессия/сеть/таймауты) — то, что не переопределено,
+ * наследуется из общего конфига запуска. См. PUT /groups/:name/overrides и
+ * POST /groups/:name/run (fan-out — по одному прогону на каждый уникальный
+ * ЭФФЕКТИВНЫЙ конфиг после слияния).
  */
+
+/** Пресет искусственного ограничения сети (throttling) для оверрайда сценария. */
+export type NetworkPreset = "offline" | "slow-3g" | "fast-3g";
+
+/** Точные параметры сети — когда готового пресета недостаточно. */
+export interface NetworkCustom {
+  downloadKbps: number;
+  uploadKbps: number;
+  latencyMs: number;
+}
+
+/** Ограничение сети в оверрайде: готовый пресет ИЛИ точные параметры. */
+export type NetworkConfig = NetworkPreset | NetworkCustom;
+
+/**
+ * Таймауты одного сценария, мс. Все поля опциональны — не задано ⇒ дефолт
+ * e2e-профиля (наследуется, как и остальные поля оверрайда).
+ */
+export interface TimeoutsConfig {
+  test?: number;
+  action?: number;
+  navigation?: number;
+  expect?: number;
+  element?: number;
+  chatReply?: number;
+  download?: number;
+}
+
+/**
+ * Оверрайд конфигурации запуска для ОДНОГО сценария набора (ключ — scenarioId,
+ * см. PUT /groups/:name/overrides). Любое поле не задано ⇒ наследуется из
+ * общего конфига запуска набора (форма запуска / тело POST /groups/:name/run).
+ */
+export interface OverrideConfig {
+  env?: string;
+  platforms?: string;
+  accountId?: string;
+  role?: "user" | "admin";
+  sessionName?: string;
+  network?: NetworkConfig;
+  timeouts?: TimeoutsConfig;
+}
 
 /** Именованный набор сценариев (ответ GET /groups). */
 export interface ScenarioGroup {
@@ -22,6 +73,8 @@ export interface ScenarioGroup {
   name: string;
   title: string;
   scenarioIds: string[];
+  /** Per-сценарий оверрайды конфига («Конфиг по тестам») — ключ scenarioId. */
+  overrides?: Record<string, OverrideConfig>;
   createdAt: string;
   updatedAt: string;
 }
@@ -61,6 +114,85 @@ export function deleteScenarioGroup(name: string): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>(`/groups/${encodeURIComponent(name)}`, {
     method: "DELETE",
   });
+}
+
+/**
+ * PUT /groups/:name/overrides — задать/очистить «Конфиг по тестам» набора.
+ * Ключи `overrides` обязаны быть id сценариев ИМЕННО этого набора (бэк
+ * валидирует и отвергает посторонние id) — пустой объект `{}` очищает ВСЕ
+ * оверрайды набора разом.
+ *
+ * @param name Слаг набора.
+ * @param overrides Карта scenarioId → оверрайд (полная замена, не патч).
+ */
+export function setGroupOverrides(
+  name: string,
+  overrides: Record<string, OverrideConfig>,
+): Promise<{ group: ScenarioGroup }> {
+  return apiFetch<{ group: ScenarioGroup }>(
+    `/groups/${encodeURIComponent(name)}/overrides`,
+    { method: "PUT", body: JSON.stringify({ overrides }) },
+  );
+}
+
+/**
+ * Тело POST /groups/:name/run («гибкий» fan-out запуск набора) — те же поля,
+ * что и у createRun (см. ../api.ts), но БЕЗ `suite`/`scenarios` (сценарии уже
+ * заданы составом набора) и с обязательным `env` (дефолт для сценариев без
+ * собственного оверрайда `env`).
+ */
+export interface RunGroupFanoutBody {
+  env: string;
+  platforms?: string;
+  accountId?: string;
+  /** Плоская строка, как в createRun — по историческим причинам не сужена до VaultRole. */
+  role?: string;
+  sessionName?: string;
+  browserState?: RunBrowserStateInput;
+  live?: boolean;
+  actor?: string;
+}
+
+/** Эффективный (дефолт тела ⊕ оверрайд сценария) конфиг одного прогона fan-out. */
+export interface GroupFanoutRunConfig {
+  env: string;
+  platforms?: string;
+  accountId?: string;
+  role?: string;
+  sessionName?: string;
+  network?: NetworkConfig;
+  timeouts?: TimeoutsConfig;
+}
+
+/** Один прогон, поставленный fan-out запуском набора (см. POST /groups/:name/run). */
+export interface GroupFanoutRun {
+  seq: number;
+  /** Id сценариев, у которых эффективный конфиг совпал — идут этим прогоном. */
+  scenarios: string[];
+  config: GroupFanoutRunConfig;
+}
+
+/**
+ * POST /groups/:name/run — «гибкий» (fan-out) запуск набора: сценарии с
+ * ОДИНАКОВЫМ эффективным конфигом (дефолт тела ⊕ per-сценарий оверрайд из
+ * setGroupOverrides) идут ОДНИМ прогоном — на выходе от одного до N прогонов
+ * (N = число уникальных эффективных конфигов среди сценариев набора).
+ *
+ * Простой запуск ВСЕГО набора одним прогоном без разбивки по конфигу
+ * остаётся доступен как раньше — через `createRun({scenarios: group.scenarioIds, ...})`
+ * (см. runGroup в DashboardSection.tsx), этот вызов его не заменяет.
+ *
+ * @param name Слаг набора.
+ * @param body Дефолтный конфиг запуска (см. RunGroupFanoutBody) — env обязателен.
+ */
+export function runGroupFanout(
+  name: string,
+  body: RunGroupFanoutBody,
+): Promise<{ runs: GroupFanoutRun[] }> {
+  return apiFetch<{ runs: GroupFanoutRun[] }>(
+    `/groups/${encodeURIComponent(name)}/run`,
+    { method: "POST", body: JSON.stringify(body) },
+  );
 }
 
 /**
