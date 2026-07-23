@@ -549,6 +549,51 @@ export interface ScenarioGroupDoc {
    * ради обратной совместимости — см. RunDoc.projectId.
    */
   projectId?: string;
+  /**
+   * Переопределения конфига запуска НА КОНКРЕТНЫЙ сценарий набора (ключ —
+   * id сценария из `scenarioIds`). Сценарии без записи (или весь набор при
+   * отсутствии `overrides`) используют дефолты запуска (тело запроса) —
+   * простое поведение «весь набор под одним аккаунтом» не меняется.
+   * Аддитивно/опционально ради обратной совместимости. См. валидацию и
+   * fan-out группировку в http/routes/scenarioGroups.ts.
+   */
+  overrides?: Record<string, OverrideConfig>;
+}
+
+/**
+ * Переопределение конфига запуска для одного сценария внутри набора (см.
+ * `ScenarioGroupDoc.overrides`). Каждое поле независимо: не заданное —
+ * наследуется из дефолтов запуска (тело `POST /groups/:name/run`).
+ *
+ * `env`/`accountId`/`role`/`sessionName`/`network` — то, что физически нельзя
+ * смешать в ОДНОМ Playwright-прогоне (один storageState/одна эмуляция сети на
+ * процесс), поэтому сценарии с различающимся ЭФФЕКТИВНЫМ конфигом по этим
+ * полям разносятся fan-out'ом по разным прогонам (см. `runFanOut` в
+ * http/routes/scenarioGroups.ts). `platforms` — туда же (тоже per-run env,
+ * см. `RunDoc.platforms`/QA_PLATFORMS).
+ *
+ * `timeouts` — ЗАГОТОВКА: сейчас НЕ прокидывается в исполнение (нет
+ * per-run канала для QA_TIMEOUT_* — это process-level env самого e2e, см.
+ * packages/e2e/src/config.ts) и НЕ участвует в группировке fan-out (иначе
+ * различие в таймаутах без реального эффекта плодило бы лишние прогоны).
+ * Сохраняется как часть конфига на будущее — см. TODO у runFanOut.
+ */
+export interface OverrideConfig {
+  env?: string;
+  platforms?: string;
+  accountId?: string;
+  role?: VaultRole;
+  sessionName?: string;
+  network?: RunNetworkProfile;
+  timeouts?: {
+    test?: number;
+    action?: number;
+    navigation?: number;
+    expect?: number;
+    element?: number;
+    chatReply?: number;
+    download?: number;
+  };
 }
 
 // ── ИИ-агент сборки автотест-сценариев (ручной tool-loop) ──────────────────────

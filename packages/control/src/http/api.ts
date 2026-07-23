@@ -1309,7 +1309,11 @@ export function apiRouter(deps: {
     catalogGroupsRouter({ store: deps.store, catalogPath: deps.catalogPath }),
   );
   r.use(
-    scenarioGroupsRouter({ store: deps.store, catalogPath: deps.catalogPath }),
+    scenarioGroupsRouter({
+      store: deps.store,
+      runner: deps.runner,
+      catalogPath: deps.catalogPath,
+    }),
   );
   r.use(visualRouter({ store: deps.store }));
   r.use(scenarioTemplatesRouter({ store: deps.store }));
