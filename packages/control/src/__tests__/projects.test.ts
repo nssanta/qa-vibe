@@ -22,12 +22,79 @@ import type { Runner } from "../runner/runner.js";
 import type { HitlBroker } from "../hitl/broker.js";
 import type { Vault } from "../vault/vault.js";
 import { LiveHub } from "../live/hub.js";
-import { FakeCollection } from "./fakeMongo.js";
+import { FakeCollection, type Doc } from "./fakeMongo.js";
 import {
   DEFAULT_PROJECT_NAME,
+  activeProjectStamp,
+  dedupeDefaultProjects,
   ensureDefaultProject,
+  resolveProjectScope,
 } from "../store/projects.js";
 import { gatewayTargetFromActiveProject } from "../vault/gatewayTarget.js";
+
+/**
+ * FakeCollection с эмуляцией partial-unique индекса `{isDefault:1}` (см.
+ * mongo.ts connect()): вставка ВТОРОГО документа с `isDefault:true` бросает
+ * ошибку `code:11000` — как реальный Mongo-драйвер при нарушении
+ * unique-индекса. Нужна для теста гонки параллельных ensureDefaultProject
+ * (см. код-ревью FIX1c).
+ */
+class UniqueDefaultProjectsCollection extends FakeCollection {
+  async insertOne(doc: Doc): Promise<{ insertedId: ObjectId }> {
+    if (
+      doc.isDefault === true &&
+      this.docs.some((d) => d.isDefault === true)
+    ) {
+      throw Object.assign(
+        new Error(
+          "E11000 duplicate key error collection: qa_db.projects index: isDefault_1 dup key",
+        ),
+        { code: 11000 },
+      );
+    }
+    return super.insertOne(doc);
+  }
+}
+
+/**
+ * FakeCollection-стаб: ПЕРВЫЙ insertOne бросает duplicate key и ПОПУТНО
+ * «проявляет» чужой (уже вставленный конкурентом) дефолт-документ в
+ * коллекции — детерминированная модель проигрыша гонки на партиал-уникальном
+ * индексе, без завязки на тайминг Promise.all (см. код-ревью FIX1c).
+ */
+class ConflictingFirstInsertCollection extends FakeCollection {
+  private triggered = false;
+  async insertOne(doc: Doc): Promise<{ insertedId: ObjectId }> {
+    if (!this.triggered) {
+      this.triggered = true;
+      this.docs.push({
+        _id: new ObjectId(),
+        name: DEFAULT_PROJECT_NAME,
+        createdAt: new Date(0),
+        targets: [],
+        isDefault: true,
+      });
+      throw Object.assign(
+        new Error(
+          "E11000 duplicate key error collection: qa_db.projects index: isDefault_1 dup key",
+        ),
+        { code: 11000 },
+      );
+    }
+    return super.insertOne(doc);
+  }
+}
+
+/**
+ * FakeCollection чей `findOne` симулирует РЕАЛЬНУЮ ошибку драйвера Mongo
+ * (НЕ duplicate key, НЕ «нет коллекции») — для теста FIX3: такие ошибки не
+ * должны гаситься в null/{}.
+ */
+class FlakyFindOneCollection extends FakeCollection {
+  async findOne(): Promise<Doc | null> {
+    throw new Error("connection reset by peer (эмуляция сбоя драйвера)");
+  }
+}
 
 function makeStore(): {
   store: Store;
@@ -132,6 +199,128 @@ test("GET /projects: сеет дефолтный проект при перво�
   } finally {
     await api.close();
   }
+});
+
+// ── Гонка сида дефолтного проекта (код-ревью FIX1, HIGH) ────────────────────
+
+test("ensureDefaultProject: 2 «параллельных» вызова (Promise.all) на пустой БД → в итоге РОВНО один дефолт, оба вызова сходятся на нём", async () => {
+  const projects = new UniqueDefaultProjectsCollection();
+  const settings = new FakeCollection();
+  const store = { projects, settings } as unknown as Store;
+
+  // Оба вызова стартуют «одновременно» (без await между ними) — как два
+  // параллельных первых запроса панели к ensureDefaultProject.
+  const [a, b] = await Promise.all([
+    ensureDefaultProject(store),
+    ensureDefaultProject(store),
+  ]);
+
+  assert.equal(projects.docs.length, 1); // второй дефолт НЕ расплодился
+  assert.equal(a.isDefault, true);
+  assert.equal(String(a._id), String(b._id)); // оба вызова вернули ОДИН и тот же проект
+
+  // Инвариант держится и при третьем (уже не «первом») вызове.
+  const c = await ensureDefaultProject(store);
+  assert.equal(String(c._id), String(a._id));
+  assert.equal(projects.docs.length, 1);
+});
+
+test("ensureDefaultProject: insertOne ловит duplicate key (проигрыш гонки на партиал-уникальном индексе) — не падает, отдаёт уже вставленный дефолт", async () => {
+  const projects = new ConflictingFirstInsertCollection();
+  const settings = new FakeCollection();
+  const store = { projects, settings } as unknown as Store;
+
+  const result = await ensureDefaultProject(store);
+
+  assert.equal(projects.docs.length, 1); // наша попытка insertOne НЕ создала второй документ
+  assert.equal(result.isDefault, true);
+  assert.equal(result.name, DEFAULT_PROJECT_NAME);
+
+  // Повторный вызов — идемпотентно отдаёт тот же (уже существующий) дефолт.
+  const again = await ensureDefaultProject(store);
+  assert.equal(String(again._id), String(result._id));
+  assert.equal(projects.docs.length, 1);
+});
+
+// ── Дедуп-миграция дублей isDefault (код-ревью FIX1, HIGH) ──────────────────
+
+test("dedupeDefaultProjects: на БД с 1 дефолтом — no-op, возвращает 0, ничего не меняет", async () => {
+  const { store, projects } = makeStore();
+  await ensureDefaultProject(store);
+  const before = JSON.stringify(projects.docs);
+
+  const deduped = await dedupeDefaultProjects(store);
+
+  assert.equal(deduped, 0);
+  assert.equal(JSON.stringify(projects.docs), before);
+});
+
+test("dedupeDefaultProjects: 0 дефолтов — no-op, возвращает 0", async () => {
+  const { store } = makeStore();
+  assert.equal(await dedupeDefaultProjects(store), 0);
+});
+
+test("dedupeDefaultProjects: >1 isDefault — settings.active указывает на один из дублей → он побеждает, у остальных снят isDefault", async () => {
+  const { store, projects, settings } = makeStore();
+  const idOld = new ObjectId();
+  const idNew = new ObjectId();
+  projects.docs.push({
+    _id: idOld,
+    name: "старый-дубль",
+    createdAt: new Date("2026-01-01"),
+    targets: [],
+    isDefault: true,
+  });
+  projects.docs.push({
+    _id: idNew,
+    name: "новый-дубль",
+    createdAt: new Date("2026-06-01"),
+    targets: [],
+    isDefault: true,
+  });
+  // Активная настройка указывает на НЕ самый ранний дубль — он всё равно
+  // должен победить (пин по settings.active приоритетнее createdAt).
+  await settings.updateOne(
+    { _id: "active" },
+    { $set: { projectId: String(idNew) } },
+    { upsert: true },
+  );
+
+  const deduped = await dedupeDefaultProjects(store);
+  assert.equal(deduped, 1);
+
+  const stillDefault = projects.docs.filter((p) => p.isDefault === true);
+  assert.equal(stillDefault.length, 1);
+  assert.equal(String(stillDefault[0]?._id), String(idNew));
+  const loser = projects.docs.find((p) => String(p._id) === String(idOld));
+  assert.equal(loser?.isDefault, undefined); // флаг снят ($unset)
+});
+
+test("dedupeDefaultProjects: >1 isDefault БЕЗ settings.active среди дублей — побеждает самый ранний по createdAt", async () => {
+  const { store, projects } = makeStore();
+  const idEarly = new ObjectId();
+  const idLate = new ObjectId();
+  projects.docs.push({
+    _id: idLate,
+    name: "поздний-дубль",
+    createdAt: new Date("2026-06-01"),
+    targets: [],
+    isDefault: true,
+  });
+  projects.docs.push({
+    _id: idEarly,
+    name: "ранний-дубль",
+    createdAt: new Date("2026-01-01"),
+    targets: [],
+    isDefault: true,
+  });
+  // settings.active не задан вовсе.
+
+  const deduped = await dedupeDefaultProjects(store);
+  assert.equal(deduped, 1);
+  const stillDefault = projects.docs.filter((p) => p.isDefault === true);
+  assert.equal(stillDefault.length, 1);
+  assert.equal(String(stillDefault[0]?._id), String(idEarly));
 });
 
 // ── CRUD /projects ───────────────────────────────────────────────────────────
@@ -605,4 +794,28 @@ test("scenario-groups (/groups): штампует активным проект�
   } finally {
     await api.close();
   }
+});
+
+// ── Реальные ошибки Mongo НЕ глотаются (код-ревью FIX3, MEDIUM) ─────────────
+
+test("resolveProjectScope/activeProjectStamp: неполный стор (нет коллекций projects/settings) — по-прежнему no-op, БЕЗ ошибки", async () => {
+  const bareStore = {} as unknown as Store;
+  assert.equal(await resolveProjectScope(bareStore), null);
+  assert.deepEqual(await activeProjectStamp(bareStore), {});
+});
+
+test("resolveProjectScope: реальная ошибка Mongo (стор ПОДДЕРЖИВАЕТ проекты, ошибка НЕ про «нет коллекций») пробрасывается, а не гасится в null", async () => {
+  const store = {
+    projects: new FlakyFindOneCollection(),
+    settings: new FakeCollection(),
+  } as unknown as Store;
+  await assert.rejects(() => resolveProjectScope(store), /connection reset/);
+});
+
+test("activeProjectStamp: реальная ошибка Mongo пробрасывается, а не гасится в {}", async () => {
+  const store = {
+    projects: new FlakyFindOneCollection(),
+    settings: new FakeCollection(),
+  } as unknown as Store;
+  await assert.rejects(() => activeProjectStamp(store), /connection reset/);
 });

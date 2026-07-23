@@ -14,10 +14,14 @@ import type { ProjectDoc, TargetProfile } from "./types.js";
  *
  * Все резолверы, используемые ЧУЖИМИ (уже существующими) роутами/раннером
  * (probe-роут, Runner.enqueue, списки /runs и /custom-scenarios), нарочно
- * ЗАЩИЩЕНЫ try/catch: неполный тестовый стор-мок (без коллекций
- * projects/settings — таких много в уже существующих тестах) не должен
- * ронять вызывающий код — вместо этого просто «активного проекта нет»,
- * прежнее (до-проектное) поведение.
+ * УСТОЙЧИВЫ к неполному тестовому стор-мок (без коллекций projects/settings —
+ * таких немало в уже существующих тестах): явная проверка
+ * {@link hasProjectSupport} на входе — вместо результата просто «активного
+ * проекта нет», прежнее (до-проектное) поведение. РЕАЛЬНЫЕ ошибки (напр.
+ * транзиентный сбой драйвера Mongo) при этом НЕ глотаются — раньше здесь был
+ * широкий `try/catch`, маскировавший такие ошибки тем же фолбэком, что и
+ * «стор без проектов» (см. код-ревью FIX3); теперь он пробрасывается
+ * вызывающему.
  */
 
 /** Имя дефолтного проекта, сеемого автоматически при первом обращении. */
@@ -55,6 +59,38 @@ export function newTargetId(): string {
 }
 
 /**
+ * Признак ошибки нарушения уникального индекса Mongo (E11000/code 11000).
+ * Используется, чтобы отличить ОЖИДАЕМУЮ гонку на partial-unique индексе
+ * `{isDefault:1}` (см. mongo.ts connect()) от прочих ошибок драйвера —
+ * последние не глотаем (см. {@link ensureDefaultProject}).
+ */
+function isDuplicateKeyError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: unknown }).code === 11000
+  );
+}
+
+/**
+ * Признак того, что стор ВООБЩЕ поддерживает проекты — есть коллекции
+ * `projects`/`settings`. В реальном {@link Store} они есть всегда (обычные
+ * геттеры); отсутствуют только у НЕПОЛНЫХ тестовых стор-моков (их немало в
+ * уже существующих тестах, где store — голый объект с частью коллекций).
+ * Используется, чтобы отличить «стор не поддерживает проекты» (no-op,
+ * прежнее до-проектное поведение) от РЕАЛЬНОЙ ошибки Mongo (см. код-ревью
+ * FIX3: широкий try/catch маскировал транзиентные сбои драйвера) —
+ * последнюю теперь НЕ глотаем, даём пробросить вызывающему.
+ */
+function hasProjectSupport(store: Store): boolean {
+  return (
+    (store as { projects?: unknown }).projects !== undefined &&
+    (store as { settings?: unknown }).settings !== undefined
+  );
+}
+
+/**
  * Гарантирует наличие РОВНО ОДНОГО дефолтного проекта («maracuya», сеется с
  * целями из {@link BUILTIN_GATEWAY_TARGETS}, активная — dev). Идемпотентно:
  * повторные вызовы просто возвращают уже посеянный проект.
@@ -83,14 +119,27 @@ export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
       activeTargetId: targets[0]!.id, // dev
       isDefault: true,
     };
-    const res = await store.projects.insertOne(doc);
-    doc._id = res.insertedId;
-    await store.settings.updateOne(
-      { _id: "active" },
-      { $set: { projectId: String(doc._id) } },
-      { upsert: true },
-    );
-    return doc;
+    try {
+      const res = await store.projects.insertOne(doc);
+      doc._id = res.insertedId;
+      await store.settings.updateOne(
+        { _id: "active" },
+        { $set: { projectId: String(doc._id) } },
+        { upsert: true },
+      );
+      return doc;
+    } catch (err) {
+      // Гонка параллельных первых запросов к сиду (см. код-ревью FIX1, HIGH):
+      // сюда могли одновременно дойти два вызова, оба увидевшие «дефолта нет».
+      // Partial-unique индекс {isDefault:1} (см. mongo.ts connect()) не даст
+      // вставить второй — ловим ИМЕННО duplicate key и отдаём тот, что успел
+      // вставиться первым, вместо падения/второго дефолта. Любая ДРУГАЯ
+      // ошибка — не наш случай, пробрасываем дальше.
+      if (!isDuplicateKeyError(err)) throw err;
+      const winner = await store.projects.findOne({ isDefault: true });
+      if (winner) return winner as ProjectDoc;
+      throw err;
+    }
   }
 
   // Проекты есть, но ни один не помечен isDefault (старые данные/гонка) —
@@ -101,6 +150,57 @@ export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
     { $set: { isDefault: true } },
   );
   return { ...anyProject, isDefault: true } as ProjectDoc;
+}
+
+/**
+ * Дедуп-миграция дублей `isDefault:true` (см. код-ревью FIX1, HIGH): старый
+ * код сеял дефолтный проект лениво на первом запросе, check-then-act БЕЗ
+ * блокировки и БЕЗ уникального индекса — параллельные первые запросы панели
+ * могли создать 2+ проекта с `isDefault:true`. Тогда {@link projectScopeFilter}
+ * мог взять `activeProjectId` ≠ фактический дефолт, и старые доки без
+ * `projectId` (трактуемые как принадлежащие ИМЕННО дефолтному проекту)
+ * пропадали бы из списков.
+ *
+ * Схлопывает дубли к ОДНОМУ дефолту: победитель — проект, на который
+ * указывает синглтон-настройка `settings._id:"active"` (если он сам среди
+ * дублей с `isDefault:true`), иначе — самый ранний по `createdAt` (при
+ * равенстве — по `_id`, для детерминизма). У проигравших снимается флаг
+ * `isDefault`.
+ *
+ * ВЫЗЫВАТЬ ДО создания partial-unique индекса `{isDefault:1}` (см.
+ * mongo.ts connect()) — порядок важен: индекс на уже дублирующихся данных
+ * упадёт с E11000.
+ *
+ * @param store Store.
+ * @returns Число обезличенных дублей (0, если дублей не было/был только 1).
+ */
+export async function dedupeDefaultProjects(store: Store): Promise<number> {
+  const defaults = await store.projects.find({ isDefault: true }).toArray();
+  if (defaults.length <= 1) return 0;
+
+  const activeSetting = await store.settings.findOne({ _id: "active" });
+  const pinned = activeSetting?.projectId
+    ? defaults.find((p) => String(p._id) === activeSetting.projectId)
+    : undefined;
+  const winner =
+    pinned ??
+    [...defaults].sort((a, b) => {
+      const at = a.createdAt?.getTime?.() ?? 0;
+      const bt = b.createdAt?.getTime?.() ?? 0;
+      return at !== bt ? at - bt : String(a._id).localeCompare(String(b._id));
+    })[0]!;
+
+  const loserIds = defaults
+    .filter((p) => String(p._id) !== String(winner._id))
+    .map((p) => p._id)
+    .filter((id): id is NonNullable<typeof id> => id != null);
+  if (loserIds.length === 0) return 0;
+
+  await store.projects.updateMany(
+    { _id: { $in: loserIds } },
+    { $unset: { isDefault: "" } },
+  );
+  return loserIds.length;
 }
 
 /**
@@ -154,25 +254,29 @@ export async function getDefaultProjectId(store: Store): Promise<string> {
 
 /**
  * Резолвит id активного и дефолтного проекта для скоупа LIST-эндпоинтов.
- * Возвращает `null`, если стор не поддерживает проекты (неполный тестовый
- * мок без коллекций projects/settings, либо иная ошибка резолва) — вызывающий
- * в этом случае просто не скоупит (прежнее, до-проектное поведение).
+ * Возвращает `null`, ТОЛЬКО если стор в принципе не поддерживает проекты
+ * (неполный тестовый мок без коллекций projects/settings, см.
+ * {@link hasProjectSupport}) — вызывающий в этом случае просто не скоупит
+ * (прежнее, до-проектное поведение).
+ *
+ * ВАЖНО (см. код-ревью FIX3, MEDIUM): реальные ошибки (напр. транзиентный
+ * сбой драйвера Mongo) здесь НЕ глотаются — пробрасываются вызывающему.
+ * Раньше широкий `try/catch` маскировал такие ошибки тем же `null`, что и
+ * «стор без проектов» — прогон/список рисковал молча уехать без скоупа
+ * (или, что хуже, отработать под неверным проектом) вместо явного отказа.
  *
  * @param store Store.
  */
 export async function resolveProjectScope(
   store: Store,
 ): Promise<{ activeProjectId: string; defaultProjectId: string } | null> {
-  try {
-    const def = await ensureDefaultProject(store);
-    const active = await getActiveProjectDoc(store);
-    return {
-      activeProjectId: String(active._id),
-      defaultProjectId: String(def._id),
-    };
-  } catch {
-    return null;
-  }
+  if (!hasProjectSupport(store)) return null;
+  const def = await ensureDefaultProject(store);
+  const active = await getActiveProjectDoc(store);
+  return {
+    activeProjectId: String(active._id),
+    defaultProjectId: String(def._id),
+  };
 }
 
 /**
@@ -227,18 +331,19 @@ export function belongsToActiveProject(
 
 /**
  * Штамп `{projectId}` активного проекта для документов, создаваемых
- * RunDoc/CustomScenarioDoc/ScenarioGroupDoc. Молча отдаёт `{}`, если активный
- * проект не резолвится (неполный тестовый стор) — создание документа не
- * ломается, просто без штампа (== прежнее до-проектное поведение).
+ * RunDoc/CustomScenarioDoc/ScenarioGroupDoc. Молча отдаёт `{}`, ТОЛЬКО если
+ * стор в принципе не поддерживает проекты (неполный тестовый стор, см.
+ * {@link hasProjectSupport}) — создание документа не ломается, просто без
+ * штампа (== прежнее до-проектное поведение).
+ *
+ * ВАЖНО (см. код-ревью FIX3, MEDIUM): реальные ошибки Mongo здесь НЕ
+ * глотаются — пробрасываются вызывающему (см. {@link resolveProjectScope}).
  *
  * @param store Store.
  */
 export async function activeProjectStamp(
   store: Store,
 ): Promise<{ projectId?: string }> {
-  try {
-    return { projectId: await getActiveProjectId(store) };
-  } catch {
-    return {};
-  }
+  if (!hasProjectSupport(store)) return {};
+  return { projectId: await getActiveProjectId(store) };
 }

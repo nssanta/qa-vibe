@@ -78,6 +78,20 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
+ * Id черновиков ИИ-агента сборки сценариев (`custom.ai-agent-<sessionId>`,
+ * см. llm/agentLoop.ts) — dry-run черновик на сессию, НЕ предназначен для
+ * показа пользователю в каталоге/списке кастомных сценариев (см. код-ревью
+ * FIX2, MEDIUM). Сам документ остаётся в БД (нужен для dry-run внутри
+ * сессии агента) — фильтр применяется только к ВЫДАЧЕ листингов.
+ */
+const AI_AGENT_DRAFT_ID_RE = /^custom\.ai-agent-/;
+
+/** Предикат «НЕ черновик ИИ-агента» — фильтр листингов `/catalog` и `/custom-scenarios`. */
+function isNotAiAgentDraft(doc: { id: string }): boolean {
+  return !AI_AGENT_DRAFT_ID_RE.test(doc.id);
+}
+
+/**
  * REST API `/api/v1/qa` — единый контракт для веб-панели и Telegram-бота.
  *
  * Каталог отдаётся как «код (catalog.json) + overrides из Mongo поверх»:
@@ -133,7 +147,9 @@ export function apiRouter(deps: {
       const custom = await deps.store.customScenarios
         .find({ archived: false, ...scopeFilter })
         .toArray();
-      const customScenarios = custom.map((c) => ({
+      // Черновики ИИ-агента (custom.ai-agent-<sessionId>) в каталоге не
+      // показываем — см. AI_AGENT_DRAFT_ID_RE / код-ревью FIX2.
+      const customScenarios = custom.filter(isNotAiAgentDraft).map((c) => ({
         id: c.id,
         title: c.title,
         ...(c.description ? { description: c.description } : {}),
@@ -184,7 +200,9 @@ export function apiRouter(deps: {
       .find({ ...archivedFilter, ...scopeFilter })
       .sort({ updatedAt: -1 })
       .toArray();
-    res.json({ scenarios });
+    // Черновики ИИ-агента (custom.ai-agent-<sessionId>) в списке не
+    // показываем — см. AI_AGENT_DRAFT_ID_RE / код-ревью FIX2.
+    res.json({ scenarios: scenarios.filter(isNotAiAgentDraft) });
   });
 
   r.get("/custom-scenarios/:id", async (req, res) => {

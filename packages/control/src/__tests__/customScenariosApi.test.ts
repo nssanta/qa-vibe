@@ -3,6 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
+import { writeFile, mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import express from "express";
 import { apiRouter } from "../http/api.js";
 import type { Store } from "../store/mongo.js";
@@ -45,6 +48,7 @@ function fakeLlm(replies: string[]): LlmClient & { calls: LlmCompleteOpts[] } {
 async function startApi(
   store: Store,
   llm?: LlmClient,
+  catalogPath = "/nonexistent/catalog.json",
 ): Promise<{
   url: string;
   close: () => Promise<void>;
@@ -55,7 +59,7 @@ async function startApi(
     apiRouter({
       store,
       runner: {} as unknown as Runner,
-      catalogPath: "/nonexistent/catalog.json",
+      catalogPath,
       hitl: {} as unknown as HitlBroker,
       vault: {} as unknown as Vault,
       live: new LiveHub(),
@@ -191,6 +195,60 @@ test("GET /custom-scenarios: по умолчанию скрывает архив
     const res = await fetch(`${api.url}/api/v1/qa/custom-scenarios`);
     const json = (await res.json()) as { scenarios: unknown[] };
     assert.equal(json.scenarios.length, 0);
+  } finally {
+    await api.close();
+  }
+});
+
+// ── Черновики ИИ-агента скрыты из листингов (код-ревью FIX2, MEDIUM) ────────
+
+test("GET /custom-scenarios и GET /catalog: черновик ИИ-агента (custom.ai-agent-<sessionId>) исключён из ОБОИХ листингов, обычный custom.* виден", async () => {
+  const { store, customScenarios } = makeStore();
+  const dir = await mkdtemp(join(tmpdir(), "qa-catalog-"));
+  const catalogPath = join(dir, "catalog.json");
+  await writeFile(catalogPath, JSON.stringify({ scenarios: [] }), "utf8");
+  const api = await startApi(store, undefined, catalogPath);
+  try {
+    // Обычный кастомный сценарий — должен остаться видимым в обоих листингах.
+    const created = await postJson(`${api.url}/api/v1/qa/custom-scenarios`, {
+      title: "Обычный",
+      steps: [{ type: "open_page", path: "/chat" }],
+    });
+    assert.equal(created.status, 201);
+    const normalId = (created.json.scenario as { id: string }).id;
+
+    // Черновик ИИ-агента — кладём напрямую (в реальности его создаёт
+    // agentLoop.ts runDryRun при тулле dry_run), с id custom.ai-agent-<sessionId>.
+    const now = new Date();
+    await customScenarios.insertOne({
+      id: "custom.ai-agent-abc123",
+      title: "ИИ-агент: черновик сценария (сессия abc123)",
+      description: "Временный сценарий для dry_run ИИ-агента сборки автотестов.",
+      steps: [{ type: "open_page", path: "/chat" }],
+      suites: ["custom"],
+      envPolicy: {},
+      archived: false,
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+    });
+    // Сам документ остаётся в БД (нужен для dry-run внутри сессии агента) —
+    // фикс скрывает его только из ВЫДАЧИ листингов, не из хранилища.
+    assert.equal(customScenarios.docs.length, 2);
+
+    const list = await fetch(`${api.url}/api/v1/qa/custom-scenarios`);
+    const listJson = (await list.json()) as { scenarios: { id: string }[] };
+    assert.equal(listJson.scenarios.length, 1);
+    assert.equal(listJson.scenarios[0]?.id, normalId);
+    assert.ok(!listJson.scenarios.some((s) => s.id.startsWith("custom.ai-agent-")));
+
+    const catalog = await fetch(`${api.url}/api/v1/qa/catalog`);
+    const catalogJson = (await catalog.json()) as {
+      scenarios: { id: string }[];
+    };
+    const catalogIds = catalogJson.scenarios.map((s) => s.id);
+    assert.ok(catalogIds.includes(normalId));
+    assert.ok(!catalogIds.some((id) => id.startsWith("custom.ai-agent-")));
   } finally {
     await api.close();
   }

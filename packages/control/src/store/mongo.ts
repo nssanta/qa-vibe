@@ -22,6 +22,7 @@ import type {
   WebhookDoc,
 } from "./types.js";
 import { log } from "../log.js";
+import { dedupeDefaultProjects } from "./projects.js";
 
 /**
  * Обёртка над Mongo: ленивое подключение, типизированные коллекции, индексы.
@@ -92,10 +93,24 @@ export class Store {
     // sessionId), события сессии — постраничная выборка по (sessionId, seq).
     await this.aiAgentSessions.createIndex({ sessionId: 1 }, { unique: true });
     await this.aiAgentEvents.createIndex({ sessionId: 1, seq: 1 });
-    // Проекты: быстрый поиск дефолтного проекта при сиде/фолбэке (см.
-    // store/projects.ts ensureDefaultProject). Настройка активного проекта —
-    // единственный документ `_id:"active"` (уникальность даёт сам _id).
-    await this.projects.createIndex({ isDefault: 1 });
+    // Проекты (см. код-ревью FIX1, HIGH): ДЕДУП дублей isDefault:true —
+    // СНАЧАЛА, до создания уникального индекса (иначе создание индекса на
+    // уже дублирующихся данных упадёт с E11000). Дедуп схлопывает старые
+    // артефакты гонки (лениво сеянный дефолт до этого фикса) к ОДНОМУ
+    // дефолтному проекту — см. store/projects.ts dedupeDefaultProjects.
+    const dedupedDefaults = await dedupeDefaultProjects(this);
+    if (dedupedDefaults > 0) {
+      log.warn("projects: дедуп дублей isDefault", {
+        deduped: dedupedDefaults,
+      });
+    }
+    // Partial-unique индекс: гарантирует РОВНО ОДИН isDefault:true на уровне
+    // самой БД (не только check-then-act в коде, см. ensureDefaultProject) —
+    // закрывает окно гонки параллельных первых запросов к сиду.
+    await this.projects.createIndex(
+      { isDefault: 1 },
+      { unique: true, partialFilterExpression: { isDefault: true } },
+    );
     log.info("mongo connected", { db: this.dbName });
   }
 
