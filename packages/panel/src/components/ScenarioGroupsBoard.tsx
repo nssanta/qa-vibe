@@ -1,4 +1,5 @@
 import { ApiErrorBanner, Banner } from "./Banner";
+import { MY_SETS_ACCENT_STYLE } from "../catalogAccent";
 import { confirmDialog } from "./ConfirmModal";
 import { deleteScenarioGroup, type ScenarioGroup } from "../api/scenarioGroups";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
@@ -81,7 +82,11 @@ export function ScenarioGroupsBoard({
 
   if (groupsNotReady) {
     return (
-      <section className="panel-block scenario-groups" data-augmented-ui="tl-clip br-clip border">
+      <section
+        className="panel-block scenario-groups"
+        data-augmented-ui="tl-clip br-clip border"
+        style={MY_SETS_ACCENT_STYLE}
+      >
         <div className="panel-block__header">
           <h2>Мои наборы</h2>
         </div>
@@ -114,7 +119,11 @@ export function ScenarioGroupsBoard({
   };
 
   return (
-    <section className="panel-block scenario-groups" data-augmented-ui="tl-clip br-clip border">
+    <section
+      className="panel-block scenario-groups"
+      data-augmented-ui="tl-clip br-clip border"
+      style={MY_SETS_ACCENT_STYLE}
+    >
       <div className="panel-block__header">
         <h2>Мои наборы</h2>
         <div className="panel-block__header-actions">

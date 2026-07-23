@@ -5,6 +5,7 @@ import {
   renameCatalogGroup,
   type CatalogGroup,
 } from "../api/catalogGroups";
+import { isKnownCatalogCategory, MY_FOLDERS_ACCENT_STYLE, suiteAccentStyle } from "../catalogAccent";
 import { setCatalogCreateFolderIntent, useCatalogDensity, type Route } from "../hooks";
 import type { ScenarioMeta } from "../types";
 import { ApiErrorBanner, Banner } from "./Banner";
@@ -310,7 +311,11 @@ export function CatalogFolderBoard({
   };
 
   return (
-    <section className="panel-block catalog-folders" data-augmented-ui="tl-clip br-clip border">
+    <section
+      className="panel-block catalog-folders"
+      data-augmented-ui="tl-clip br-clip border"
+      style={MY_FOLDERS_ACCENT_STYLE}
+    >
       <div className="panel-block__header">
         <h2>Мои папки</h2>
         <div className="panel-block__header-actions">
@@ -400,15 +405,22 @@ export function CatalogFolderBoard({
             const isNone = group === undefined;
             const isRenaming = !isNone && renamingId === group._id;
             const open = isOpen(id);
+            // Акцент категории (issue #29) — только если имя папки СОВПАЛО с
+            // известной suite-категорией (см. catalogAccent.ts): рисовать
+            // нейтральный дот на КАЖДОЙ произвольно названной своей папке было
+            // бы шумом, а не акцентом, поэтому здесь — строго opt-in.
+            const knownCat = !isNone && isKnownCatalogCategory(group.name);
             return (
               <div
                 className={
                   "catalog-folder-section" +
                   (isNone ? " catalog-folder-section--none" : "") +
                   (open ? " catalog-folder-section--open" : "") +
-                  (dragOverId === id ? " catalog-folder-section--drop-over" : "")
+                  (dragOverId === id ? " catalog-folder-section--drop-over" : "") +
+                  (knownCat ? " catalog-folder-section--accent" : "")
                 }
                 key={id}
+                style={knownCat ? suiteAccentStyle(group.name) : undefined}
               >
                 <div
                   className="catalog-folder-section__header"
@@ -453,6 +465,7 @@ export function CatalogFolderBoard({
                         title={open ? "Свернуть папку" : "Развернуть папку"}
                       >
                         <IconChevron open={open} />
+                        {knownCat && <span className="cat-accent-dot" aria-hidden="true" />}
                         <strong>{isNone ? "Без папки" : group.name}</strong>
                         <span className="hint">{list.length}</span>
                       </button>

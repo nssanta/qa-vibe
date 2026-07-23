@@ -6,6 +6,7 @@ import {
   listCatalogGroups,
   moveScenario,
 } from "../api/catalogGroups";
+import { suiteAccentStyle } from "../catalogAccent";
 import { listScenarioGroups, type ScenarioGroup } from "../api/scenarioGroups";
 import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
@@ -522,9 +523,10 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
               const isOpen = openSuites.has(suite);
               const quarantinedInSuite = list.filter((s) => effectiveOverride(s, patch).quarantined === true).length;
               return (
-                <div className="suite-accordion" key={suite}>
+                <div className="suite-accordion" key={suite} style={suiteAccentStyle(suite)}>
                   <button className="suite-accordion__header" onClick={() => toggleSuite(suite)}>
                     <IconChevron open={isOpen} />
+                    <span className="cat-accent-dot" aria-hidden="true" />
                     <strong>{suite}</strong>
                     <span className="hint">
                       {list.length} сценариев{quarantinedInSuite > 0 ? `, ${quarantinedInSuite} в карантине` : ""}

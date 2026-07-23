@@ -1,5 +1,6 @@
 import { isPhosphorTheme, useSecondsSince, useSelectedEnv, type Theme } from "../hooks";
 import type { RunsHealth } from "../runStats";
+import { IconLogoMark } from "./icons";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 
 /** Тултип/aria-подпись ambient-индикатора здоровья прогонов (см. HudHealthDot ниже). */
@@ -32,7 +33,11 @@ function HudHealthDot({ health }: { health: RunsHealth | null }): JSX.Element {
  * окружение, live-индикатор связи с control-plane и время последней синхронизации.
  *
  * В фосфорных темах шапка терминальная («QA.CONTROL … ● LINK-OK»);
- * в строгой тёмной — сдержанная («QA … ONLINE»).
+ * в строгой тёмной — сдержанная («QA … ONLINE»). Марка (IconLogoMark) и
+ * приглушённый тег-лайн — общие для обоих вариантов (issue #29, branding
+ * polish); тег-лайн первым уходит на узких экранах (styles.css), чтобы не
+ * спорить с HUD-кластером и не ломать сборку рейла в горизонтальную ленту
+ * на мобилке (см. sidebar-nav.css, брейкпоинт 920px).
  *
  * @param online   Есть ли свежий успешный ответ control-plane (иначе — OFFLINE).
  * @param updatedAt Метка времени последнего успешного ответа (мс) или null.
@@ -57,14 +62,11 @@ export function HudBar({
   return (
     <header className="hud-bar">
       <div className="hud-bar__brand">
-        {phosphor ? (
-          <span className="hud-bar__sys">QA.CONTROL</span>
-        ) : (
-          <>
-            <span className="hud-bar__glyph">◆</span>
-            <span className="hud-bar__sys">QA</span>
-          </>
-        )}
+        <span className="hud-bar__mark" aria-hidden="true">
+          <IconLogoMark size={16} />
+        </span>
+        <span className="hud-bar__sys">{phosphor ? "QA.CONTROL" : "QA"}</span>
+        <span className="hud-bar__tagline">мультиплатформенная QA-автоматизация</span>
       </div>
 
       <div className="hud-bar__spacer" />
