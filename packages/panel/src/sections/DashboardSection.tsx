@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
 import { ApiError, createRun, getCatalog, getRuns, parseAccountKeyForRun } from "../api";
 import { listScenarioGroups } from "../api/scenarioGroups";
+import { getActiveProject, type ProjectDoc, type TargetProfile } from "../api/projects";
 import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
 import { StackedBar } from "../components/Bars";
@@ -48,6 +49,44 @@ function scenarioTitlesTooltip(ids: string[] | undefined, scenarios: ScenarioMet
 }
 
 /**
+ * Короткий адрес из webUrl цели (убираем протокол и хвостовой слэш) — чтобы
+ * «цель» в лончбаре читалась так же компактно, как статичный фолбэк targetHost.
+ */
+function hostFromWebUrl(webUrl: string): string {
+  return webUrl.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+}
+
+/**
+ * Адрес «цели» прогона для показа: берём webUrl цели АКТИВНОГО ПРОЕКТА —
+ * предпочтительно цели, чей env совпадает с выбранным в форме env; иначе
+ * активную цель проекта. Так «цель» становится конфигом и переключается вместе
+ * с проектом (а не остаётся захардкоженной под один продукт). Фолбэк на
+ * статичную карту targetHost(env) — если проекты недоступны (эндпоинт не
+ * смонтирован / нет цели / у цели пустой webUrl), т.е. прежнее поведение панели.
+ *
+ * @param project Активный проект (или null, если проекты недоступны).
+ * @param activeTarget Активная цель проекта (или null).
+ * @param env Выбранное в форме окружение.
+ * @return Готовая к показу строка адреса цели.
+ */
+function resolveTargetHost(
+  project: ProjectDoc | null,
+  activeTarget: TargetProfile | null,
+  env: string,
+): string {
+  if (project !== null) {
+    const byEnv = project.targets.find(
+      (t) => t.env === env && typeof t.webUrl === "string" && t.webUrl.trim() !== "",
+    );
+    if (byEnv !== undefined) return hostFromWebUrl(byEnv.webUrl);
+    if (activeTarget !== null && typeof activeTarget.webUrl === "string" && activeTarget.webUrl.trim() !== "") {
+      return hostFromWebUrl(activeTarget.webUrl);
+    }
+  }
+  return targetHost(env);
+}
+
+/**
  * Дашборд-главная: стат-карточки → сводка (кольцо pass-rate + тренд + разбивка
  * по наборам) → форма запуска → «Сейчас» (живые running/queued) → «Журнал»
  * (лента последних прогонов). Все данные — один опрос `GET /runs` (5с), кроме
@@ -57,6 +96,14 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
   const phosphor = isPhosphorTheme(theme);
   const runsQuery = useFetch((signal) => getRuns(50, signal), { intervalMs: 5000 });
   const catalogQuery = useFetch((signal) => getCatalog(signal), { intervalMs: 30000 });
+  // Активный проект скоупит «цель» прогона: адрес берём из его целей (webUrl),
+  // а не из статичной карты — так «цель» в лончбаре меняется при переключении
+  // проекта. Лёгкий интервал; глобальный рефреш при смене проекта уже эмитит
+  // ProjectSwitcher (useFetch подписан на шину). Недоступность (404/501) не
+  // страшна — resolveTargetHost сам откатится на targetHost(env).
+  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), { intervalMs: 30000 });
+  const activeProject = activeProjectQuery.data?.project ?? null;
+  const activeTarget = activeProjectQuery.data?.target ?? null;
 
   const [suiteSelect, setSuiteSelect] = useState(KNOWN_SUITES[0] ?? "daily");
   const [suiteCustom, setSuiteCustom] = useState("");
@@ -102,8 +149,10 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
     if (env === "prod") {
       const ok = await confirmDialog({
         title: "Запуск по БОЕВОМУ проду",
-        message: `Набор «${group.title}» пойдёт на боевом ${targetHost(
-          "prod",
+        message: `Набор «${group.title}» пойдёт на боевом ${resolveTargetHost(
+          activeProject,
+          activeTarget,
+          env,
         )} в ПОЛНОМ режиме — деструктивные действия и трата кредитов разрешены. Продолжить?`,
         confirmLabel: "Запустить на проде",
         cancelLabel: "Отмена",
@@ -137,8 +186,10 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
     if (env === "prod") {
       const ok = await confirmDialog({
         title: "Запуск по БОЕВОМУ проду",
-        message: `Прогон «${effectiveSuite}» пойдёт на боевом ${targetHost(
-          "prod",
+        message: `Прогон «${effectiveSuite}» пойдёт на боевом ${resolveTargetHost(
+          activeProject,
+          activeTarget,
+          env,
         )} в ПОЛНОМ режиме — деструктивные действия и трата кредитов разрешены. Продолжить?`,
         confirmLabel: "Запустить на проде",
         cancelLabel: "Отмена",
@@ -415,7 +466,7 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
             </button>
             <span className="mission-form__target hint">
               набор: <strong>{effectiveSuite}</strong> · env <strong>{env}</strong> · цель{" "}
-              <strong>{targetHost(env)}</strong>
+              <strong>{resolveTargetHost(activeProject, activeTarget, env)}</strong>
             </span>
           </div>
         </form>

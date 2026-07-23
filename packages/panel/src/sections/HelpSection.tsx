@@ -15,7 +15,6 @@ import {
   IconPlus,
   IconRedTeam,
   IconSchedule,
-  IconSun,
   IconTrends,
 } from "../components/icons";
 
@@ -598,11 +597,6 @@ const SOON_ITEMS: SoonItem[] = [
     text: "Сверка вёрстки с дизайн-макетом: визуальные диффы и отклонения раскладки.",
   },
   {
-    icon: IconDashboard,
-    title: "Проекты",
-    text: "Отдельные рабочие окружения: свои наборы, доступы и настройки под проект.",
-  },
-  {
     icon: IconPalette,
     title: "Профили браузера",
     text: "Готовые профили (cookies, локаль, устройство) — переиспользуемые между прогонами.",
@@ -611,11 +605,6 @@ const SOON_ITEMS: SoonItem[] = [
     icon: IconCopy,
     title: "Гибкий per-test конфиг",
     text: "Переопределение параметров прогона на уровне отдельного теста.",
-  },
-  {
-    icon: IconSun,
-    title: "Ambient-статус",
-    text: "Фоновый индикатор здоровья стенда — виден без захода в панель.",
   },
 ];
 
@@ -663,6 +652,10 @@ export function HelpSection(): JSX.Element {
   const [focusId, setFocusId] = useState<string | null>(null);
   const focusTimer = useRef<number | undefined>(undefined);
 
+  // Скролл-спай: id раздела, который сейчас у верхней кромки — для подсветки
+  // активного пункта в левой липкой суб-навигации (см. observer ниже).
+  const [activeToc, setActiveToc] = useState<string | null>(null);
+
   /** Мягкий скролл к блоку по id + кратковременная подсветка. */
   const goTo = (id: string): void => {
     const el = document.getElementById(id);
@@ -670,6 +663,8 @@ export function HelpSection(): JSX.Element {
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
     setFocusId(id);
+    // Сразу подсвечиваем выбранный пункт в левой навигации (не дожидаясь спая).
+    setActiveToc(id);
     if (focusTimer.current !== undefined) window.clearTimeout(focusTimer.current);
     focusTimer.current = window.setTimeout(() => setFocusId(null), 1600);
   };
@@ -696,6 +691,34 @@ export function HelpSection(): JSX.Element {
     };
   }, []);
 
+  // Скролл-спай для левой суб-навигации: подсвечиваем раздел у верхней кромки.
+  // Наблюдаем секции по их id (стабильны, из модульных констант — поэтому deps
+  // пустые). rootMargin сверху ≈ высота липкой HUD-полосы, снизу отсекаем нижние
+  // 55% вьюпорта, чтобы «активным» считался раздел ближе к верху. Наблюдатель
+  // ничего не анимирует — под reduced-motion его трогать не нужно.
+  useEffect(() => {
+    const ids = [
+      ...TOC_HEAD.map((e) => e.id),
+      ...DOC_SECTIONS.map((s) => s.id),
+      ...TOC_TAIL.map((e) => e.id),
+    ];
+    const els = ids
+      .map((id) => document.getElementById(id))
+      .filter((el): el is HTMLElement => el !== null);
+    if (els.length === 0) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const top = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        if (top !== undefined) setActiveToc(top.target.id);
+      },
+      { rootMargin: "-88px 0px -55% 0px", threshold: 0 },
+    );
+    els.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
+
   const toc: TocEntry[] = [
     ...TOC_HEAD,
     ...DOC_SECTIONS.map((s) => ({ id: s.id, label: s.nav })),
@@ -703,7 +726,31 @@ export function HelpSection(): JSX.Element {
   ];
 
   return (
-    <div className="page">
+    <div className="page help-page">
+      {/* Левая липкая суб-навигация по разделам доки: на широком экране —
+          оглавление всегда под рукой при скролле (растёт вместе с докой); на
+          узком (CSS) колонка прячется, а роль оглавления берут верхние чипы
+          (.doc-toc) — деградация к прежнему поведению. Стиль «Фосфор», токены. */}
+      <aside className="help-subnav" aria-label="Навигация по документации">
+        <div className="help-subnav__sticky">
+          <div className="help-subnav__title">На странице</div>
+          <nav className="help-subnav__nav">
+            {toc.map((e) => (
+              <button
+                key={e.id}
+                type="button"
+                className={`help-subnav__link ${activeToc === e.id ? "help-subnav__link--active" : ""}`}
+                aria-current={activeToc === e.id ? "true" : undefined}
+                onClick={() => goTo(e.id)}
+              >
+                {e.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      </aside>
+
+      <div className="help-main">
       {/* Интро + оглавление */}
       <section className="panel-block doc-scroll" id="doc-top" data-augmented-ui="tl-clip br-clip border">
         <div className="panel-block__header">
@@ -828,6 +875,7 @@ export function HelpSection(): JSX.Element {
           ))}
         </div>
       </section>
+      </div>
     </div>
   );
 }

@@ -571,8 +571,10 @@ body::before {
 .app__body {
   display: grid;
   /* minmax(0,1fr) — критично: без него широкий блок в основной колонке распирает
-     всю страницу (min-width авто у grid-элемента = ширина контента). */
-  grid-template-columns: 216px minmax(0, 1fr);
+     всю страницу (min-width авто у grid-элемента = ширина контента).
+     Рейл 232px (было 216): чуть шире — длинные пункты навигации («Нагрузочные
+     тесты» и т.п.) читаются свободнее, а бейдж «СКОРО» не жмётся к краю. */
+  grid-template-columns: 232px minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -4498,6 +4500,121 @@ body::after {
 
 :root[data-theme^="phosphor"] .doc-toc__link:hover {
   text-shadow: var(--ts-accent);
+}
+
+/* ── Справка: левая липкая суб-навигация по разделам доки ────────────────────
+   Верхних чипов-оглавления мало при росте документации — на широком экране
+   даём липкую колонку слева (всегда под рукой при скролле, с подсветкой
+   текущего раздела через scroll-spy). На узком (≤1100px) колонка прячется, а
+   роль оглавления снова берут верхние чипы (.doc-toc) — прежнее поведение.
+   Только токены тем → одинаково читается во всех 7 пресетах. */
+.page.help-page {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: 22px;
+}
+
+/* Сама колонка тянется на всю высоту грид-строки (stretch по умолчанию) — это
+   даёт .help-subnav__sticky пространство для «прилипания»; если бы колонка
+   сжималась под контент, sticky некуда было бы ехать. */
+.help-subnav {
+  min-width: 0;
+}
+
+.help-subnav__sticky {
+  position: sticky;
+  top: calc(var(--hud-h) + 16px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background-color: var(--bg-elevated);
+  background-image: var(--panel-grad);
+  /* Длинное оглавление не вылезает за экран — скроллится внутри себя. */
+  max-height: calc(100vh - var(--hud-h) - 32px);
+  overflow-y: auto;
+}
+
+:root[data-theme^="phosphor"] .help-subnav__sticky {
+  border-radius: 0;
+}
+
+.help-subnav__title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 2px 9px 6px;
+}
+
+.help-subnav__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.help-subnav__link {
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-left: 2px solid transparent;
+  border-radius: 4px;
+  padding: 6px 9px;
+  cursor: pointer;
+  transition:
+    color 0.14s ease-out,
+    background 0.14s ease-out,
+    border-color 0.14s ease-out;
+}
+
+.help-subnav__link:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.help-subnav__link--active {
+  color: var(--accent);
+  background: var(--marker-fill);
+  border-left-color: var(--accent);
+}
+
+:root[data-theme^="phosphor"] .help-subnav__link--active {
+  text-shadow: var(--ts-accent);
+}
+
+/* Широкий экран: оглавление ведёт левая колонка — верхние чипы прячем, чтобы
+   не дублировать одно и то же оглавление дважды. */
+@media (min-width: 1101px) {
+  .help-page .doc-toc {
+    display: none;
+  }
+}
+
+/* Узкий экран: липкой колонке не место — грид схлопывается в одну колонку,
+   аside прячется, а верхние чипы (.doc-toc) снова работают оглавлением. */
+@media (max-width: 1100px) {
+  .page.help-page {
+    display: flex;
+    flex-direction: column;
+  }
+  .help-subnav {
+    display: none;
+  }
+}
+
+/* Обёртка контента справки — вертикальный ритм секций (раньше его давал flex
+   у .page, теперь .page — грид с колонкой навигации). */
+.help-main {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
 }
 
 /* Список карточек-разделов. */
