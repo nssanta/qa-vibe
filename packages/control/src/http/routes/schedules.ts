@@ -115,7 +115,24 @@ export function schedulesRouter(deps: {
       res.status(404).json({ error: "schedule not found" });
       return;
     }
-    const parsed = validateInput(req.body as ScheduleInput);
+    // PUT — частичное обновление: мержим присланные поля ПОВЕРХ существующего
+    // документа, а не заменяем целиком. Без этого быстрый тумблер enabled (шлёт
+    // только `{enabled}`) всегда валился бы на «name обязателен», а правка через
+    // форму (которая не знает про scenarios/accountId/browserState) молча
+    // затирала бы эти поля дефолтами.
+    const body = (req.body ?? {}) as ScheduleInput;
+    const merged: ScheduleInput = {
+      name: body.name ?? existing.name,
+      cron: body.cron ?? existing.cron,
+      suite: body.suite ?? existing.suite,
+      env: body.env ?? existing.env,
+      scenarios: body.scenarios ?? existing.scenarios,
+      accountId: body.accountId ?? existing.accountId,
+      browserState: body.browserState ?? existing.browserState,
+      enabled: body.enabled ?? existing.enabled,
+      webhookUrl: body.webhookUrl ?? existing.webhookUrl,
+    };
+    const parsed = validateInput(merged);
     if ("error" in parsed) {
       res.status(400).json({ error: parsed.error });
       return;
