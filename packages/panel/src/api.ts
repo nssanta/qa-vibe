@@ -11,9 +11,12 @@ import type {
   HitlPendingResponse,
   RunDetailResponse,
   RunDiagnosesResponse,
+  RunEventChannel,
+  RunEventsResponse,
   RunLogResponse,
   RunsListResponse,
   ScenarioTemplatesResponse,
+  ServerLogsResponse,
   StepTemplatesResponse,
   StopRunResponse,
   TrendsResponse,
@@ -243,6 +246,66 @@ export function getRunLog(
     `/runs/${seq}/log${qs !== "" ? `?${qs}` : ""}`,
     { signal },
   );
+}
+
+/**
+ * GET /runs/:seq/events — журнал наблюдаемости прогона с фильтром по каналу
+ * (задача #19): `channel=console|network|sse` — события браузера того типа;
+ * `channel=step` — журнал шагов теста (test-begin/test-end/step-end, то же
+ * самое, что getRunLog, но через единую ручку канала). Пагинация та же, что и
+ * у getRunLog («после этого id», курсор `nextAfter`).
+ *
+ * @param seq Номер прогона.
+ * @param channel Канал наблюдаемости.
+ * @param opts `after` — курсор; `limit` — размер страницы (бэк ограничивает 1..500, дефолт 300).
+ */
+export function getRunEvents(
+  seq: number,
+  channel: RunEventChannel,
+  opts: { after?: string; limit?: number } = {},
+  signal?: AbortSignal,
+): Promise<RunEventsResponse> {
+  const params = new URLSearchParams({ channel });
+  if (opts.after !== undefined && opts.after !== "")
+    params.set("after", opts.after);
+  if (opts.limit !== undefined) params.set("limit", String(opts.limit));
+  return apiFetch<RunEventsResponse>(`/runs/${seq}/events?${params.toString()}`, {
+    signal,
+  });
+}
+
+/**
+ * GET /logs — серверные логи сервисов платформы из Loki (Grafana
+ * datasource-proxy), см. control/src/observability/loki.ts. Окружение может
+ * быть не сконфигурировано на бэке (нет `QA_GRAFANA_*` для стенда) — тогда
+ * ручка отвечает ApiError(503); вызывающий код должен показать это как
+ * «модуль логов не настроен», а не как реальный сбой.
+ *
+ * @param opts.env Окружение прогона (dev/prod/local — определяет суффикс лейбла на бэке).
+ * @param opts.services Имена сервисов платформы БЕЗ суффикса стенда (llm-orchestrator, …).
+ * @param opts.minutes Окно «последние N минут» (бэк ограничивает ≤240).
+ * @param opts.contains Подстрока-фильтр по тексту строки лога.
+ * @param opts.limit Максимум строк НА СЕРВИС (бэк ограничивает ≤500).
+ */
+export function getServerLogs(
+  opts: {
+    env: string;
+    services: string[];
+    minutes?: number;
+    contains?: string;
+    limit?: number;
+  },
+  signal?: AbortSignal,
+): Promise<ServerLogsResponse> {
+  const params = new URLSearchParams({
+    env: opts.env,
+    services: opts.services.join(","),
+  });
+  if (opts.minutes !== undefined) params.set("minutes", String(opts.minutes));
+  if (opts.contains !== undefined && opts.contains !== "")
+    params.set("contains", opts.contains);
+  if (opts.limit !== undefined) params.set("limit", String(opts.limit));
+  return apiFetch<ServerLogsResponse>(`/logs?${params.toString()}`, { signal });
 }
 
 /** POST /runs/:seq/stop — остановить прогон. */

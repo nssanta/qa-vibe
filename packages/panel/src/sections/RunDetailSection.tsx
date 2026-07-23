@@ -15,9 +15,11 @@ import {
 import { AiDiagnosisCard } from "../components/AiDiagnosisCard";
 import { ApiErrorBanner } from "../components/Banner";
 import { DurationBar } from "../components/Bars";
+import { BrowserEventsTab } from "../components/BrowserEventsTab";
 import { Chip, KindBadge } from "../components/Chip";
 import { LiveDot } from "../components/LiveDot";
 import { RunLiveLog } from "../components/RunLiveLog";
+import { ServerLogsTab } from "../components/ServerLogsTab";
 import { SkeletonRows } from "../components/Skeleton";
 import { StatusBadge } from "../components/StatusBadge";
 import { IconChevron, IconCopy } from "../components/icons";
@@ -29,11 +31,38 @@ import { describeDraftStep, stepGlyph } from "../steps";
 import { classifyStatus } from "../statusKinds";
 import type { AiDiagnosisEntry, RunStatus, RunTestAttachment, RunTestResult, ScenarioMeta } from "../types";
 import "../styles/live-log.css";
+import "../styles/run-events.css";
 
 type StatusFilter = "all" | "failed" | "skipped";
 
-/** Вид деталки прогона: «Обзор» (текущий, по perTest) или «Живой лог» (журнал run_events). */
-type DetailView = "overview" | "log";
+/**
+ * Вкладка деталки прогона: «Обзор» (текущий, по perTest) — таблица тестов с
+ * фильтром; «Шаги» — существующий журнал шагов (бывший «Живой лог», см.
+ * RunLiveLog, содержимое не менялось, только имя вкладки); «Консоль» / «Сеть» /
+ * «SSE» — браузерная наблюдаемость прогона (см. BrowserEventsTab, задача #19);
+ * «Логи сервера» — серверные логи из Grafana/Loki (см. ServerLogsTab).
+ */
+type DetailView = "overview" | "step" | "console" | "network" | "sse" | "serverLogs";
+
+/** Подписи вкладок деталки прогона — единый источник для заголовка и кнопок-табов. */
+const DETAIL_TABS: { id: DetailView; label: string }[] = [
+  { id: "overview", label: "Обзор" },
+  { id: "step", label: "Шаги" },
+  { id: "console", label: "Консоль" },
+  { id: "network", label: "Сеть" },
+  { id: "sse", label: "SSE" },
+  { id: "serverLogs", label: "Логи сервера" },
+];
+
+/** Заголовок секции по активной вкладке (см. DETAIL_TABS). */
+const DETAIL_VIEW_TITLE: Record<DetailView, string> = {
+  overview: "Тесты",
+  step: "Шаги",
+  console: "Консоль",
+  network: "Сеть",
+  sse: "SSE",
+  serverLogs: "Логи сервера",
+};
 
 /** Тест с исходным индексом в полном перечне perTest (для подсветки новых строк). */
 interface IndexedTest {
@@ -1013,6 +1042,23 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
     setDiagnosesPollMs(missing ? 4000 : 0);
   }, [status, perTest, diagnosesById]);
 
+  /**
+   * Сервисы, «связанные» со сценариями этого прогона (ScenarioMeta.relatedServices,
+   * см. каталог) — предзаполняют список сервисов на вкладке «Логи сервера»
+   * (см. ServerLogsTab), чтобы не гадать, какие сервисы смотреть при падении.
+   * Пусто, если ни у одного теста прогона нет «головы» в каталоге с этим полем
+   * (кастомные/ручные сценарии, старые прогоны без scenarioId).
+   */
+  const relatedServicesForRun = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of perTest) {
+      if (t.scenarioId === undefined || t.scenarioId === null || t.scenarioId === "") continue;
+      const scenario = scenarioById.get(t.scenarioId);
+      for (const svc of scenario?.relatedServices ?? []) set.add(svc);
+    }
+    return Array.from(set);
+  }, [perTest, scenarioById]);
+
   /** Id упавших тестов, у которых есть scenarioId (только такие можно перезапустить точечно). */
   const failedScenarioIds = useMemo(() => {
     const ids = new Set<string>();
@@ -1234,22 +1280,18 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
 
           <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
             <div className="panel-block__header">
-              <h2>{view === "overview" ? "Тесты" : "Живой лог"}</h2>
+              <h2>{DETAIL_VIEW_TITLE[view]}</h2>
               <div className="filter-tabs" role="group" aria-label="Вид деталки прогона">
-                <button
-                  type="button"
-                  className={view === "overview" ? "filter-tab filter-tab--active" : "filter-tab"}
-                  onClick={() => setView("overview")}
-                >
-                  Обзор
-                </button>
-                <button
-                  type="button"
-                  className={view === "log" ? "filter-tab filter-tab--active" : "filter-tab"}
-                  onClick={() => setView("log")}
-                >
-                  Живой лог
-                </button>
+                {DETAIL_TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={view === t.id ? "filter-tab filter-tab--active" : "filter-tab"}
+                    onClick={() => setView(t.id)}
+                  >
+                    {t.label}
+                  </button>
+                ))}
               </div>
               {view === "overview" && (
                 <div className="filter-tabs">
@@ -1275,7 +1317,25 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
               )}
             </div>
 
-            {view === "log" && <RunLiveLog seq={data.run.seq} status={data.run.status} />}
+            {/* «Шаги» — существующий журнал шагов, содержимое не менялось (см. RunLiveLog),
+                только переехал под вкладку в общей раскладке (задача #19). */}
+            {view === "step" && <RunLiveLog seq={data.run.seq} status={data.run.status} />}
+
+            {/* Браузерная наблюдаемость (задача #19) — лениво монтируется только для
+                активной вкладки, чтобы не тянуть все 3 канала впрок (см. BrowserEventsTab). */}
+            {view === "console" && (
+              <BrowserEventsTab seq={data.run.seq} status={data.run.status} channel="console" />
+            )}
+            {view === "network" && (
+              <BrowserEventsTab seq={data.run.seq} status={data.run.status} channel="network" />
+            )}
+            {view === "sse" && <BrowserEventsTab seq={data.run.seq} status={data.run.status} channel="sse" />}
+
+            {/* Серверные логи (Grafana/Loki, задача #19) — env берём из самого прогона,
+                сервисы предзаполняем relatedServices сценариев прогона (см. выше). */}
+            {view === "serverLogs" && (
+              <ServerLogsTab env={data.run.env} defaultServices={relatedServicesForRun} />
+            )}
 
             {view === "overview" && perTest.length === 0 && (
               <div className="empty-state">

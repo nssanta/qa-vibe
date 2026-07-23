@@ -1,0 +1,76 @@
+/* Стили вкладок наблюдаемости деталки прогона (задача #19): «Консоль» /
+   «Сеть» / «SSE» (BrowserEventsTab) и «Логи сервера» (ServerLogsTab).
+   ТОЛЬКО переменные тем (var(--...)) — палитра статусов переиспользует
+   .num--ok/--err/--warn/--muted и .table__row--danger из styles.css, здесь —
+   только раскладка. */
+
+.events-tab {
+  margin-top: 4px;
+}
+
+.events-tab__more {
+  margin-top: 12px;
+}
+
+/* Компактная моноширинная таблица событий — общая для всех каналов. */
+.events-table {
+  font-size: 12px;
+}
+
+.events-table th,
+.events-table td {
+  white-space: nowrap;
+}
+
+.events-table__mono {
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Усечённые длинные значения (url, превью данных) — полный текст в title. */
+.events-table__url {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+
+.server-logs-tab {
+  margin-top: 4px;
+}
+
+.server-logs-tab__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.server-logs-tab__field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.server-logs-tab__field--grow {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.server-logs-tab__input {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .server-logs-tab__toolbar {
+    align-items: stretch;
+  }
+  .server-logs-tab__field--grow {
+    flex-basis: 100%;
+  }
+}
