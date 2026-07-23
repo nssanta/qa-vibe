@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import type { Page } from "@playwright/test";
 import {
   applyBrowserStateEnv,
+  parseNetworkProfile,
   resolveBrowserStateEnv,
 } from "../fixtures/browserState";
 
@@ -24,6 +25,8 @@ test("resolveBrowserStateEnv: пустой env — все флаги выклю�
     timezone: "",
     viewport: null,
     viewportInvalid: false,
+    network: null,
+    networkInvalid: false,
   });
 });
 
@@ -68,6 +71,57 @@ test("resolveBrowserStateEnv: значения триммятся, UA/locale/tim
   assert.equal(env.userAgent, "CustomUA/1.0");
   assert.equal(env.locale, "en-US");
   assert.equal(env.timezone, "America/New_York");
+});
+
+// ── parseNetworkProfile / сеть в resolveBrowserStateEnv ─────────────────────
+
+test("parseNetworkProfile: пусто → null, пресеты распознаются", () => {
+  assert.equal(parseNetworkProfile(""), null);
+  assert.deepEqual(parseNetworkProfile("offline"), {
+    offline: true,
+    latency: 0,
+    downloadThroughput: 0,
+    uploadThroughput: 0,
+  });
+  const slow = parseNetworkProfile("slow-3g");
+  assert.equal(slow?.offline, false);
+  assert.equal(slow?.latency, 2000);
+  assert.ok((slow?.downloadThroughput ?? 0) > 0);
+  const fast = parseNetworkProfile("fast-3g");
+  assert.ok(
+    (fast?.downloadThroughput ?? 0) > (slow?.downloadThroughput ?? 0),
+    "fast-3g быстрее slow-3g",
+  );
+});
+
+test("parseNetworkProfile: кастомный JSON переводит килобиты/с в байты/с", () => {
+  const c = parseNetworkProfile(
+    '{"downloadKbps":800,"uploadKbps":400,"latencyMs":100}',
+  );
+  assert.deepEqual(c, {
+    offline: false,
+    latency: 100,
+    downloadThroughput: 100_000, // 800 kbps → 100000 B/s
+    uploadThroughput: 50_000, // 400 kbps → 50000 B/s
+  });
+});
+
+test("parseNetworkProfile: мусор/отрицательные значения → null", () => {
+  assert.equal(parseNetworkProfile("turbo"), null);
+  assert.equal(parseNetworkProfile("{oops"), null);
+  assert.equal(
+    parseNetworkProfile('{"downloadKbps":-1,"uploadKbps":0,"latencyMs":0}'),
+    null,
+  );
+});
+
+test("resolveBrowserStateEnv: QA_BROWSER_NETWORK — пресет и невалид", () => {
+  const ok = resolveBrowserStateEnv({ QA_BROWSER_NETWORK: "slow-3g" });
+  assert.equal(ok.network?.latency, 2000);
+  assert.equal(ok.networkInvalid, false);
+  const bad = resolveBrowserStateEnv({ QA_BROWSER_NETWORK: "nonsense" });
+  assert.equal(bad.network, null);
+  assert.equal(bad.networkInvalid, true);
 });
 
 // ── applyBrowserStateEnv ─────────────────────────────────────────────────────
@@ -176,6 +230,37 @@ test("applyBrowserStateEnv: userAgent вне chromium — CDP-сессия НЕ 
     fake.page,
     "firefox",
     resolveBrowserStateEnv({ QA_BROWSER_USER_AGENT: "CustomUA/1.0" }),
+  );
+  assert.equal(fake.newCDPSessionCalls, 0);
+});
+
+test("applyBrowserStateEnv: network в chromium шлёт Network.emulateNetworkConditions", async () => {
+  const fake = fakePage();
+  await applyBrowserStateEnv(
+    fake.page,
+    "chromium",
+    resolveBrowserStateEnv({ QA_BROWSER_NETWORK: "offline" }),
+  );
+  assert.equal(fake.newCDPSessionCalls, 1);
+  assert.deepEqual(fake.sent, [
+    {
+      method: "Network.emulateNetworkConditions",
+      params: {
+        offline: true,
+        latency: 0,
+        downloadThroughput: 0,
+        uploadThroughput: 0,
+      },
+    },
+  ]);
+});
+
+test("applyBrowserStateEnv: network вне chromium — CDP-сессия НЕ открывается", async () => {
+  const fake = fakePage();
+  await applyBrowserStateEnv(
+    fake.page,
+    "firefox",
+    resolveBrowserStateEnv({ QA_BROWSER_NETWORK: "slow-3g" }),
   );
   assert.equal(fake.newCDPSessionCalls, 0);
 });
