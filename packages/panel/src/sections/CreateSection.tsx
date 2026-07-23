@@ -10,13 +10,14 @@ import {
   parseAccountKeyForRun,
   updateCustomScenario,
 } from "../api";
+import { moveScenario } from "../api/catalogGroups";
 import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
 import { InfoTip } from "../components/InfoTip";
 import { SkeletonRows } from "../components/Skeleton";
 import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
-import { useFetch, useSelectedAccount, type Route } from "../hooks";
+import { takeCatalogCreateFolderIntent, useFetch, useSelectedAccount, type Route } from "../hooks";
 import "../styles/browser-state.css";
 import "../styles/create-extra.css";
 import {
@@ -422,6 +423,15 @@ export function CreateSection({
   const [saving, setSaving] = useState(false);
   const [saveIssues, setSaveIssues] = useState<string[] | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
+  /** Название папки, в которую реально попал только что созданный тест (см. save()). */
+  const [savedInFolder, setSavedInFolder] = useState<string | null>(null);
+
+  // Папка-цель, отложенная кнопкой «+ тест» в шапке конкретной папки «Моих
+  // папок» (см. CatalogFolderBoard/hooks.setCatalogCreateFolderIntent) — забираем
+  // (и очищаем) РОВНО ОДИН РАЗ при монтировании в режиме создания (не правки),
+  // чтобы намерение не протухло/не прилипло к следующему созданию, если
+  // пользователь уйдёт со страницы, не сохранив тест.
+  const [targetFolderIntent] = useState(() => (editId === undefined ? takeCatalogCreateFolderIntent() : null));
 
   /** Открыто ли меню выбора шаблона при добавлении шага вручную. */
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -622,10 +632,32 @@ export function CreateSection({
         ? await updateCustomScenario(editId!, body)
         : await createCustomScenario(body);
       setSavedId(res.scenario.id);
+
+      // Пришли сюда из «+ тест» в шапке конкретной папки — сразу переносим
+      // новый тест туда (см. targetFolderIntent выше). Если перенос не
+      // удался — тест всё равно сохранён, просто предупреждаем и оставляем
+      // его в «Без папки» (не считаем это фатальной ошибкой сохранения).
+      let landedInFolder: string | null = null;
+      if (!isEdit && targetFolderIntent !== null) {
+        try {
+          await moveScenario({ scenarioId: res.scenario.id, groupId: targetFolderIntent.groupId });
+          landedInFolder = targetFolderIntent.groupName;
+        } catch (moveErr) {
+          pushErrorToast(
+            `Тест создан, но не удалось переместить в папку «${targetFolderIntent.groupName}»: ${
+              moveErr instanceof Error ? moveErr.message : String(moveErr)
+            }`,
+          );
+        }
+      }
+      setSavedInFolder(landedInFolder);
+
       pushSuccessToast(
         isEdit
           ? `Сценарий обновлён (${res.scenario.id}, v${res.scenario.version})`
-          : `Тест сохранён в каталог (${res.scenario.id})`,
+          : landedInFolder !== null
+            ? `Тест сохранён и перемещён в папку «${landedInFolder}» (${res.scenario.id})`
+            : `Тест сохранён в каталог (${res.scenario.id})`,
       );
     } catch (err) {
       if (
@@ -711,9 +743,17 @@ export function CreateSection({
           <div className="wizard-done__glyph">▮▮▮▮▮ ✓</div>
           <h2>{isEdit ? "Сценарий обновлён" : "Тест сохранён в каталог"}</h2>
           <p className="hint">
-            Id: <strong>{savedId}</strong> · попал в набор{" "}
-            <strong>custom</strong> — теперь виден в Каталоге с бейджем «СВОЙ» и
-            запускается как обычный сценарий.
+            Id: <strong>{savedId}</strong> ·{" "}
+            {savedInFolder !== null ? (
+              <>
+                попал в папку <strong>{savedInFolder}</strong>
+              </>
+            ) : (
+              <>
+                попал в набор <strong>custom</strong>
+              </>
+            )}{" "}
+            — теперь виден в Каталоге с бейджем «СВОЙ» и запускается как обычный сценарий.
           </p>
           <div className="mission-form__live-field">
             <span className="field-label-row">
@@ -750,6 +790,7 @@ export function CreateSection({
               onClick={() => {
                 // Создать ещё один тест «с чистого листа».
                 setSavedId(null);
+                setSavedInFolder(null);
                 setStage(1);
                 setDescription("");
                 setSteps([]);

@@ -67,6 +67,8 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
   const [movingIds, setMovingIds] = useState<Set<string>>(new Set());
   const [bulkMoveTarget, setBulkMoveTarget] = useState("");
   const [bulkMoving, setBulkMoving] = useState(false);
+  const [bulkCopying, setBulkCopying] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   // ── Мои наборы: именованные запускаемые списки сценариев поверх выбранных
   // чекбоксами id (см. ScenarioGroupsBoard/ScenarioGroupModal). /groups может
@@ -318,6 +320,51 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
     }
   };
 
+  /** Массово скопировать выбранные (чекбоксами) свои тесты — по одному через copyCustomScenario. */
+  const runBulkCopy = async (): Promise<void> => {
+    const ids = Array.from(selectedIds).filter((id) => scenarios.find((s) => s.id === id)?.kind === "custom");
+    if (ids.length === 0) return;
+    setBulkCopying(true);
+    try {
+      await Promise.all(ids.map((id) => copyCustomScenario(id)));
+      pushSuccessToast(`Скопировано тестов: ${ids.length}`);
+      setSelectedIds(new Set());
+      refresh();
+    } catch (err) {
+      pushErrorToast(`Не удалось скопировать часть тестов: ${err instanceof Error ? err.message : String(err)}`);
+      refresh();
+    } finally {
+      setBulkCopying(false);
+    }
+  };
+
+  /** Массово архивировать (мягко удалить) выбранные свои тесты — с одним подтверждением на всю пачку. */
+  const runBulkDelete = async (): Promise<void> => {
+    const ids = Array.from(selectedIds).filter((id) => scenarios.find((s) => s.id === id)?.kind === "custom");
+    if (ids.length === 0) return;
+    const ok = await confirmDialog({
+      title: `Убрать ${ids.length} тест(ов) из каталога?`,
+      message:
+        "Они уйдут в архив: история прогонов сохранится, но запускать их будет нельзя. Позже можно создать заново.",
+      confirmLabel: "В архив",
+      cancelLabel: "Отмена",
+      danger: true,
+    });
+    if (!ok) return;
+    setBulkDeleting(true);
+    try {
+      await Promise.all(ids.map((id) => deleteCustomScenario(id)));
+      pushSuccessToast(`Отправлено в архив: ${ids.length}`);
+      setSelectedIds(new Set());
+      refresh();
+    } catch (err) {
+      pushErrorToast(`Не удалось архивировать часть тестов: ${err instanceof Error ? err.message : String(err)}`);
+      refresh();
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
   /** Запустить набор выбранных чекбоксами сценариев (плавающая панель). */
   const runBulk = async (): Promise<void> => {
     const ids = Array.from(selectedIds);
@@ -498,9 +545,19 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
         groupsNotReady={groupsNotReady}
         groupsOtherError={groupsOtherError}
         refreshGroups={groupsFetch.refresh}
+        patch={patch}
+        groupOptions={groupOptions}
+        selectedIds={selectedIds}
+        onToggleSelected={toggleSelected}
+        runningIds={singleRunning}
+        onRunSingle={(s) => void runSingle(s)}
+        onEdit={(s) => navigate({ name: "create", editId: s.id })}
+        archivingIds={archivingIds}
+        onArchive={(s) => void archiveCustom(s)}
+        copyingIds={copyingIds}
+        onCopy={(s) => void copyScenario(s)}
         movingIds={movingIds}
         onMoveToGroup={(s, groupId) => void moveScenarioToGroup(s, groupId)}
-        renderCard={renderScenarioCard}
         navigate={navigate}
       />
 
@@ -536,20 +593,36 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
         />
       )}
 
+      {/* Массовые действия над своими тестами (переместить/скопировать/архивировать) —
+          «Запустить выбранные» уже даёт плавающая SelectionBar ниже (работает для
+          ЛЮБЫХ отмеченных, не только своих), дублировать её здесь незачем. */}
       {selectedIds.size > 0 && !groupsNotReady && selectedCustomCount > 0 && (
-        <div className="catalog-bulk-move-bar">
+        <div className="catalog-bulk-actions-bar">
           <span className="hint">
-            Переместить {selectedCustomCount} свои{selectedCustomCount === 1 ? "й" : "х"} в
+            Выбрано {selectedCustomCount} свои{selectedCustomCount === 1 ? "й" : "х"} тест(ов):
           </span>
-          <Select
-            value={bulkMoveTarget}
-            onChange={setBulkMoveTarget}
-            options={groupOptions}
-            ariaLabel="Папка для массового перемещения"
-            placement="up"
-          />
-          <button type="button" className="btn-sm" disabled={bulkMoving} onClick={() => void runBulkMove()}>
-            {bulkMoving ? "Перемещаю…" : "Переместить"}
+          <span className="catalog-bulk-actions-bar__group">
+            <Select
+              value={bulkMoveTarget}
+              onChange={setBulkMoveTarget}
+              options={groupOptions}
+              ariaLabel="Папка для массового перемещения"
+              placement="up"
+            />
+            <button type="button" className="btn-sm" disabled={bulkMoving} onClick={() => void runBulkMove()}>
+              {bulkMoving ? "Перемещаю…" : "Переместить"}
+            </button>
+          </span>
+          <button type="button" className="btn-sm" disabled={bulkCopying} onClick={() => void runBulkCopy()}>
+            {bulkCopying ? "Копирую…" : "⧉ Копировать"}
+          </button>
+          <button
+            type="button"
+            className="btn-sm btn-sm--danger"
+            disabled={bulkDeleting}
+            onClick={() => void runBulkDelete()}
+          >
+            {bulkDeleting ? "Архивирую…" : "🗑 Удалить"}
           </button>
         </div>
       )}
