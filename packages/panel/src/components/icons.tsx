@@ -211,3 +211,57 @@ export function IconAgent({ size = 18 }: IconProps): JSX.Element {
     </svg>
   );
 }
+
+/* ── Иконки плотных строк «Моих папок» (CatalogFolderBoard/CatalogScenarioRow) ── */
+
+/** Заливной треугольник «Запустить» (иконка-кнопка на строке теста). */
+export function IconPlay({ size = 14 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base} fill="currentColor" stroke="none">
+      <path d="M7 4.3v15.4a1 1 0 0 0 1.5.87l12.6-7.7a1 1 0 0 0 0-1.74L8.5 3.43A1 1 0 0 0 7 4.3z" />
+    </svg>
+  );
+}
+
+/** Карандаш «Изменить». */
+export function IconEdit({ size = 14 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <path d="M4 20l0.9-4 10.7-10.7a1.5 1.5 0 0 1 2.1 0l1 1a1.5 1.5 0 0 1 0 2.1L8 19l-4 1z" />
+      <path d="M13.5 6.5l4 4" />
+    </svg>
+  );
+}
+
+/** Папка со стрелкой внутрь — «Переместить в папку». */
+export function IconMoveFolder({ size = 15 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <path d="M3.5 7.3V6a1.5 1.5 0 0 1 1.5-1.5h3.4l1.6 2H19A1.5 1.5 0 0 1 20.5 8v9A1.5 1.5 0 0 1 19 18.5H5A1.5 1.5 0 0 1 3.5 17z" />
+      <path d="M9.3 14.2l3-2.7-3-2.7" />
+    </svg>
+  );
+}
+
+/** Корзина «Удалить/в архив». */
+export function IconTrash({ size = 14 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <path d="M4.5 7h15" />
+      <path d="M9 7V4.8a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V7" />
+      <path d="M6.7 7l0.9 12.3a1.4 1.4 0 0 0 1.4 1.3h6a1.4 1.4 0 0 0 1.4-1.3L17.3 7" />
+      <path d="M10 10.5v6.5M14 10.5v6.5" />
+    </svg>
+  );
+}
+
+/** Мини-иконка «тест/чек-лист» перед заголовком строки (декоративная). */
+export function IconTestDoc({ size = 14 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <rect x="5" y="3.3" width="14" height="17.4" rx="1.6" />
+      <path d="M9 3.3V3a1.2 1.2 0 0 1 1.2-1.2h3.6A1.2 1.2 0 0 1 15 3v0.3" />
+      <path d="M8.3 11.2l1.8 1.8L14.3 9M8.3 16.2h6.4" />
+    </svg>
+  );
+}

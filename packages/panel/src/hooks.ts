@@ -191,6 +191,56 @@ export function takeCatalogSearchIntent(): string {
   }
 }
 
+// ── Предзаполнение целевой папки при создании теста из «Моих папок» ─────────
+//
+// Кнопка «+ тест» в шапке конкретной папки (см. CatalogFolderBoard) должна
+// привести к тому, что только что созданный тест сразу окажется в этой
+// папке — но само создание живёт в CreateSection (отдельный экран/маршрут),
+// а выбор папки — состояние доски каталога. По тому же паттерну, что и
+// поиск каталога выше, кладём «намерение» в sessionStorage перед переходом
+// и один раз забираем его в CreateSection сразу при монтировании (см.
+// takeCatalogCreateFolderIntent) — так что даже если пользователь уйдёт со
+// страницы создания, не сохранив тест, намерение не «протухнет» и не
+// прилипнет по ошибке к следующему созданию.
+
+const CATALOG_CREATE_FOLDER_KEY = "qa-catalog-create-folder-intent";
+
+/** Папка-цель, отложенная перед переходом в мастер создания теста. */
+export interface CatalogCreateFolderIntent {
+  groupId: string;
+  groupName: string;
+}
+
+/** Запомнить папку-цель перед переходом в мастер создания (см. CatalogFolderBoard). */
+export function setCatalogCreateFolderIntent(groupId: string, groupName: string): void {
+  try {
+    window.sessionStorage.setItem(CATALOG_CREATE_FOLDER_KEY, JSON.stringify({ groupId, groupName }));
+  } catch {
+    /* sessionStorage может быть недоступен — тогда тест просто попадёт в «Без папки» */
+  }
+}
+
+/** Забрать (и очистить) отложенную папку-цель — вызывается CreateSection при монтировании. */
+export function takeCatalogCreateFolderIntent(): CatalogCreateFolderIntent | null {
+  try {
+    const raw = window.sessionStorage.getItem(CATALOG_CREATE_FOLDER_KEY);
+    if (raw === null) return null;
+    window.sessionStorage.removeItem(CATALOG_CREATE_FOLDER_KEY);
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      typeof (parsed as CatalogCreateFolderIntent).groupId === "string" &&
+      typeof (parsed as CatalogCreateFolderIntent).groupName === "string"
+    ) {
+      return parsed as CatalogCreateFolderIntent;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // ── Переход к витрине «Что скоро» в Справке ────────────────────────────────────
 //
 // Пункты «В РАЗРАБОТКЕ» в сайдбаре (будущие фичи) — не маршруты, а ведут на уже
@@ -356,6 +406,31 @@ export function useTheme(): [Theme, (next: Theme) => void] {
   }, [theme]);
 
   return [theme, setTheme];
+}
+
+// ── Плотность списка «Мои папки» (комфортный/компактный), persist в localStorage ─
+//
+// В отличие от env/аккаунта выше — потребитель ровно один (CatalogFolderBoard),
+// поэтому без pub/sub-шины: обычный persist по образцу useTheme.
+
+/** Плотность строк списка тестов в «Моих папках». */
+export type CatalogDensity = "comfortable" | "compact";
+
+const CATALOG_DENSITY_KEY = "qa-catalog-density";
+
+function readStoredCatalogDensity(): CatalogDensity {
+  return window.localStorage.getItem(CATALOG_DENSITY_KEY) === "compact" ? "compact" : "comfortable";
+}
+
+/** Хук плотности строк «Моих папок»: читает/пишет localStorage (см. useTheme). */
+export function useCatalogDensity(): [CatalogDensity, (next: CatalogDensity) => void] {
+  const [density, setDensity] = useState<CatalogDensity>(readStoredCatalogDensity);
+
+  useEffect(() => {
+    window.localStorage.setItem(CATALOG_DENSITY_KEY, density);
+  }, [density]);
+
+  return [density, setDensity];
 }
 
 // ── Глобальный выбор окружения (env) — общий для всей панели ────────────────

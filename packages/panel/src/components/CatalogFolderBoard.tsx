@@ -1,54 +1,37 @@
-import {
-  DndContext,
-  DragOverlay,
-  KeyboardSensor,
-  PointerSensor,
-  closestCenter,
-  useDraggable,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-  type DragStartEvent,
-} from "@dnd-kit/core";
-import { CSS } from "@dnd-kit/utilities";
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   createCatalogGroup,
   deleteCatalogGroup,
   renameCatalogGroup,
   type CatalogGroup,
 } from "../api/catalogGroups";
-import { ApiErrorBanner, Banner } from "./Banner";
-import type { CatalogDragHandle } from "./CatalogScenarioCard";
-import { confirmDialog } from "./ConfirmModal";
-import { pushErrorToast, pushSuccessToast } from "./Toast";
-import type { Route } from "../hooks";
+import { setCatalogCreateFolderIntent, useCatalogDensity, type Route } from "../hooks";
 import type { ScenarioMeta } from "../types";
+import { ApiErrorBanner, Banner } from "./Banner";
+import { CatalogScenarioRow } from "./CatalogScenarioRow";
+import type { OverridesPatch } from "./CatalogScenarioCard";
+import { confirmDialog } from "./ConfirmModal";
+import { IconChevron, IconPlus } from "./icons";
+import type { SelectOption } from "./Select";
+import { pushErrorToast, pushSuccessToast } from "./Toast";
+import "../styles/catalog-extra.css";
 
 /**
- * «Мои папки» — файлообменник поверх кастомных сценариев: свои папки
- * (CRUD) + drag&drop карточек между ними (перетаскивание меняет suites[]
- * сценария через moveScenario). Встроенные (kind != "custom") сюда не
- * попадают — их можно только «скопировать как свой» (кнопка на карточке
- * в аккордеонах suite, см. CatalogSection/CatalogScenarioCard).
+ * «Мои папки» — плотный список своих (custom) тестов по папкам: CRUD папок +
+ * сворачиваемые секции + переключатель плотности + перемещение drag&drop
+ * (нативный HTML5, без библиотек) ИЛИ через меню «Переместить». Встроенные
+ * (kind != "custom") сюда не попадают — их можно только «скопировать как
+ * свой» (кнопка на карточке в аккордеонах suite, см. CatalogSection).
  *
- * Рендер карточек делегирован родителю (renderCard) — вся бизнес-логика
- * оверрайдов/запуска/архива/копирования уже там, здесь только раскладка
- * по папкам и DnD-оркестрация.
+ * Раньше здесь были громоздкие карточки (CatalogScenarioCard) в сетке —
+ * при 30-50 тестах и 5-15 папках это становилось нечитаемым. Теперь тело
+ * рендерит СВОЙ компактный ряд (CatalogScenarioRow), а вся бизнес-логика
+ * (запуск/правка/архив/копирование/перемещение) по-прежнему у родителя
+ * (CatalogSection) — сюда приходят только колбэки и id-множества busy-стейта.
  */
 
 /** Идентификатор виртуальной папки «без своей папки» (дефолт «custom» на бэке). */
 const NONE_ID = "__none__";
-const FOLDER_PREFIX = "folder:";
-
-/** Функция рендера карточки сценария (см. CatalogSection.renderScenarioCard). */
-export type CatalogCardRenderer = (scenario: ScenarioMeta, dragHandle?: CatalogDragHandle) => JSX.Element;
-
-/** Собрать текстовое сообщение из произвольной ошибки (единообразно с остальной панелью). */
-function describeErr(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 /** К какой папке (containerId) относится кастомный сценарий — по первому совпавшему suite. */
 function folderIdOf(scenario: ScenarioMeta, groups: CatalogGroup[]): string {
@@ -62,57 +45,42 @@ function folderIdOf(scenario: ScenarioMeta, groups: CatalogGroup[]): string {
 /** Найти id папки по value фолбэк-селекта (см. CatalogSection) — используется снаружи тоже. */
 export { NONE_ID as CATALOG_NO_GROUP_ID, folderIdOf as catalogFolderIdOf };
 
-/** Зона сброса одной папки — подсвечивается, пока над ней тащат карточку. */
-function FolderDropZone({
-  containerId,
-  disabled,
-  children,
-}: {
-  containerId: string;
-  disabled: boolean;
-  children: ReactNode;
-}): JSX.Element {
-  const { isOver, setNodeRef } = useDroppable({
-    id: `${FOLDER_PREFIX}${containerId}`,
-    disabled,
-  });
-  return (
-    <div
-      ref={setNodeRef}
-      className={"catalog-folder__drop" + (isOver && !disabled ? " catalog-folder__drop--over" : "")}
-    >
-      {children}
-    </div>
-  );
+/** Собрать текстовое сообщение из произвольной ошибки (единообразно с остальной панелью). */
+function describeErr(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
-/** Перетаскиваемая обёртка одной карточки внутри папки. */
-function DraggableScenarioItem({
-  scenario,
-  disabled,
-  renderCard,
-}: {
-  scenario: ScenarioMeta;
-  disabled: boolean;
-  renderCard: CatalogCardRenderer;
-}): JSX.Element {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, isDragging } = useDraggable({
-    id: scenario.id,
-    disabled,
-  });
-  const style: CSSProperties = {
-    transform: CSS.Translate.toString(transform),
-  };
-  return (
-    <div ref={setNodeRef} style={style} className="catalog-draggable-item">
-      {renderCard(scenario, {
-        attributes,
-        listeners,
-        activatorRef: setActivatorNodeRef,
-        dragging: isDragging,
-      })}
-    </div>
-  );
+// ── Persist «какие папки развёрнуты» — localStorage, полный набор открытых id ─
+//
+// Дефолт (пока пользователь ни разу не трогал сворачивание): «Без папки»
+// открыта всегда; остальные — открыты, если папок немного (иначе с 5-15
+// папками страница снова превращается в простыню). Как только пользователь
+// свернул/развернул хоть одну секцию — материализуем ПОЛНЫЙ набор открытых
+// id (по тому же дефолтному правилу) и с этого момента храним точное
+// состояние каждой папки, а не разницу с дефолтом.
+
+const FOLDER_OPEN_KEY = "qa-catalog-folder-open";
+/** Порог «немного папок» — включая «Без папки» (т.е. до 3 своих папок). */
+const FEW_FOLDERS_THRESHOLD = 4;
+
+function readStoredOpenFolders(): Set<string> | null {
+  try {
+    const raw = window.localStorage.getItem(FOLDER_OPEN_KEY);
+    if (raw === null) return null;
+    const arr: unknown = JSON.parse(raw);
+    if (!Array.isArray(arr)) return null;
+    return new Set(arr.filter((x): x is string => typeof x === "string"));
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredOpenFolders(ids: Set<string>): void {
+  try {
+    window.localStorage.setItem(FOLDER_OPEN_KEY, JSON.stringify(Array.from(ids)));
+  } catch {
+    /* localStorage может быть недоступен — просто не переживёт перезагрузку страницы */
+  }
 }
 
 export function CatalogFolderBoard({
@@ -122,9 +90,19 @@ export function CatalogFolderBoard({
   groupsNotReady,
   groupsOtherError,
   refreshGroups,
+  patch,
+  groupOptions,
+  selectedIds,
+  onToggleSelected,
+  runningIds,
+  onRunSingle,
+  onEdit,
+  archivingIds,
+  onArchive,
+  copyingIds,
+  onCopy,
   movingIds,
   onMoveToGroup,
-  renderCard,
   navigate,
 }: {
   scenarios: ScenarioMeta[];
@@ -135,13 +113,31 @@ export function CatalogFolderBoard({
   /** Прочая (не 404/501) ошибка загрузки папок — показываем баннером, не ломая остальной каталог. */
   groupsOtherError: unknown;
   refreshGroups: () => void;
-  /** Id сценариев, для которых сейчас летит moveScenario (блокируем повторный drag). */
+  /** Локальные оптимистичные правки override (enabled/quarantined) — для бейджей строки. */
+  patch: OverridesPatch;
+  /** Опции меню «Переместить» (первая — «Без папки», см. CatalogSection). */
+  groupOptions: SelectOption[];
+  selectedIds: ReadonlySet<string>;
+  onToggleSelected: (id: string) => void;
+  /** Id сценариев, для которых сейчас летит точечный запуск. */
+  runningIds: ReadonlySet<string>;
+  onRunSingle: (scenario: ScenarioMeta) => void;
+  onEdit: (scenario: ScenarioMeta) => void;
+  /** Id сценариев, для которых сейчас летит архивирование. */
+  archivingIds: ReadonlySet<string>;
+  onArchive: (scenario: ScenarioMeta) => void;
+  /** Id сценариев, для которых сейчас летит copyCustomScenario. */
+  copyingIds: ReadonlySet<string>;
+  onCopy: (scenario: ScenarioMeta) => void;
+  /** Id сценариев, для которых сейчас летит moveScenario (блокируем повторное перемещение). */
   movingIds: ReadonlySet<string>;
   onMoveToGroup: (scenario: ScenarioMeta, groupId: string | null) => void;
-  renderCard: CatalogCardRenderer;
   navigate: (route: Route) => void;
 }): JSX.Element | null {
   const customScenarios = useMemo(() => scenarios.filter((s) => s.kind === "custom"), [scenarios]);
+
+  // ── Плотность строк (комфортный/компактный) — persist в localStorage ────────
+  const [density, setDensity] = useCatalogDensity();
 
   // ── CRUD папок ────────────────────────────────────────────────────────────
   const [creating, setCreating] = useState(false);
@@ -242,32 +238,76 @@ export function CatalogFolderBoard({
     [groups],
   );
 
-  // ── DnD ──────────────────────────────────────────────────────────────────
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor),
-  );
+  // ── Сворачивание секций — persist в localStorage (см. блок над компонентом) ─
+  const [openOverride, setOpenOverride] = useState<Set<string> | null>(() => readStoredOpenFolders());
 
-  const handleDragStart = (e: DragStartEvent): void => {
-    setActiveId(String(e.active.id));
+  const defaultOpen = (id: string): boolean => id === NONE_ID || containers.length < FEW_FOLDERS_THRESHOLD;
+
+  const isOpen = (id: string): boolean => (openOverride !== null ? openOverride.has(id) : defaultOpen(id));
+
+  const toggleOpen = (id: string): void => {
+    setOpenOverride((prev) => {
+      // Первый тоггл — материализуем ПОЛНЫЙ дефолтный набор (не теряем визуальное
+      // состояние остальных секций), дальше уже храним точный набор открытых.
+      const base = prev ?? new Set(containers.map((c) => c.id).filter(defaultOpen));
+      const next = new Set(base);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      writeStoredOpenFolders(next);
+      return next;
+    });
   };
 
-  const handleDragCancel = (): void => setActiveId(null);
+  // ── Нативный HTML5 DnD (без библиотек) — перетаскивание строки на шапку папки ─
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const dragCounters = useRef<Map<string, number>>(new Map());
 
-  const handleDragEnd = (e: DragEndEvent): void => {
-    setActiveId(null);
-    const overId = e.over !== null ? String(e.over.id) : null;
-    if (overId === null || !overId.startsWith(FOLDER_PREFIX)) return;
-    const targetContainer = overId.slice(FOLDER_PREFIX.length);
-    const scenario = customScenarios.find((s) => s.id === String(e.active.id));
+  const handleRowDragStart = (scenario: ScenarioMeta) => (): void => {
+    setDraggingId(scenario.id);
+  };
+
+  const handleRowDragEnd = (): void => {
+    setDraggingId(null);
+    setDragOverId(null);
+    dragCounters.current.clear();
+  };
+
+  const handleHeaderDragOver = (e: React.DragEvent<HTMLElement>): void => {
+    // dragover обязан вызывать preventDefault, иначе браузер не разрешит drop
+    // (нативный HTML5 DnD) — поведение не зависит от конкретной папки.
+    if (draggingId === null) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+  };
+
+  const handleHeaderDragEnter = (containerId: string) => (e: React.DragEvent<HTMLElement>): void => {
+    if (draggingId === null) return;
+    e.preventDefault();
+    const n = (dragCounters.current.get(containerId) ?? 0) + 1;
+    dragCounters.current.set(containerId, n);
+    setDragOverId(containerId);
+  };
+
+  const handleHeaderDragLeave = (containerId: string) => (): void => {
+    const n = Math.max(0, (dragCounters.current.get(containerId) ?? 0) - 1);
+    dragCounters.current.set(containerId, n);
+    if (n === 0) setDragOverId((cur) => (cur === containerId ? null : cur));
+  };
+
+  const handleHeaderDrop = (containerId: string) => (e: React.DragEvent<HTMLElement>): void => {
+    e.preventDefault();
+    dragCounters.current.set(containerId, 0);
+    setDragOverId(null);
+    const scenarioId = e.dataTransfer.getData("text/plain");
+    setDraggingId(null);
+    if (scenarioId === "") return;
+    const scenario = customScenarios.find((s) => s.id === scenarioId);
     if (scenario === undefined) return;
     const currentContainer = folderIdOf(scenario, groups);
-    if (targetContainer === currentContainer) return;
-    onMoveToGroup(scenario, targetContainer === NONE_ID ? null : targetContainer);
+    if (currentContainer === containerId) return;
+    onMoveToGroup(scenario, containerId === NONE_ID ? null : containerId);
   };
-
-  const activeScenario = activeId !== null ? customScenarios.find((s) => s.id === activeId) : undefined;
 
   return (
     <section className="panel-block catalog-folders" data-augmented-ui="tl-clip br-clip border">
@@ -275,6 +315,26 @@ export function CatalogFolderBoard({
         <h2>Мои папки</h2>
         <div className="panel-block__header-actions">
           <span className="hint">{customScenarios.length} свои тестов</span>
+          {!groupsNotReady && (
+            <div className="catalog-density-toggle" role="group" aria-label="Плотность списка">
+              <button
+                type="button"
+                className={"catalog-density-toggle__btn" + (density === "comfortable" ? " is-active" : "")}
+                onClick={() => setDensity("comfortable")}
+                title="Комфортный — строки повыше, удобнее целиться мышью"
+              >
+                комфортный
+              </button>
+              <button
+                type="button"
+                className={"catalog-density-toggle__btn" + (density === "compact" ? " is-active" : "")}
+                onClick={() => setDensity("compact")}
+                title="Компактный — строки поуже, больше тестов на экране"
+              >
+                компактный
+              </button>
+            </div>
+          )}
           {!groupsNotReady && (
             <button
               type="button"
@@ -334,57 +394,85 @@ export function CatalogFolderBoard({
       )}
 
       {!groupsNotReady && (groups.length > 0 || customScenarios.length > 0) && (
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragStart={handleDragStart}
-          onDragEnd={handleDragEnd}
-          onDragCancel={handleDragCancel}
-        >
-          <div className="catalog-folders__grid">
-            {containers.map(({ id, group }) => {
-              const list = byContainer.get(id) ?? [];
-              const isNone = group === undefined;
-              const isRenaming = !isNone && renamingId === group._id;
-              return (
-                <div className={"catalog-folder" + (isNone ? " catalog-folder--none" : "")} key={id}>
-                  <div className="catalog-folder__header">
-                    {isRenaming ? (
-                      <div className="catalog-folder-create catalog-folder-create--inline">
-                        <input
-                          type="text"
-                          value={renameName}
-                          onChange={(e) => setRenameName(e.target.value)}
-                          autoFocus
-                        />
-                        <input
-                          type="text"
-                          placeholder="Заметка"
-                          value={renameNote}
-                          onChange={(e) => setRenameNote(e.target.value)}
-                        />
+        <div className="catalog-folder-list">
+          {containers.map(({ id, group }) => {
+            const list = byContainer.get(id) ?? [];
+            const isNone = group === undefined;
+            const isRenaming = !isNone && renamingId === group._id;
+            const open = isOpen(id);
+            return (
+              <div
+                className={
+                  "catalog-folder-section" +
+                  (isNone ? " catalog-folder-section--none" : "") +
+                  (open ? " catalog-folder-section--open" : "") +
+                  (dragOverId === id ? " catalog-folder-section--drop-over" : "")
+                }
+                key={id}
+              >
+                <div
+                  className="catalog-folder-section__header"
+                  onDragOver={handleHeaderDragOver}
+                  onDragEnter={handleHeaderDragEnter(id)}
+                  onDragLeave={handleHeaderDragLeave(id)}
+                  onDrop={handleHeaderDrop(id)}
+                >
+                  {isRenaming ? (
+                    <div className="catalog-folder-create catalog-folder-create--inline">
+                      <input
+                        type="text"
+                        value={renameName}
+                        onChange={(e) => setRenameName(e.target.value)}
+                        autoFocus
+                      />
+                      <input
+                        type="text"
+                        placeholder="Заметка"
+                        value={renameNote}
+                        onChange={(e) => setRenameNote(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        disabled={groupBusy || renameName.trim() === ""}
+                        onClick={() => void submitRename(group)}
+                      >
+                        {groupBusy ? "Сохраняю…" : "Сохранить"}
+                      </button>
+                      <button type="button" className="link-button" onClick={() => setRenamingId(null)}>
+                        отмена
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="catalog-folder-section__toggle"
+                        onClick={() => toggleOpen(id)}
+                        aria-expanded={open}
+                        aria-controls={`catalog-folder-body-${id}`}
+                        title={open ? "Свернуть папку" : "Развернуть папку"}
+                      >
+                        <IconChevron open={open} />
+                        <strong>{isNone ? "Без папки" : group.name}</strong>
+                        <span className="hint">{list.length}</span>
+                      </button>
+                      {!isNone && group.note !== undefined && group.note !== "" && (
+                        <p className="hint catalog-folder-section__note">{group.note}</p>
+                      )}
+                      <div className="catalog-folder-section__actions">
                         <button
                           type="button"
-                          disabled={groupBusy || renameName.trim() === ""}
-                          onClick={() => void submitRename(group)}
+                          className="link-button"
+                          title="Создать новый тест сразу в этой папке"
+                          onClick={() => {
+                            if (!isNone && group._id !== undefined) setCatalogCreateFolderIntent(group._id, group.name);
+                            navigate({ name: "create" });
+                          }}
                         >
-                          {groupBusy ? "Сохраняю…" : "Сохранить"}
+                          <IconPlus size={12} /> тест
                         </button>
-                        <button type="button" className="link-button" onClick={() => setRenamingId(null)}>
-                          отмена
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="catalog-folder__title">
-                          <strong>{isNone ? "Без папки" : group.name}</strong>
-                          <span className="hint">{list.length} тест(ов)</span>
-                        </div>
-                        {!isNone && group.note !== undefined && group.note !== "" && (
-                          <p className="hint catalog-folder__note">{group.note}</p>
-                        )}
                         {!isNone && (
-                          <div className="catalog-folder__actions">
+                          <>
                             <button className="link-button" onClick={() => startRename(group)}>
                               ✎ переименовать
                             </button>
@@ -395,43 +483,55 @@ export function CatalogFolderBoard({
                             >
                               {deletingId === group._id ? "удаляю…" : "удалить"}
                             </button>
-                          </div>
+                          </>
                         )}
-                      </>
-                    )}
-                  </div>
+                      </div>
+                    </>
+                  )}
+                </div>
 
-                  <FolderDropZone containerId={id} disabled={groupsNotReady}>
+                <div className="catalog-folder-section__body-wrap" id={`catalog-folder-body-${id}`}>
+                  <div className="catalog-folder-section__body-inner">
                     {list.length === 0 ? (
-                      <div className="catalog-folder__empty">
+                      <div className="catalog-folder-section__empty">
                         {isNone
                           ? "Здесь появятся тесты без своей папки."
-                          : "Перетащи сюда тест или выбери эту папку в селекте на карточке."}
+                          : "Перетащи сюда тест за ⠿ или выбери эту папку в меню «переместить» на строке теста."}
                       </div>
                     ) : (
-                      list.map((s) => (
-                        <DraggableScenarioItem
-                          key={s.id}
-                          scenario={s}
-                          disabled={movingIds.has(s.id)}
-                          renderCard={renderCard}
-                        />
-                      ))
+                      <div className={"catalog-row-list" + (density === "compact" ? " catalog-row-list--compact" : "")}>
+                        {list.map((s) => (
+                          <CatalogScenarioRow
+                            key={s.id}
+                            scenario={s}
+                            patch={patch}
+                            density={density}
+                            selected={selectedIds.has(s.id)}
+                            onToggleSelected={() => onToggleSelected(s.id)}
+                            running={runningIds.has(s.id)}
+                            onRunSingle={() => onRunSingle(s)}
+                            onEdit={() => onEdit(s)}
+                            archiving={archivingIds.has(s.id)}
+                            onArchive={() => onArchive(s)}
+                            copying={copyingIds.has(s.id)}
+                            onCopy={() => onCopy(s)}
+                            moving={movingIds.has(s.id)}
+                            groupOptions={groupOptions}
+                            currentGroupValue={id === NONE_ID ? "" : id}
+                            onMoveToGroup={(groupId) => onMoveToGroup(s, groupId)}
+                            dragging={draggingId === s.id}
+                            onDragStart={handleRowDragStart(s)}
+                            onDragEnd={handleRowDragEnd}
+                          />
+                        ))}
+                      </div>
                     )}
-                  </FolderDropZone>
+                  </div>
                 </div>
-              );
-            })}
-          </div>
-          <DragOverlay>
-            {activeScenario !== undefined ? (
-              <div className="catalog-drag-ghost">
-                <span aria-hidden="true">⠿</span>
-                {activeScenario.title}
               </div>
-            ) : null}
-          </DragOverlay>
-        </DndContext>
+            );
+          })}
+        </div>
       )}
     </section>
   );

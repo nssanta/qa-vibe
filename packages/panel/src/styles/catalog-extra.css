@@ -1,5 +1,6 @@
-/* Стили раздела «Каталог (доп.)»: «Мои папки» — CRUD своих папок + drag&drop
-   кастомных сценариев между ними, копирование/фолбэк «переместить в…».
+/* Стили раздела «Каталог (доп.)»: «Мои папки» — плотный список своих тестов
+   по сворачиваемым папкам (CRUD папок), переключатель плотности, нативный
+   HTML5 drag&drop + меню «переместить», массовые действия по чекбоксам.
    ТОЛЬКО переменные тем (var(--...)), без хардкода цветов. */
 
 /* ── Блок «Мои папки» — отступ от секции с аккордеонами по suite ─────────── */
@@ -7,74 +8,417 @@
   margin-top: 16px;
 }
 
-.catalog-folders__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 12px;
-  margin-top: 4px;
-}
-
-/* ── Одна папка ───────────────────────────────────────────────────────────── */
-.catalog-folder {
-  display: flex;
-  flex-direction: column;
+/* ── Переключатель плотности (комфортный/компактный), persist см. hooks.ts ─── */
+.catalog-density-toggle {
+  display: inline-flex;
   border: 1px solid var(--border);
-  border-radius: 3px;
-  background: var(--bg-panel);
+  border-radius: 2px;
   overflow: hidden;
 }
 
-.catalog-folder--none {
-  border-style: dashed;
-}
-
-.catalog-folder__header {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--rule);
+.catalog-density-toggle__btn {
   background: var(--bg-elevated);
+  background-image: none;
+  color: var(--text-muted);
+  border: none;
+  clip-path: none;
+  text-transform: none;
+  letter-spacing: normal;
+  padding: 6px 11px;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    color 0.15s ease-out,
+    background-color 0.15s ease-out;
 }
 
-.catalog-folder__title {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+.catalog-density-toggle__btn:not(:last-child) {
+  border-right: 1px solid var(--border);
 }
 
-.catalog-folder__note {
-  margin: 4px 0 0;
+.catalog-density-toggle__btn:hover:not(:disabled) {
+  filter: none;
+  transform: none;
+  box-shadow: none;
+  color: var(--text);
 }
 
-.catalog-folder__actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 6px;
+.catalog-density-toggle__btn.is-active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-weight: 600;
 }
 
-/* ── Зона сброса (droppable) — подсветка, пока карточку тащат над ней ───── */
-.catalog-folder__drop {
-  flex: 1 1 auto;
+/* ── Список папок-секций (вертикальный, каждая — сворачиваемый блок) ──────── */
+.catalog-folder-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px;
-  min-height: 64px;
-  transition:
-    background-color 0.12s ease-out,
-    box-shadow 0.12s ease-out;
+  margin-top: 4px;
 }
 
-.catalog-folder__drop--over {
-  background-color: var(--bg-hover);
-  box-shadow: inset 0 0 0 2px var(--accent);
+.catalog-folder-section {
+  border: 1px solid var(--border);
   border-radius: 3px;
+  overflow: hidden;
+  transition: border-color 0.12s ease-out;
 }
 
-.catalog-folder__empty {
+.catalog-folder-section--none {
+  border-style: dashed;
+}
+
+/* Подсветка шапки-папки, пока над ней тащат строку (нативный HTML5 DnD). */
+.catalog-folder-section--drop-over {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.catalog-folder-section__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--rule);
+}
+
+/* Кликабельная зона сворачивания — шеврон + имя + счётчик. */
+.catalog-folder-section__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  clip-path: none;
+  padding: 2px 0;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+  text-transform: none;
+  letter-spacing: normal;
+  min-width: 0;
+  max-width: 60%;
+}
+
+.catalog-folder-section__toggle:hover {
+  filter: none;
+  transform: none;
+  box-shadow: none;
+  color: var(--accent);
+}
+
+.catalog-folder-section__toggle:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.catalog-folder-section__toggle strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catalog-folder-section__note {
+  margin: 0;
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catalog-folder-section__actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.catalog-folder-section__actions .link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+/* ── Плавное сворачивание тела секции (grid-rows трюк, без замера высоты JS) ─ */
+.catalog-folder-section__body-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.18s ease-out;
+}
+
+.catalog-folder-section--open .catalog-folder-section__body-wrap {
+  grid-template-rows: 1fr;
+}
+
+.catalog-folder-section__body-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.catalog-folder-section__empty {
   color: var(--text-muted);
   font-size: 12px;
-  padding: 10px 4px;
+  padding: 12px;
   text-align: center;
+}
+
+/* ── Список плотных строк внутри секции ───────────────────────────────────── */
+.catalog-row-list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+}
+
+.catalog-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 2px;
+  transition: background-color 0.12s ease-out;
+}
+
+.catalog-row:not(:last-child) {
+  border-bottom: 1px solid var(--rule);
+}
+
+.catalog-row:hover,
+.catalog-row:focus-within {
+  background: var(--bg-hover);
+}
+
+/* Компактная плотность — тот же ряд, но заметно ниже (см. переключатель выше). */
+.catalog-row-list--compact .catalog-row {
+  padding: 3px 8px;
+}
+
+.catalog-row--selected {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.catalog-row--dragging {
+  opacity: 0.4;
+}
+
+/* Ручка drag'а — маленький «грип» перед чекбоксом (нативный draggable, БЕЗ dnd-kit). */
+.catalog-drag-handle,
+.catalog-row__handle {
+  background: none;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: grab;
+  padding: 2px 4px;
+  font-size: 13px;
+  line-height: 1;
+  clip-path: none;
+  touch-action: none;
+  flex-shrink: 0;
+  display: inline-flex;
+}
+
+.catalog-drag-handle:hover,
+.catalog-row__handle:hover {
+  filter: none;
+  transform: none;
+  box-shadow: none;
+  color: var(--accent);
+}
+
+.catalog-drag-handle:active,
+.catalog-row__handle:active {
+  cursor: grabbing;
+}
+
+.catalog-row__checkbox {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.catalog-row__icon {
+  display: inline-flex;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.catalog-row__title {
+  flex: 1 1 auto;
+  min-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.catalog-row__id {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  flex-shrink: 1;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catalog-row__badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+/* Действия строки — скрыты до ховера/фокуса, но ВСЕГДА в таб-порядке
+   (opacity, не display/visibility) — доступность с клавиатуры не завязана
+   на наведение мышью. */
+.catalog-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  margin-left: 4px;
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+
+.catalog-row:hover .catalog-row__actions,
+.catalog-row:focus-within .catalog-row__actions {
+  opacity: 1;
+}
+
+/* Тач-устройства без hover — действия видны всегда, иначе до них не дотянуться. */
+@media (hover: none) {
+  .catalog-row__actions {
+    opacity: 1;
+  }
+}
+
+.catalog-row__action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  background: none;
+  background-image: none;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  box-shadow: none;
+  clip-path: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.catalog-row__action-btn:hover:not(:disabled) {
+  filter: none;
+  transform: none;
+  box-shadow: none;
+  color: var(--accent);
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+}
+
+.catalog-row__action-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.catalog-row__action-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.catalog-row__action-btn--danger:hover:not(:disabled) {
+  color: var(--c-err);
+  border-color: color-mix(in srgb, var(--c-err) 45%, transparent);
+}
+
+/* ── Меню «Переместить в папку…» — попап поверх иконки-кнопки (альтернатива DnD) ─ */
+.catalog-move-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.catalog-move-menu__list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 180px;
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  box-shadow: var(--shadow);
+}
+
+.catalog-move-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  background: none;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  clip-path: none;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text);
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 2px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.catalog-move-menu__item:hover {
+  filter: none;
+  transform: none;
+  box-shadow: none;
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+
+.catalog-move-menu__item.is-current {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.catalog-move-menu__mark {
+  width: 10px;
+  flex-shrink: 0;
+}
+
+/* ── Фолбэк «переместить в папку» (Select) на БОЛЬШОЙ карточке (аккордеоны/
+   умный поиск) — CatalogScenarioCard.tsx, вне «Моих папок». ───────────────── */
+.catalog-move-fallback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.catalog-move-fallback__trigger {
+  min-width: 160px;
 }
 
 /* ── Форма создания/переименования папки ─────────────────────────────────── */
@@ -93,73 +437,37 @@
 
 .catalog-folder-create--inline {
   margin: 0;
+  flex: 1 1 auto;
 }
 
-/* ── Перетаскиваемая карточка внутри папки ────────────────────────────────── */
-.catalog-draggable-item {
-  touch-action: none;
-}
-
-.scenario-card--dragging {
-  opacity: 0.45;
-}
-
-/* Ручка drag'а — маленький «грип» перед чекбоксом, видна только внутри «Моих папок». */
-.catalog-drag-handle {
-  background: none;
-  background-image: none;
-  border: none;
-  box-shadow: none;
-  color: var(--text-muted);
-  cursor: grab;
-  padding: 2px 4px;
-  font-size: 14px;
-  line-height: 1;
-  clip-path: none;
-  touch-action: none;
-  flex-shrink: 0;
-}
-
-.catalog-drag-handle:hover {
-  filter: none;
-  transform: none;
-  box-shadow: none;
-  color: var(--accent);
-}
-
-.catalog-drag-handle:active {
-  cursor: grabbing;
-}
-
-/* Плавающий «призрак» карточки под курсором во время перетаскивания (DragOverlay). */
-.catalog-drag-ghost {
+/* ── Панель массовых действий над «Моими папками» (при отмеченных чекбоксах) ─
+   «Запустить выбранные» уже даёт плавающая .selection-bar (см. styles.css,
+   работает для ЛЮБЫХ отмеченных, не только своих) — здесь только то, что
+   имеет смысл ИМЕННО для своих тестов: переместить/скопировать/архивировать. */
+.catalog-bulk-actions-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 14px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--accent);
-  border-radius: 3px;
-  color: var(--text);
-  font-size: 13px;
-  box-shadow: var(--elev-sm, var(--shadow));
-  cursor: grabbing;
-}
-
-/* ── Фолбэк «переместить в папку» (Select) на карточке сценария ─────────── */
-.catalog-move-fallback {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: 12px;
   flex-wrap: wrap;
+  margin: 16px 0;
+  padding: 10px 14px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
 }
 
-.catalog-move-fallback__trigger {
-  min-width: 160px;
+.catalog-bulk-actions-bar__group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .catalog-folder__drop {
+  .catalog-folder-section__body-wrap,
+  .catalog-folder-section,
+  .catalog-row,
+  .catalog-row__actions,
+  .catalog-density-toggle__btn {
     transition: none;
   }
 }
