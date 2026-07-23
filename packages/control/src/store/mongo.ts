@@ -107,6 +107,16 @@ export class Store {
     // Partial-unique индекс: гарантирует РОВНО ОДИН isDefault:true на уровне
     // самой БД (не только check-then-act в коде, см. ensureDefaultProject) —
     // закрывает окно гонки параллельных первых запросов к сиду.
+    // ВАЖНО: на БД, поднятой ДО этого фикса, уже есть СТАРЫЙ не-unique индекс
+    // `isDefault_1` (из прежнего createIndex). Mongo не даёт создать индекс с
+    // тем же именем, но другими опциями (unique/partial) → сначала дропаем
+    // старый, если он есть и не partial-unique. Идемпотентно: на последующих
+    // стартах индекс уже правильный → drop пропускается, createIndex — no-op.
+    const projIndexes = await this.projects.indexes();
+    const existingDefaultIdx = projIndexes.find((i) => i.name === "isDefault_1");
+    if (existingDefaultIdx && existingDefaultIdx.unique !== true) {
+      await this.projects.dropIndex("isDefault_1");
+    }
     await this.projects.createIndex(
       { isDefault: 1 },
       { unique: true, partialFilterExpression: { isDefault: true } },
