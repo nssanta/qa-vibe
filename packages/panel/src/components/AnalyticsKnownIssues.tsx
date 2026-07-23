@@ -93,6 +93,12 @@ export function AnalyticsKnownIssues(): JSX.Element {
         <Switch checked={showAll} onChange={setShowAll} label="показать все (включая снятые)" />
       </div>
 
+      <p className="help-lead">
+        Проблемы, про которые мы уже знаем и сознательно не считаем новым регрессом (например, баг на стороне
+        другого сервиса — ждём фикса не от нас). Отметь тест здесь — и «Что изменилось» выше будет честнее отличать
+        «старую, давно известную» проблему от новой.
+      </p>
+
       <form className="an-issue-form" onSubmit={(e) => void onSubmit(e)}>
         <label>
           <span>testId</span>

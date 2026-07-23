@@ -3,6 +3,7 @@ import { getRuns } from "../api";
 import { AnalyticsDiff } from "../components/AnalyticsDiff";
 import { AnalyticsFlaky } from "../components/AnalyticsFlaky";
 import { AnalyticsKnownIssues } from "../components/AnalyticsKnownIssues";
+import { AnalyticsOverview } from "../components/AnalyticsOverview";
 import { AnalyticsReport } from "../components/AnalyticsReport";
 import { ApiErrorBanner } from "../components/Banner";
 import { Select } from "../components/Select";
@@ -58,13 +59,15 @@ export function AnalyticsSection(): JSX.Element {
 
   return (
     <div className="page">
+      <AnalyticsOverview runs={runs} />
+
       <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
         <div className="panel-block__header">
-          <h2>Аналитика</h2>
+          <h2>Разбор одного прогона</h2>
         </div>
         <p className="help-lead">
-          Выбери прогон — ниже соберутся его визуальный отчёт и дифф против базы. Флаки-радар и известные проблемы считаются независимо
-          от выбора.
+          Выбери прогон — ниже соберутся его отчёт и сравнение с базой (что нового сломалось, что починили). Радар
+          нестабильных тестов и известные проблемы ниже считаются независимо от выбора — по всей истории.
         </p>
 
         {runsQuery.error !== null && <ApiErrorBanner error={runsQuery.error} />}

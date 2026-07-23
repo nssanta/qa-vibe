@@ -51,7 +51,7 @@ export function AnalyticsFlaky(): JSX.Element {
     <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
       <div className="panel-block__header">
         <h2>
-          <IconRadar /> Флаки-радар
+          <IconRadar /> Нестабильные тесты (флаки-радар)
         </h2>
         {query.data !== null && (
           <span className="hint">
@@ -59,6 +59,12 @@ export function AnalyticsFlaky(): JSX.Element {
           </span>
         )}
       </div>
+
+      <p className="help-lead">
+        «Нестабильный» (флаки) — тест, который то проходит, то падает без каких-либо изменений в коде: ему нельзя
+        доверять с первого раза. Ниже — какие тесты чаще всего так себя ведут за последние N прогонов, самые
+        нестабильные — сверху (по score: чем выше, тем чаще тест «мигает»).
+      </p>
 
       <div className="an-toolbar">
         <label className="an-field">
