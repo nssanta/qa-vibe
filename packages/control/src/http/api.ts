@@ -13,6 +13,7 @@ import type {
   KnownIssueDoc,
   RunBrowserState,
   RunDoc,
+  RunEventLogType,
   VaultAuthMethod,
   VaultOAuthProvider,
   VaultPlan,
@@ -90,6 +91,77 @@ const AI_AGENT_DRAFT_ID_RE = /^custom\.ai-agent-/;
 /** Предикат «НЕ черновик ИИ-агента» — фильтр листингов `/catalog` и `/custom-scenarios`. */
 function isNotAiAgentDraft(doc: { id: string }): boolean {
   return !AI_AGENT_DRAFT_ID_RE.test(doc.id);
+}
+
+/** Каналы браузерной наблюдаемости, по которым можно фильтровать GET /runs/:seq/events. */
+const EVENT_CHANNEL_TYPES: readonly RunEventLogType[] = [
+  "console",
+  "network",
+  "sse",
+];
+
+/** Типы журнала шагов теста — объединяются каналом `channel=step` (см. выше). */
+const STEP_CHANNEL_TYPES: readonly RunEventLogType[] = [
+  "test-begin",
+  "test-end",
+  "step-end",
+];
+
+/** Одна запись журнала run_events в HTTP-ответе (см. fetchEventLogPage). */
+interface RunEventLogEntry {
+  id: string;
+  ts: Date;
+  type: RunEventLogType;
+  payload: Record<string, unknown>;
+}
+
+/** Страница журнала run_events (см. GET /runs/:seq/log и /runs/:seq/events). */
+interface RunEventLogPage {
+  events: RunEventLogEntry[];
+  nextAfter: string | null;
+  hasMore: boolean;
+}
+
+/**
+ * Общая постраничная выборка журнала run_events («после этого id», по
+ * возрастанию `_id` — порядок вставки совпадает с хронологией применения
+ * событий). Используется и GET /runs/:seq/log (весь журнал, без изменений —
+ * обратная совместимость), и GET /runs/:seq/events (тот же журнал плюс
+ * фильтр по каналу браузерной наблюдаемости/шагов).
+ *
+ * @param store       Стор Mongo.
+ * @param seq         Номер прогона.
+ * @param limit       Лимит записей на страницу (уже клампнутый вызывающим).
+ * @param after       Курсор — id последней записи предыдущей страницы (без него — с начала).
+ * @param extraFilter Доп. условия фильтра (channel/onlyErrors) поверх seq/after.
+ * @returns Страница журнала: events + nextAfter (курсор для следующей страницы) + hasMore.
+ */
+async function fetchEventLogPage(
+  store: Store,
+  seq: number,
+  limit: number,
+  after: string | undefined,
+  extraFilter: Record<string, unknown> = {},
+): Promise<RunEventLogPage> {
+  const filter: Record<string, unknown> = { seq, ...extraFilter };
+  if (after !== undefined) filter._id = { $gt: new ObjectId(after) };
+  const docs = await store.runEvents
+    .find(filter)
+    .sort({ _id: 1 })
+    .limit(limit)
+    .toArray();
+  const events: RunEventLogEntry[] = docs.map((d) => ({
+    id: String(d._id),
+    ts: d.ts,
+    type: d.type,
+    payload: d.payload,
+  }));
+  const last = events[events.length - 1];
+  return {
+    events,
+    nextAfter: last ? last.id : (after ?? null),
+    hasMore: events.length === limit,
+  };
 }
 
 /**
@@ -574,6 +646,9 @@ export function apiRouter(deps: {
 
   // Полный живой лог шагов прогона (журнал run_events): постраничная выборка
   // «после этого id» по возрастанию _id (порядок вставки == хронология).
+  // Back-compat: поведение и форма ответа НЕ менялись (см. fetchEventLogPage) —
+  // отдаёт ВСЕ типы run_events, включая новые console/network/sse (задача #19).
+  // Для фильтрации по каналу — см. GET /runs/:seq/events ниже.
   r.get("/runs/:seq/log", async (req, res) => {
     const seq = Number(req.params.seq);
     if (!Number.isInteger(seq)) {
@@ -581,35 +656,63 @@ export function apiRouter(deps: {
       return;
     }
     const limit = Math.min(Math.max(Number(req.query.limit ?? 300), 1), 500);
-    const filter: Record<string, unknown> = { seq };
     const after = req.query.after;
-    if (typeof after === "string" && after !== "") {
-      if (!ObjectId.isValid(after)) {
-        res.status(400).json({ error: "невалидный after" });
+    if (typeof after === "string" && after !== "" && !ObjectId.isValid(after)) {
+      res.status(400).json({ error: "невалидный after" });
+      return;
+    }
+    const extraFilter: Record<string, unknown> =
+      req.query.onlyErrors === "1"
+        ? { "payload.error": { $exists: true } }
+        : {};
+    const page = await fetchEventLogPage(
+      deps.store,
+      seq,
+      limit,
+      typeof after === "string" && after !== "" ? after : undefined,
+      extraFilter,
+    );
+    res.json(page);
+  });
+
+  // Журнал run_events этого прогона с фильтром по каналу браузерной
+  // наблюдаемости (задача #19): `channel=console|network|sse` — события того
+  // конкретного типа; `channel=step` — журнал шагов теста (test-begin/
+  // test-end/step-end, ровно то же, что и /runs/:seq/log); channel не задан —
+  // весь журнал (все типы), как /runs/:seq/log. Пагинация (after/limit) —
+  // та же самая (см. fetchEventLogPage) — тот же журнал, только с доп. фильтром.
+  r.get("/runs/:seq/events", async (req, res) => {
+    const seq = Number(req.params.seq);
+    if (!Number.isInteger(seq)) {
+      res.status(400).json({ error: "невалидный seq" });
+      return;
+    }
+    const limit = Math.min(Math.max(Number(req.query.limit ?? 300), 1), 500);
+    const after = req.query.after;
+    if (typeof after === "string" && after !== "" && !ObjectId.isValid(after)) {
+      res.status(400).json({ error: "невалидный after" });
+      return;
+    }
+    const channel = req.query.channel;
+    let typeFilter: Record<string, unknown> = {};
+    if (typeof channel === "string" && channel !== "") {
+      if (channel === "step") {
+        typeFilter = { type: { $in: STEP_CHANNEL_TYPES } };
+      } else if (EVENT_CHANNEL_TYPES.includes(channel as RunEventLogType)) {
+        typeFilter = { type: channel };
+      } else {
+        res.status(400).json({ error: "невалидный channel" });
         return;
       }
-      filter._id = { $gt: new ObjectId(after) };
     }
-    if (req.query.onlyErrors === "1") {
-      filter["payload.error"] = { $exists: true };
-    }
-    const docs = await deps.store.runEvents
-      .find(filter)
-      .sort({ _id: 1 })
-      .limit(limit)
-      .toArray();
-    const events = docs.map((d) => ({
-      id: String(d._id),
-      ts: d.ts,
-      type: d.type,
-      payload: d.payload,
-    }));
-    const last = events[events.length - 1];
-    res.json({
-      events,
-      nextAfter: last ? last.id : typeof after === "string" ? after : null,
-      hasMore: events.length === limit,
-    });
+    const page = await fetchEventLogPage(
+      deps.store,
+      seq,
+      limit,
+      typeof after === "string" && after !== "" ? after : undefined,
+      typeFilter,
+    );
+    res.json(page);
   });
 
   r.post("/runs/:seq/stop", async (req, res) => {

@@ -36,6 +36,31 @@ export interface DiagnoseRegression {
   prevRunSeq?: number;
 }
 
+/** Одна ошибка консоли браузера в дайджесте наблюдаемости (см. DiagnoseBrowserDigest). */
+export interface DiagnoseConsoleErrorEntry {
+  text: string;
+  location?: string;
+}
+
+/** Один неуспешный сетевой запрос браузера в дайджесте наблюдаемости. */
+export interface DiagnoseNetworkFailureEntry {
+  method: string;
+  url: string;
+  status?: number;
+  errorText?: string;
+}
+
+/**
+ * Капированный дайджест того, что видел браузер за этот прогон (задача #19,
+ * см. `diagnoseContext.ts`): ошибки консоли (level==="error") и неуспешные
+ * сетевые запросы (failed или статус вне 2xx). Даёт модели то же, что видел
+ * браузер, а не только текст ошибки Playwright.
+ */
+export interface DiagnoseBrowserDigest {
+  consoleErrors: DiagnoseConsoleErrorEntry[];
+  networkFailures: DiagnoseNetworkFailureEntry[];
+}
+
 /** Контекст для диагноза одного теста. */
 export interface DiagnoseContext {
   /** Результат теста из прогона (статус, ошибка, заголовок). */
@@ -55,6 +80,8 @@ export interface DiagnoseContext {
   regression?: DiagnoseRegression;
   /** Известная проблема теста (qa_db.known_issues), если активна. */
   knownIssue?: { reason: string; link?: string };
+  /** Дайджест браузерной наблюдаемости за этот прогон (задача #19). */
+  browserDigest?: DiagnoseBrowserDigest;
 }
 
 /** Структурный диагноз, который должна вернуть модель. */
@@ -177,6 +204,29 @@ function buildUserPrompt(ctx: DiagnoseContext): string {
       "",
       "Хвост журнала шагов вокруг падения (хронологически, последние из этого теста):",
       ...ctx.stepsTail.map(formatStepLine),
+    );
+  }
+
+  if (ctx.browserDigest?.consoleErrors.length) {
+    lines.push(
+      "",
+      "Ошибки консоли браузера за этот прогон:",
+      ...ctx.browserDigest.consoleErrors.map(
+        (e) => `- ${e.text}${e.location ? ` (${e.location})` : ""}`,
+      ),
+    );
+  }
+
+  if (ctx.browserDigest?.networkFailures.length) {
+    lines.push(
+      "",
+      "Неуспешные сетевые запросы браузера за этот прогон:",
+      ...ctx.browserDigest.networkFailures.map(
+        (n) =>
+          `- ${n.method} ${n.url}` +
+          (n.status !== undefined ? ` → ${n.status}` : "") +
+          (n.errorText ? ` (${n.errorText})` : ""),
+      ),
     );
   }
 

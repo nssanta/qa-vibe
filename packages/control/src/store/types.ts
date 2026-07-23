@@ -165,6 +165,52 @@ export interface RunDoc {
   heartbeatAt?: Date;
 }
 
+/** Уровень консольного сообщения браузера (см. RunEvent "console"). */
+export type BrowserConsoleLevel = "log" | "info" | "warn" | "error" | "debug";
+
+/** Фаза SSE-потока браузера (см. RunEvent "sse"). */
+export type BrowserSsePhase = "open" | "message" | "error" | "close";
+
+/**
+ * Полезная нагрузка события консоли браузера — то, что e2e-репортер шлёт в
+ * `payload` события `console` (см. RunEvent). Чистый лог: в run/perTest не
+ * попадает, только в run_events (см. applyRunEvents/toLogEntry).
+ */
+export interface BrowserConsolePayload {
+  level: BrowserConsoleLevel;
+  text: string;
+  location?: string;
+  scenarioId?: string;
+}
+
+/**
+ * Полезная нагрузка сетевого события браузера — `payload` события `network`
+ * (см. RunEvent). Чистый лог: в run/perTest не попадает.
+ */
+export interface BrowserNetworkPayload {
+  method: string;
+  url: string;
+  status?: number;
+  resourceType?: string;
+  durationMs?: number;
+  failed?: boolean;
+  errorText?: string;
+  scenarioId?: string;
+}
+
+/**
+ * Полезная нагрузка события SSE-потока браузера — `payload` события `sse`
+ * (см. RunEvent). Чистый лог: в run/perTest не попадает.
+ */
+export interface BrowserSsePayload {
+  url: string;
+  phase: BrowserSsePhase;
+  eventName?: string;
+  dataPreview?: string;
+  bytes?: number;
+  scenarioId?: string;
+}
+
 /**
  * Событие прогресса от репортера Playwright (POST .../runs/:seq/events).
  *
@@ -173,6 +219,14 @@ export interface RunDoc {
  * (инкремент done + инкрементальная запись в perTest); `step` — текущий шаг
  * (для live-указателя `progress.currentStep`); `step-end` — запись в полный
  * журнал шагов прогона (run_events), присылается пачкой (см. parseRunEvents).
+ *
+ * `console`/`network`/`sse` — события браузерной наблюдаемости (консоль,
+ * сетевые запросы, SSE-потоки), которые шлёт та же пачка репортера через тот
+ * же `POST /internal/runs/:seq/events`. Это ЧИСТЫЙ лог (см. `toLogEntry`) —
+ * прогресс/perTest прогона они не трогают, только пишутся в run_events
+ * (см. `applyRunEvents`/`GET /runs/:seq/events`). `ts` — момент фиксации на
+ * стороне браузера (epoch-мс), опционален; при отсутствии используется момент
+ * применения события на control (как и у прочих типов).
  */
 export type RunEvent =
   | { type: "run-begin"; total: number }
@@ -207,12 +261,25 @@ export type RunEvent =
       /** Вложенность (0 — верхний уровень); control хранит только depth ≤ 2. */
       depth: number;
       error?: string;
-    };
+    }
+  | { type: "console"; ts?: number; payload: BrowserConsolePayload }
+  | { type: "network"; ts?: number; payload: BrowserNetworkPayload }
+  | { type: "sse"; ts?: number; payload: BrowserSsePayload };
 
 // ── Полный журнал шагов прогона (run_events) ───────────────────────────────────
 
-/** Тип записи полного журнала шагов (qa_db.run_events). */
-export type RunEventLogType = "test-begin" | "test-end" | "step-end";
+/**
+ * Тип записи полного журнала шагов/наблюдаемости (qa_db.run_events).
+ * `test-begin`/`test-end`/`step-end` — журнал шагов теста; `console`/
+ * `network`/`sse` — браузерная наблюдаемость (см. RunEvent).
+ */
+export type RunEventLogType =
+  | "test-begin"
+  | "test-end"
+  | "step-end"
+  | "console"
+  | "network"
+  | "sse";
 
 /** Запись полного журнала шагов прогона (qa_db.run_events). */
 export interface RunEventLogDoc {

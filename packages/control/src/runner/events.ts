@@ -1,5 +1,7 @@
 import type { Store } from "../store/mongo.js";
 import type {
+  BrowserConsoleLevel,
+  BrowserSsePhase,
   RunEvent,
   RunEventLogDoc,
   RunTestResult,
@@ -13,6 +15,23 @@ const TEST_STATUSES: readonly RunTestResult["status"][] = [
   "flaky",
   "timedOut",
   "interrupted",
+];
+
+/** Уровни консольных сообщений браузера, допустимые в событии `console`. */
+const CONSOLE_LEVELS: readonly BrowserConsoleLevel[] = [
+  "log",
+  "info",
+  "warn",
+  "error",
+  "debug",
+];
+
+/** Фазы SSE-потока браузера, допустимые в событии `sse`. */
+const SSE_PHASES: readonly BrowserSsePhase[] = [
+  "open",
+  "message",
+  "error",
+  "close",
 ];
 
 /** Итог применения события (маппится на HTTP-код в роутере). */
@@ -89,6 +108,97 @@ export function parseRunEvent(body: unknown): RunEvent | null {
         depth: b.depth,
         ...(typeof b.error === "string" ? { error: b.error } : {}),
       };
+    case "console": {
+      // Событие браузерной наблюдаемости (см. SHARED CONTRACT задачи #19):
+      // `{ type:"console", ts?, payload:{ level, text, location?, scenarioId? } }`.
+      if (b.payload === null || typeof b.payload !== "object") return null;
+      const p = b.payload as Record<string, unknown>;
+      if (
+        typeof p.text !== "string" ||
+        !CONSOLE_LEVELS.includes(p.level as BrowserConsoleLevel)
+      ) {
+        return null;
+      }
+      return {
+        type: "console",
+        ...(typeof b.ts === "number" && Number.isFinite(b.ts)
+          ? { ts: b.ts }
+          : {}),
+        payload: {
+          level: p.level as BrowserConsoleLevel,
+          text: p.text,
+          ...(typeof p.location === "string" ? { location: p.location } : {}),
+          ...(typeof p.scenarioId === "string"
+            ? { scenarioId: p.scenarioId }
+            : {}),
+        },
+      };
+    }
+    case "network": {
+      // `{ type:"network", ts?, payload:{ method, url, status?, resourceType?,
+      //    durationMs?, failed?, errorText?, scenarioId? } }`.
+      if (b.payload === null || typeof b.payload !== "object") return null;
+      const p = b.payload as Record<string, unknown>;
+      if (typeof p.method !== "string" || typeof p.url !== "string") {
+        return null;
+      }
+      return {
+        type: "network",
+        ...(typeof b.ts === "number" && Number.isFinite(b.ts)
+          ? { ts: b.ts }
+          : {}),
+        payload: {
+          method: p.method,
+          url: p.url,
+          ...(typeof p.status === "number" ? { status: p.status } : {}),
+          ...(typeof p.resourceType === "string"
+            ? { resourceType: p.resourceType }
+            : {}),
+          ...(typeof p.durationMs === "number"
+            ? { durationMs: p.durationMs }
+            : {}),
+          ...(typeof p.failed === "boolean" ? { failed: p.failed } : {}),
+          ...(typeof p.errorText === "string"
+            ? { errorText: p.errorText }
+            : {}),
+          ...(typeof p.scenarioId === "string"
+            ? { scenarioId: p.scenarioId }
+            : {}),
+        },
+      };
+    }
+    case "sse": {
+      // `{ type:"sse", ts?, payload:{ url, phase, eventName?, dataPreview?,
+      //    bytes?, scenarioId? } }`.
+      if (b.payload === null || typeof b.payload !== "object") return null;
+      const p = b.payload as Record<string, unknown>;
+      if (
+        typeof p.url !== "string" ||
+        !SSE_PHASES.includes(p.phase as BrowserSsePhase)
+      ) {
+        return null;
+      }
+      return {
+        type: "sse",
+        ...(typeof b.ts === "number" && Number.isFinite(b.ts)
+          ? { ts: b.ts }
+          : {}),
+        payload: {
+          url: p.url,
+          phase: p.phase as BrowserSsePhase,
+          ...(typeof p.eventName === "string"
+            ? { eventName: p.eventName }
+            : {}),
+          ...(typeof p.dataPreview === "string"
+            ? { dataPreview: p.dataPreview }
+            : {}),
+          ...(typeof p.bytes === "number" ? { bytes: p.bytes } : {}),
+          ...(typeof p.scenarioId === "string"
+            ? { scenarioId: p.scenarioId }
+            : {}),
+        },
+      };
+    }
     default:
       return null;
   }
@@ -190,14 +300,25 @@ async function applyProgress(
       // Полная хронология шага уходит в run_events (toLogEntry); указатель
       // progress.currentStep для неё не меняем — за это отвечает "step".
       return;
+    case "console":
+    case "network":
+    case "sse":
+      // Браузерная наблюдаемость — ЧИСТЫЙ лог (см. toLogEntry): run/perTest
+      // не трогаем, только запись в run_events.
+      return;
   }
 }
 
 /**
- * Превращает событие в запись полного журнала шагов (qa_db.run_events), если
- * это событие вообще стоит хронологии (`test-begin`/`test-end`/`step-end`).
- * `run-begin`/`step` в журнал не попадают: `run-begin` — не про конкретный
- * шаг, `step` — эфемерный указатель "куда кликает" (см. progress.currentStep).
+ * Превращает событие в запись полного журнала (qa_db.run_events), если это
+ * событие вообще стоит хронологии (`test-begin`/`test-end`/`step-end`, а
+ * также `console`/`network`/`sse` — браузерная наблюдаемость). `run-begin`/
+ * `step` в журнал не попадают: `run-begin` — не про конкретный шаг, `step` —
+ * эфемерный указатель "куда кликает" (см. progress.currentStep).
+ *
+ * Для `console`/`network`/`sse` используем `ts` из события (момент фиксации
+ * на стороне браузера), если он передан — иначе, как и для прочих типов,
+ * момент применения события на control.
  *
  * @param seq   Номер прогона.
  * @param event Валидированное событие.
@@ -246,6 +367,27 @@ function toLogEntry(seq: number, event: RunEvent): RunEventLogDoc | null {
           depth: event.depth,
           ...(event.error ? { error: event.error } : {}),
         },
+      };
+    case "console":
+      return {
+        seq,
+        ts: event.ts !== undefined ? new Date(event.ts) : ts,
+        type: "console",
+        payload: { ...event.payload },
+      };
+    case "network":
+      return {
+        seq,
+        ts: event.ts !== undefined ? new Date(event.ts) : ts,
+        type: "network",
+        payload: { ...event.payload },
+      };
+    case "sse":
+      return {
+        seq,
+        ts: event.ts !== undefined ? new Date(event.ts) : ts,
+        type: "sse",
+        payload: { ...event.payload },
       };
     default:
       return null;

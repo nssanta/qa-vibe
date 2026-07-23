@@ -137,6 +137,61 @@ test("diagnoseTest: невалидный JSON дважды подряд → фо
   assert.equal(result.likelyKnownIssue, false);
 });
 
+test("diagnoseTest: дайджест браузерной наблюдаемости (задача #19) попадает в промпт модели", async () => {
+  const llm = fakeLlm([
+    JSON.stringify({
+      cause: "c",
+      failedStep: "",
+      suggestion: "s",
+      confidence: "low",
+      likelyKnownIssue: false,
+    }),
+  ]);
+
+  await diagnoseTest(llm, {
+    test: baseTest(),
+    env: "dev",
+    browserDigest: {
+      consoleErrors: [
+        { text: "TypeError: cannot read x", location: "app.js:42" },
+      ],
+      networkFailures: [
+        { method: "GET", url: "https://api.example.com/chat", status: 500 },
+      ],
+    },
+  });
+
+  const prompt = String(llm.calls[0]?.messages.at(-1)?.content);
+  assert.ok(prompt.includes("Ошибки консоли браузера"));
+  assert.ok(prompt.includes("TypeError: cannot read x"));
+  assert.ok(prompt.includes("app.js:42"));
+  assert.ok(prompt.includes("Неуспешные сетевые запросы браузера"));
+  assert.ok(prompt.includes("https://api.example.com/chat"));
+  assert.ok(prompt.includes("500"));
+});
+
+test("diagnoseTest: пустой дайджест (или отсутствующий) — секции наблюдаемости в промпт не попадают", async () => {
+  const llm = fakeLlm([
+    JSON.stringify({
+      cause: "c",
+      failedStep: "",
+      suggestion: "s",
+      confidence: "low",
+      likelyKnownIssue: false,
+    }),
+  ]);
+
+  await diagnoseTest(llm, {
+    test: baseTest(),
+    env: "dev",
+    browserDigest: { consoleErrors: [], networkFailures: [] },
+  });
+
+  const prompt = String(llm.calls[0]?.messages.at(-1)?.content);
+  assert.ok(!prompt.includes("Ошибки консоли браузера"));
+  assert.ok(!prompt.includes("Неуспешные сетевые запросы браузера"));
+});
+
 // ── buildDiagnoseContext: perTest error + хвост run_events + диф ───────────
 
 /** Store из FakeCollection для тестов сборки контекста / авто-триггера. */
@@ -368,6 +423,150 @@ test("buildDiagnoseContext: известная активная проблема
     ctx.knownIssue?.reason,
     "флакует на CI из-за медленного гостевого лимита",
   );
+});
+
+// ── buildDiagnoseContext: дайджест браузерной наблюдаемости (задача #19) ───
+
+test("buildDiagnoseContext: дайджест — console errors (без log/warn) + failed/non-2xx network (без 2xx), шум из другого прогона отфильтрован", async () => {
+  const { store, runEvents } = makeStore();
+  const failingTest: RunTestResult = {
+    title: "Тест A",
+    project: "web-guest",
+    status: "failed",
+    durationMs: 20,
+    error: "boom",
+  };
+  const run = makeRun({ seq: 6, perTest: [failingTest] });
+
+  runEvents.docs.push(
+    {
+      _id: new ObjectId(),
+      seq: 6,
+      ts: new Date(),
+      type: "console",
+      payload: { level: "error", text: "TypeError: cannot read x" },
+    },
+    {
+      _id: new ObjectId(),
+      seq: 6,
+      ts: new Date(),
+      type: "console",
+      payload: { level: "log", text: "просто шум" },
+    },
+    {
+      _id: new ObjectId(),
+      seq: 6,
+      ts: new Date(),
+      type: "console",
+      payload: { level: "warn", text: "deprecated API" },
+    },
+    {
+      _id: new ObjectId(),
+      seq: 6,
+      ts: new Date(),
+      type: "network",
+      payload: {
+        method: "GET",
+        url: "https://api.example.com/chat",
+        status: 200,
+      },
+    },
+    {
+      _id: new ObjectId(),
+      seq: 6,
+      ts: new Date(),
+      type: "network",
+      payload: {
+        method: "GET",
+        url: "https://api.example.com/chat",
+        status: 500,
+      },
+    },
+    {
+      _id: new ObjectId(),
+      seq: 6,
+      ts: new Date(),
+      type: "network",
+      payload: {
+        method: "POST",
+        url: "https://api.example.com/x",
+        failed: true,
+        errorText: "net::ERR_CONNECTION_REFUSED",
+      },
+    },
+    // Шум из другого прогона (seq=5) — не должен попасть в дайджест seq=6.
+    {
+      _id: new ObjectId(),
+      seq: 5,
+      ts: new Date(),
+      type: "console",
+      payload: { level: "error", text: "чужой прогон" },
+    },
+  );
+
+  const ctx = await buildDiagnoseContext(store, run, failingTest);
+  assert.equal(ctx.browserDigest?.consoleErrors.length, 1);
+  assert.equal(
+    ctx.browserDigest?.consoleErrors[0]?.text,
+    "TypeError: cannot read x",
+  );
+  assert.equal(ctx.browserDigest?.networkFailures.length, 2);
+  assert.deepEqual(
+    ctx.browserDigest?.networkFailures.map((n) => n.url),
+    ["https://api.example.com/chat", "https://api.example.com/x"],
+  );
+  assert.equal(ctx.browserDigest?.networkFailures[0]?.status, 500);
+  assert.equal(
+    ctx.browserDigest?.networkFailures[1]?.errorText,
+    "net::ERR_CONNECTION_REFUSED",
+  );
+});
+
+test("buildDiagnoseContext: дайджест капируется (≤30 каждый вид)", async () => {
+  const { store, runEvents } = makeStore();
+  const failingTest: RunTestResult = {
+    title: "Тест A",
+    project: "web-guest",
+    status: "failed",
+    durationMs: 20,
+    error: "boom",
+  };
+  const run = makeRun({ seq: 7, perTest: [failingTest] });
+  for (let i = 0; i < 40; i++) {
+    runEvents.docs.push(
+      {
+        _id: new ObjectId(),
+        seq: 7,
+        ts: new Date(),
+        type: "console",
+        payload: { level: "error", text: `ошибка ${i}` },
+      },
+      {
+        _id: new ObjectId(),
+        seq: 7,
+        ts: new Date(),
+        type: "network",
+        payload: { method: "GET", url: `https://x.test/${i}`, status: 500 },
+      },
+    );
+  }
+  const ctx = await buildDiagnoseContext(store, run, failingTest);
+  assert.equal(ctx.browserDigest?.consoleErrors.length, 30);
+  assert.equal(ctx.browserDigest?.networkFailures.length, 30);
+});
+
+test("buildDiagnoseContext: нет browser-событий (старый прогон без наблюдаемости) → пустые массивы дайджеста", async () => {
+  const { store } = makeStore();
+  const failingTest: RunTestResult = {
+    title: "Тест A",
+    project: "web-guest",
+    status: "failed",
+    durationMs: 20,
+    error: "boom",
+  };
+  const run = makeRun({ seq: 1, perTest: [failingTest] });
+  const ctx = await buildDiagnoseContext(store, run, failingTest);
+  assert.deepEqual(ctx.browserDigest, { consoleErrors: [], networkFailures: [] });
 });
 
 // ── runAutoDiagnose: авто-триггер по завершению прогона ────────────────────
