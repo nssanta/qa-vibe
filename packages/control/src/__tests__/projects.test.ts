@@ -1016,6 +1016,188 @@ test("POST /groups/:name/run: резолвит набор ИМЕННО акти�
   }
 });
 
+// ── custom-scenarios: изоляция по :id + copy-to-project (задача #18/#33) ────
+// GET/PUT/DELETE /custom-scenarios/:id раньше резолвили ТОЛЬКО по id (без
+// скоупа проекта) — id (`custom.<slug>`) глобально уникален, поэтому коллизий
+// имени не было, но зная чужой id можно было прочитать/изменить/архивировать
+// сценарий ЧУЖОГО проекта. Ниже — обе стороны: изоляция резолва по id, и
+// copy-to-project (явное разрешённое копирование поверх изоляции).
+
+test("custom-scenarios: GET/PUT/DELETE по :id резолвят ТОЛЬКО в активном проекте — сценарий чужого проекта не виден/не редактируется/не удаляется", async () => {
+  const { store } = makeStore();
+  const api = await startApi(store);
+  try {
+    // Дефолтный проект (активен по умолчанию) — свой сценарий.
+    const created = await req(`${api.url}/api/v1/qa/custom-scenarios`, "POST", {
+      title: "Дефолт-тест",
+      steps: [{ type: "open_page", path: "/chat" }],
+    });
+    const id = (created.json.scenario as { id: string }).id;
+
+    // Заводим и активируем ДРУГОЙ проект.
+    const createdProject = await req(`${api.url}/api/v1/qa/projects`, "POST", {
+      name: "Иное",
+    });
+    const projectId = (createdProject.json.project as { _id: string })._id;
+    await req(`${api.url}/api/v1/qa/projects/${projectId}/activate`, "POST");
+
+    // Под "Иное" сценарий дефолтного проекта не резолвится по id вовсе.
+    const getOther = await req(
+      `${api.url}/api/v1/qa/custom-scenarios/${id}`,
+      "GET",
+    );
+    assert.equal(getOther.status, 404);
+    const putOther = await req(
+      `${api.url}/api/v1/qa/custom-scenarios/${id}`,
+      "PUT",
+      { title: "Хак", steps: [{ type: "open_page", path: "/chat" }] },
+    );
+    assert.equal(putOther.status, 404);
+    const delOther = await req(
+      `${api.url}/api/v1/qa/custom-scenarios/${id}`,
+      "DELETE",
+    );
+    assert.equal(delOther.status, 404);
+
+    // Возврат на дефолтный проект — сценарий на месте, читается и НЕ архивирован
+    // (попытки PUT/DELETE из "Иное" его не задели).
+    const projList = await req(`${api.url}/api/v1/qa/projects`, "GET");
+    const def = (
+      projList.json.projects as { _id: string; isDefault?: boolean }[]
+    ).find((p) => p.isDefault)!;
+    await req(`${api.url}/api/v1/qa/projects/${def._id}/activate`, "POST");
+
+    const getDef = await req(
+      `${api.url}/api/v1/qa/custom-scenarios/${id}`,
+      "GET",
+    );
+    assert.equal(getDef.status, 200);
+    const scenario = getDef.json.scenario as {
+      title: string;
+      archived: boolean;
+    };
+    assert.equal(scenario.title, "Дефолт-тест");
+    assert.equal(scenario.archived, false);
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /custom-scenarios/:id/copy: дублирует сценарий в другой проект (НОВЫЙ id, version=1); невалидный/несуществующий toProjectId → 400/404", async () => {
+  const { store } = makeStore();
+  const api = await startApi(store);
+  try {
+    const created = await req(`${api.url}/api/v1/qa/custom-scenarios`, "POST", {
+      title: "Исходник",
+      description: "Описание исходника",
+      steps: [{ type: "open_page", path: "/chat" }],
+    });
+    const srcId = (created.json.scenario as { id: string }).id;
+
+    const createdProject = await req(`${api.url}/api/v1/qa/projects`, "POST", {
+      name: "Целевой",
+    });
+    const targetProjectId = (createdProject.json.project as { _id: string })
+      ._id;
+
+    // toProjectId отсутствует → 400.
+    const noBody = await req(
+      `${api.url}/api/v1/qa/custom-scenarios/${srcId}/copy`,
+      "POST",
+      {},
+    );
+    assert.equal(noBody.status, 400);
+
+    // toProjectId невалидного формата → 400.
+    const badId = await req(
+      `${api.url}/api/v1/qa/custom-scenarios/${srcId}/copy`,
+      "POST",
+      { toProjectId: "not-an-id" },
+    );
+    assert.equal(badId.status, 400);
+
+    // Валидный формат, но несуществующий проект → 404.
+    const missing = await req(
+      `${api.url}/api/v1/qa/custom-scenarios/${srcId}/copy`,
+      "POST",
+      { toProjectId: new ObjectId().toHexString() },
+    );
+    assert.equal(missing.status, 404);
+
+    // Успешное копирование.
+    const res = await req(
+      `${api.url}/api/v1/qa/custom-scenarios/${srcId}/copy`,
+      "POST",
+      { toProjectId: targetProjectId },
+    );
+    assert.equal(res.status, 201);
+    const copy = res.json.scenario as {
+      id: string;
+      title: string;
+      description?: string;
+      version: number;
+      archived: boolean;
+      projectId?: string;
+    };
+    assert.notEqual(copy.id, srcId, "копия получает НОВЫЙ id (id глобально уникален)");
+    assert.equal(copy.title, "Исходник");
+    assert.equal(copy.description, "Описание исходника");
+    assert.equal(copy.version, 1);
+    assert.equal(copy.archived, false);
+    assert.equal(copy.projectId, targetProjectId);
+
+    // Исходник НЕ тронут (остался в дефолтном проекте с тем же id).
+    const src = await req(
+      `${api.url}/api/v1/qa/custom-scenarios/${srcId}`,
+      "GET",
+    );
+    assert.equal(src.status, 200);
+
+    // Копия видна под ЦЕЛЕВЫМ проектом.
+    await req(`${api.url}/api/v1/qa/projects/${targetProjectId}/activate`, "POST");
+    const list = await req(`${api.url}/api/v1/qa/custom-scenarios`, "GET");
+    const ids = (list.json.scenarios as { id: string }[]).map((s) => s.id);
+    assert.ok(ids.includes(copy.id));
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /custom-scenarios/:id/copy: сценарий не в активном проекте (существует в другом) → 404, чужой не скопирован", async () => {
+  const { store } = makeStore();
+  const api = await startApi(store);
+  try {
+    // Сценарий заводим ТОЛЬКО в другом (не дефолтном) проекте.
+    const createdProject = await req(`${api.url}/api/v1/qa/projects`, "POST", {
+      name: "Иное",
+    });
+    const otherProjectId = (createdProject.json.project as { _id: string })
+      ._id;
+    await req(`${api.url}/api/v1/qa/projects/${otherProjectId}/activate`, "POST");
+    const created = await req(`${api.url}/api/v1/qa/custom-scenarios`, "POST", {
+      title: "Чужой",
+      steps: [{ type: "open_page", path: "/chat" }],
+    });
+    const id = (created.json.scenario as { id: string }).id;
+
+    // Переключаемся на дефолтный проект — там его нет.
+    const projList = await req(`${api.url}/api/v1/qa/projects`, "GET");
+    const def = (
+      projList.json.projects as { _id: string; isDefault?: boolean }[]
+    ).find((p) => p.isDefault)!;
+    await req(`${api.url}/api/v1/qa/projects/${def._id}/activate`, "POST");
+
+    const res = await req(
+      `${api.url}/api/v1/qa/custom-scenarios/${id}/copy`,
+      "POST",
+      { toProjectId: String(def._id) },
+    );
+    assert.equal(res.status, 404);
+  } finally {
+    await api.close();
+  }
+});
+
 // ── Реальные ошибки Mongo НЕ глотаются (код-ревью FIX3, MEDIUM) ─────────────
 
 test("resolveProjectScope/activeProjectStamp: неполный стор (нет коллекций projects/settings) — по-прежнему no-op, БЕЗ ошибки", async () => {

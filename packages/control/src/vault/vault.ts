@@ -11,9 +11,18 @@ import type {
 } from "../store/types.js";
 import { decrypt, encrypt, isKeyConfigured, maskSecret } from "./crypto.js";
 import { log } from "../log.js";
+import {
+  activeProjectListFilter,
+  activeProjectStamp,
+  isDuplicateKeyError,
+  projectScopeFilter,
+  resolveProjectScope,
+} from "../store/projects.js";
 
 /** Аккаунт с замаскированным секретом (для отдачи наружу). */
 export interface MaskedAccount {
+  /** Mongo _id аккаунта (строкой) — нужен для copy-в-проект (POST .../copy). */
+  id: string;
   env: string;
   role: VaultRole;
   email: string;
@@ -101,8 +110,16 @@ export class Vault {
   }
 
   /**
-   * Создаёт/обновляет аккаунт (уникален по env+role+email). Пароль обновляется,
-   * только если передан secret.
+   * Создаёт/обновляет аккаунт (уникален по env+role+email+projectId, см.
+   * store/mongo.ts). Пароль обновляется, только если передан secret.
+   *
+   * Скоуп/штамп — ТЕКУЩИЙ активный проект (тот же идиома, что и у
+   * custom_scenarios/scenario_groups, см. store/projects.ts): существующий
+   * документ ищется в СКОУПЕ активного проекта ({@link activeProjectListFilter}
+   * — легаси-доки без projectId видны/обновляемы под ДЕФОЛТНЫМ проектом), а
+   * НОВЫЙ документ штампуется активным проектом ({@link activeProjectStamp}).
+   * Стор без поддержки проектов (неполный тестовый мок) — оба no-op, поведение
+   * идентично до-проектному.
    *
    * @param input env, role, email, опциональные secret и note.
    */
@@ -132,24 +149,45 @@ export class Vault {
     if (input.oauthProvider !== undefined)
       set.oauthProvider = input.oauthProvider;
     if (input.status !== undefined) set.status = input.status;
+    const scopeFilter = await activeProjectListFilter(this.store);
+    const filter = {
+      env: input.env,
+      role: input.role,
+      email: input.email,
+      ...scopeFilter,
+    };
+    // Штамп projectId — ТОЛЬКО на вставке (см. $setOnInsert): апдейт
+    // существующего легаси-документа (без projectId) НЕ проставляет его
+    // задним числом — иначе простое редактирование пароля/заметки молча
+    // "переносило" бы старый аккаунт под явный projectId дефолтного проекта.
+    const stampProjectId = (await activeProjectStamp(this.store)).projectId;
     await this.store.vaultAccounts.updateOne(
-      { env: input.env, role: input.role, email: input.email },
-      { $set: set },
+      filter,
+      {
+        $set: set,
+        ...(stampProjectId !== undefined
+          ? { $setOnInsert: { projectId: stampProjectId } }
+          : {}),
+      },
       { upsert: true },
     );
   }
 
   /**
-   * Возвращает все аккаунты с ЗАМАСКИРОВАННЫМИ секретами.
+   * Возвращает все аккаунты с ЗАМАСКИРОВАННЫМИ секретами, В СКОУПЕ активного
+   * проекта (легаси-доки без projectId видны под ДЕФОЛТНЫМ, см.
+   * store/projects.ts).
    *
    * @returns Аккаунты с маской пароля.
    */
   async listAccounts(): Promise<MaskedAccount[]> {
+    const scopeFilter = await activeProjectListFilter(this.store);
     const docs = await this.store.vaultAccounts
-      .find()
+      .find(scopeFilter)
       .sort({ env: 1, role: 1, email: 1 })
       .toArray();
     return docs.map((d) => ({
+      id: String(d._id),
       env: d.env,
       role: d.role,
       email: d.email,
@@ -169,7 +207,15 @@ export class Vault {
   }
 
   /**
-   * Возвращает расшифрованный пароль аккаунта (для внутреннего использования раннером).
+   * Возвращает расшифрованный пароль аккаунта (для внутреннего использования
+   * раннером/будущих сценариев захвата).
+   *
+   * `projectId` ОПЦИОНАЛЕН и, в отличие от прочих методов CRUD выше, не задан
+   * ⇒ БЕЗ скоупа вовсе (не «текущий активный проект») — метод сегодня не имеет
+   * production-вызывающих (см. runner.ts), поэтому дефолт максимально
+   * консервативен: поведение существующих вызовов не меняется НИКАК. Явный
+   * `projectId` (нужен раннеру/копированию) — скоуп ИМЕННО этого проекта
+   * (легаси-доки без projectId — под ДЕФОЛТНЫМ, см. store/projects.ts).
    *
    * @returns Пароль или null, если аккаунт/пароль не найден.
    */
@@ -177,14 +223,28 @@ export class Vault {
     env: string,
     role: VaultRole,
     email: string,
+    projectId?: string,
   ): Promise<string | null> {
-    const doc = await this.store.vaultAccounts.findOne({ env, role, email });
+    const filter: Record<string, unknown> = { env, role, email };
+    if (projectId !== undefined) {
+      const scope = await resolveProjectScope(this.store);
+      if (scope) {
+        Object.assign(
+          filter,
+          projectScopeFilter(projectId, scope.defaultProjectId),
+        );
+      }
+    }
+    const doc = await this.store.vaultAccounts.findOne(filter);
     if (!doc?.secretEnc) return null;
     return this.open(doc.secretEnc);
   }
 
   /**
-   * Удаляет аккаунт по тройке env+role+email.
+   * Удаляет аккаунт по тройке env+role+email, В СКОУПЕ активного проекта
+   * (см. upsertAccount) — иначе после перехода на compound-уникальность
+   * (env,role,email,projectId) DELETE рисковал бы задеть одноимённый аккаунт
+   * ЧУЖОГО проекта.
    *
    * @returns true, если аккаунт был удалён.
    */
@@ -193,12 +253,113 @@ export class Vault {
     role: VaultRole,
     email: string,
   ): Promise<boolean> {
-    const res = await this.store.vaultAccounts.deleteOne({ env, role, email });
+    const scopeFilter = await activeProjectListFilter(this.store);
+    const res = await this.store.vaultAccounts.deleteOne({
+      env,
+      role,
+      email,
+      ...scopeFilter,
+    });
     return res.deletedCount > 0;
   }
 
   /**
-   * Сохраняет сессию (storageState Playwright), заменяя предыдущую для той же тройки.
+   * Копирует аккаунт (+ ВСЕ его сессии) в ДРУГОЙ проект — «поделиться без
+   * общего пула» (решение владельца, задача #18 copy-to-project): проекты
+   * изолированы (свой набор аккаунтов/тестов на целевой стенд), но явное
+   * копирование между ними разрешено отдельным действием.
+   *
+   * Секреты/storageState копируются КАК ЕСТЬ (зашифрованный blob), без
+   * расшифровки/повторного шифрования — copy не читает содержимое, только
+   * клонирует документ. Целевой (env,role,email) уже занят В ЦЕЛЕВОМ
+   * проекте ⇒ конфликт (не перезаписываем молча существующий там аккаунт);
+   * то же — per-сессия (best-effort: конфликтующие по имени сессии просто
+   * пропускаются, остальные копируются).
+   *
+   * @param id Идентификатор аккаунта-источника (Mongo _id, см. MaskedAccount.id).
+   * @param toProjectId Id целевого проекта (строка ObjectId; существование
+   *   проверяет вызывающий — см. http/routes/accounts.ts).
+   * @returns Id нового аккаунта + число скопированных сессий, либо код ошибки
+   *   ("not-found" — аккаунта нет/невалидный id, "conflict" — уже есть в
+   *   целевом проекте).
+   */
+  async copyAccountToProject(
+    id: string,
+    toProjectId: string,
+  ): Promise<
+    | { ok: true; accountId: string; copiedSessions: number }
+    | { ok: false; error: "not-found" | "conflict" }
+  > {
+    if (!ObjectId.isValid(id)) return { ok: false, error: "not-found" };
+    const src = await this.store.vaultAccounts.findOne({
+      _id: new ObjectId(id),
+    });
+    if (!src) return { ok: false, error: "not-found" };
+
+    const dupe = await this.store.vaultAccounts.findOne({
+      env: src.env,
+      role: src.role,
+      email: src.email,
+      projectId: toProjectId,
+    });
+    if (dupe) return { ok: false, error: "conflict" };
+
+    const { _id: _srcId, ...rest } = src;
+    const now = new Date();
+    const inserted = await this.store.vaultAccounts.insertOne({
+      ...rest,
+      projectId: toProjectId,
+      updatedAt: now,
+    });
+
+    // Сессии — из ТОГО ЖЕ проекта, что и аккаунт-источник: легаси-аккаунт (без
+    // projectId) ⇒ его сессии тоже легаси/дефолтного проекта (см. scope ниже).
+    const scope = await resolveProjectScope(this.store);
+    const sessionFilter: Record<string, unknown> = {
+      env: src.env,
+      role: src.role,
+      email: src.email,
+    };
+    if (scope) {
+      const srcProjectId = src.projectId ?? scope.defaultProjectId;
+      Object.assign(
+        sessionFilter,
+        projectScopeFilter(srcProjectId, scope.defaultProjectId),
+      );
+    }
+    const sessions = await this.store.vaultSessions
+      .find(sessionFilter)
+      .toArray();
+    let copiedSessions = 0;
+    for (const s of sessions) {
+      const { _id: _sessionId, ...sessionRest } = s;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await this.store.vaultSessions.insertOne({
+          ...sessionRest,
+          projectId: toProjectId,
+        });
+        copiedSessions++;
+      } catch (err) {
+        // Сессия с таким (env,role,email,name) уже есть в целевом проекте —
+        // best-effort копирование, не бьёмся за перезапись существующей.
+        // Реальные ошибки (НЕ duplicate key) не глотаем.
+        if (!isDuplicateKeyError(err)) throw err;
+      }
+    }
+    return {
+      ok: true,
+      accountId: String(inserted.insertedId),
+      copiedSessions,
+    };
+  }
+
+  /**
+   * Сохраняет сессию (storageState Playwright), заменяя предыдущую для той же
+   * тройки+имени, В СКОУПЕ активного проекта (тот же идиома, что и
+   * upsertAccount): существующая сессия ищется в скоупе активного проекта
+   * (легаси-доки без projectId — под ДЕФОЛТНЫМ), НОВАЯ штампуется активным
+   * проектом ({@link activeProjectStamp}), только на вставке.
    *
    * @param storageStateJson JSON storageState (строка).
    * @returns Идентификатор сохранённой сессии.
@@ -231,11 +392,22 @@ export class Vault {
     if (opts.service !== undefined) set.service = opts.service;
     if (opts.expiresAt !== undefined) set.expiresAt = opts.expiresAt;
     if (opts.domains !== undefined) set.domains = opts.domains;
-    // Ключ уникальности — (env, role, email, name); name="" = основная сессия.
-    // Требует миграции старых доков (name:"" проставляется в mongo.connect()).
+    // Ключ уникальности — (env, role, email, name, projectId); name="" =
+    // основная сессия. Требует миграции старых доков (name:"" проставляется в
+    // mongo.connect()).
+    const scopeFilter = await activeProjectListFilter(this.store);
+    const stampProjectId = (await activeProjectStamp(this.store)).projectId;
     const res = await this.store.vaultSessions.findOneAndUpdate(
-      { env, role, email, name },
-      { $set: set, $setOnInsert: { createdAt: now } },
+      { env, role, email, name, ...scopeFilter },
+      {
+        $set: set,
+        $setOnInsert: {
+          createdAt: now,
+          ...(stampProjectId !== undefined
+            ? { projectId: stampProjectId }
+            : {}),
+        },
+      },
       { upsert: true, returnDocument: "after" },
     );
     return String(res?._id);
@@ -250,9 +422,19 @@ export class Vault {
    * Если `email` не задан (или пуст) — прежнее поведение: последняя валидная
    * сессия по env+role среди всех аккаунтов.
    *
+   * `projectId` (задача #18, КРИТИЧНАЯ точка стыка с раннером — см.
+   * runner/sessionMaterialize.ts) ОПЦИОНАЛЕН и, не будучи задан, НЕ добавляет
+   * никакого скоупа по проекту (буквально прежнее поведение — как если бы
+   * проектов не существовало вовсе). Задан — сужает поиск до сессий ИМЕННО
+   * этого проекта (легаси-доки без `projectId` — под ДЕФОЛТНЫМ, см.
+   * store/projects.ts): раннер передаёт СЮДА `RunDoc.projectId` прогона (а не
+   * «текущий активный проект» панели — тот мог разойтись с ним к моменту
+   * фактического исполнения прогона).
+   *
    * @param env   Окружение сессии.
    * @param role  Роль аккаунта (user|admin).
    * @param email Email аккаунта (опционально); непустой сужает поиск до него.
+   * @param projectId Id проекта прогона (опционально); не задан ⇒ без скоупа.
    * @returns JSON storageState или null, если валидной сессии нет.
    */
   async getSession(
@@ -260,6 +442,7 @@ export class Vault {
     role: VaultRole,
     email?: string,
     name?: string,
+    projectId?: string,
   ): Promise<string | null> {
     const filter: Record<string, unknown> = {
       env,
@@ -270,6 +453,15 @@ export class Vault {
     // name задан (в т.ч. "") — сужаем до конкретной именованной сессии; не задан
     // (undefined) — прежнее поведение: последняя валидная среди всех сессий.
     if (name !== undefined) filter.name = name;
+    if (projectId !== undefined) {
+      const scope = await resolveProjectScope(this.store);
+      if (scope) {
+        Object.assign(
+          filter,
+          projectScopeFilter(projectId, scope.defaultProjectId),
+        );
+      }
+    }
     const doc = await this.store.vaultSessions
       .find(filter)
       .sort({ createdAt: -1 })
@@ -280,13 +472,16 @@ export class Vault {
   }
 
   /**
-   * Метаданные всех сессий (без содержимого storageState).
+   * Метаданные всех сессий (без содержимого storageState), В СКОУПЕ активного
+   * проекта (легаси-доки без projectId видны под ДЕФОЛТНЫМ, см.
+   * store/projects.ts).
    *
    * @returns Список метаданных.
    */
   async listSessions(): Promise<SessionMeta[]> {
+    const scopeFilter = await activeProjectListFilter(this.store);
     const docs = await this.store.vaultSessions
-      .find({}, { projection: { storageStateEnc: 0 } })
+      .find(scopeFilter, { projection: { storageStateEnc: 0 } })
       .sort({ env: 1, role: 1 })
       .toArray();
     return docs.map((d: VaultSessionDoc) => ({

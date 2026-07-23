@@ -433,7 +433,14 @@ export class Runner {
    * (если задан) дополнительно сужает выбор до конкретной именованной сессии
    * этого аккаунта (см. VaultSessionDoc.name).
    *
-   * @param run Прогон (env + опциональные accountId/accountRole/sessionName).
+   * Резолв СКОУПИТСЯ ПО ПРОЕКТУ ПРОГОНА (`run.projectId`, задача #18, см.
+   * runner/sessionMaterialize.ts) — НЕ по текущему активному проекту панели:
+   * тот мог уже смениться к моменту фактического исполнения (прогон висел в
+   * очереди или исполняется параллельно с переключением проекта в панели).
+   * Легаси-прогоны без `projectId` (заведённые до «Проектов») резолвят сессию
+   * буквально как раньше (без скоупа вовсе, см. Vault.getSession).
+   *
+   * @param run Прогон (env + опциональные accountId/accountRole/sessionName/projectId).
    * @returns Пути storageState + очистка + флаг authed/источник (для лога).
    */
   private async resolveSessionState(run: RunDoc): Promise<{
@@ -454,12 +461,15 @@ export class Runner {
           // accountId = email выбранного аккаунта: прокидываем в vault, чтобы
           // поднять сессию именно его (а не последнюю по env+role). sessionName
           // (если задан) сужает выбор до конкретной именованной сессии аккаунта.
+          // run.projectId — скоуп ИМЕННО проекта прогона (не активного проекта
+          // панели на текущий момент, см. materializeSession/getSession).
           const session = await materializeSession(
             vault,
             run.env,
             role,
             run.accountId,
             run.sessionName,
+            run.projectId,
           );
           if (session) {
             log.info("run session resolved", {

@@ -47,8 +47,22 @@ export class Store {
     await this.runs.createIndex({ status: 1, createdAt: 1 });
     await this.overrides.createIndex({ scenarioId: 1 }, { unique: true });
     await this.hitlPrompts.createIndex({ status: 1, createdAt: 1 });
+    // vault_accounts (задача #18, per-проектные аккаунты/сессии): раньше был
+    // ГЛОБАЛЬНЫЙ уникальный индекс (env,role,email) — теперь compound
+    // (env,role,email,projectId), тот же паттерн drop-old-then-create, что и у
+    // scenario_groups (name_1 → name_1+projectId_1, см. код-ревью FIX4) выше:
+    // СНАЧАЛА дропаем старый индекс, если он остался от БД, поднятой до этого
+    // фикса — иначе он продолжил бы блокировать один и тот же env+role+email в
+    // разных проектах ДАЖЕ после появления нового compound-индекса. Старые
+    // доки без projectId (индексируются как null) УЖЕ уникальны между собой по
+    // старому индексу — миграция не упадёт на E11000. Идемпотентно: на
+    // повторных стартах `env_1_role_1_email_1` уже нет — drop пропускается.
+    const vaultAccountIndexes = await this.vaultAccounts.indexes();
+    if (vaultAccountIndexes.some((i) => i.name === "env_1_role_1_email_1")) {
+      await this.vaultAccounts.dropIndex("env_1_role_1_email_1");
+    }
     await this.vaultAccounts.createIndex(
-      { env: 1, role: 1, email: 1 },
+      { env: 1, role: 1, email: 1, projectId: 1 },
       { unique: true },
     );
     await this.vaultSessions.createIndex({ env: 1, role: 1 });
@@ -60,8 +74,17 @@ export class Store {
       { name: { $exists: false } },
       { $set: { name: "" } },
     );
+    // Тот же per-проектный переход, что и у vault_accounts выше: старый
+    // глобальный (env,role,email,name) → compound (…,projectId).
+    // Drop-old-then-create, идемпотентно (см. комментарий у vault_accounts).
+    const vaultSessionIndexes = await this.vaultSessions.indexes();
+    if (
+      vaultSessionIndexes.some((i) => i.name === "env_1_role_1_email_1_name_1")
+    ) {
+      await this.vaultSessions.dropIndex("env_1_role_1_email_1_name_1");
+    }
     await this.vaultSessions.createIndex(
-      { env: 1, role: 1, email: 1, name: 1 },
+      { env: 1, role: 1, email: 1, name: 1, projectId: 1 },
       { unique: true },
     );
     // Не более одного golden=true на suite+env (частичный уникальный индекс —

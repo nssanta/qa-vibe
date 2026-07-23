@@ -360,9 +360,15 @@ export interface HitlPromptDoc {
 }
 
 // ── Vault (аккаунты и сессии) ──────────────────────────────────────────────────
-// TODO(projects): аккаунты/сессии vault (и их папки AccountGroupDoc ниже) пока
-// НЕ скоупятся по активному проекту — см. store/projects.ts. Сознательно вне
-// рамок текущего захода (фундамент «Проекты»), чтобы ограничить риск.
+// Аккаунты/сессии vault скоупятся по проекту (см. store/projects.ts) — каждый
+// проект = отдельный целевой стенд, аккаунты/тесты которого СВОИ, а не общий
+// пул (решение владельца). Обратная совместимость: доки без projectId
+// (заведённые до этого фикса) видны/резолвятся под ДЕФОЛТНЫМ проектом — см.
+// vault/vault.ts (upsertAccount/listAccounts/saveSession/listSessions/
+// getSession) и runner/sessionMaterialize.ts (резолв сессии прогона —
+// СКОУП ПО ПРОЕКТУ ПРОГОНА, RunDoc.projectId, а не по текущему активному —
+// он мог разойтись с ним к моменту фактического исполнения). Папки
+// AccountGroupDoc ниже — по-прежнему НЕ скоупятся (вне рамок этого захода).
 
 /** Роль аккаунта в тестах. */
 export type VaultRole = "user" | "admin";
@@ -416,6 +422,12 @@ export interface VaultAccountDoc {
   oauthProvider?: VaultOAuthProvider;
   /** Логическое отключение без удаления. Пусто ⇒ "active". */
   status?: "active" | "disabled";
+  /**
+   * Проект-владелец (штампуется активным проектом при создании/upsert).
+   * Опционально ради обратной совместимости — см. RunDoc.projectId. Уникальность
+   * теперь (env, role, email, projectId) — см. store/mongo.ts.
+   */
+  projectId?: string;
 }
 
 /**
@@ -453,6 +465,12 @@ export interface VaultSessionDoc {
   lastProbeAt?: Date;
   /** Домены, присутствующие в storageState (для UI «кросс-сервис»). */
   domains?: string[];
+  /**
+   * Проект-владелец (штампуется активным проектом при создании). Опционально
+   * ради обратной совместимости — см. RunDoc.projectId. Уникальность теперь
+   * (env, role, email, name, projectId) — см. store/mongo.ts.
+   */
+  projectId?: string;
 }
 
 /**

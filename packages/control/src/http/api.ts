@@ -279,10 +279,23 @@ export function apiRouter(deps: {
     res.json({ scenarios: scenarios.filter(isNotAiAgentDraft) });
   });
 
+  // Резолв ОДНОГО кастомного сценария (GET/PUT/DELETE/copy по :id) — В СКОУПЕ
+  // активного проекта: id (`custom.<slug>`) глобально уникален по всей
+  // коллекции (см. uniqueCustomId), поэтому коллизий имени между проектами
+  // тут нет — но БЕЗ скоупа GET/PUT/DELETE по известному id могли бы
+  // прочитать/изменить/архивировать сценарий ЧУЖОГО проекта (проекты
+  // изолированы — решение владельца, см. CLAUDE.md). Легаси-доки без
+  // projectId — видны/редактируемы под ДЕФОЛТНЫМ проектом (см. store/projects.ts).
+  async function scopedCustomScenarioFilter(
+    id: string,
+  ): Promise<Record<string, unknown>> {
+    return { id, ...(await activeProjectListFilter(deps.store)) };
+  }
+
   r.get("/custom-scenarios/:id", async (req, res) => {
-    const doc = await deps.store.customScenarios.findOne({
-      id: req.params.id,
-    });
+    const doc = await deps.store.customScenarios.findOne(
+      await scopedCustomScenarioFilter(req.params.id),
+    );
     if (!doc) {
       res.status(404).json({ error: "custom scenario not found" });
       return;
@@ -324,9 +337,8 @@ export function apiRouter(deps: {
   });
 
   r.put("/custom-scenarios/:id", async (req, res) => {
-    const existing = await deps.store.customScenarios.findOne({
-      id: req.params.id,
-    });
+    const scoped = await scopedCustomScenarioFilter(req.params.id);
+    const existing = await deps.store.customScenarios.findOne(scoped);
     if (!existing) {
       res.status(404).json({ error: "custom scenario not found" });
       return;
@@ -342,35 +354,76 @@ export function apiRouter(deps: {
       });
       return;
     }
-    await deps.store.customScenarios.updateOne(
-      { id: req.params.id },
-      {
-        $set: {
-          title: parsed.data.title,
-          description: parsed.data.description ?? "",
-          steps: parsed.data.steps,
-          suites: parsed.data.suites,
-          envPolicy: parsed.data.envPolicy,
-          version: existing.version + 1,
-          updatedAt: new Date(),
-        },
+    await deps.store.customScenarios.updateOne(scoped, {
+      $set: {
+        title: parsed.data.title,
+        description: parsed.data.description ?? "",
+        steps: parsed.data.steps,
+        suites: parsed.data.suites,
+        envPolicy: parsed.data.envPolicy,
+        version: existing.version + 1,
+        updatedAt: new Date(),
       },
-    );
-    const updated = await deps.store.customScenarios.findOne({
-      id: req.params.id,
     });
+    const updated = await deps.store.customScenarios.findOne(scoped);
     res.json({ scenario: updated });
   });
 
   // Удаление — только архив (archived:true), чтобы не ломать историю прогонов.
   r.delete("/custom-scenarios/:id", async (req, res) => {
-    const result = await deps.store.customScenarios.updateOne(
-      { id: req.params.id },
-      { $set: { archived: true, updatedAt: new Date() } },
-    );
+    const scoped = await scopedCustomScenarioFilter(req.params.id);
+    const result = await deps.store.customScenarios.updateOne(scoped, {
+      $set: { archived: true, updatedAt: new Date() },
+    });
     res
       .status(result.matchedCount > 0 ? 200 : 404)
       .json({ ok: result.matchedCount > 0, archived: true });
+  });
+
+  // Копирование кастомного сценария в ДРУГОЙ проект — «поделиться без общего
+  // пула» (решение владельца, задача #33/copy-to-project): id (`custom.<slug>`)
+  // глобально уникален по ВСЕЙ коллекции (см. uniqueCustomId) — сценарий не
+  // может «принадлежать» двум id сразу, поэтому копия заводится под НОВЫМ id
+  // (версия сбрасывается на 1, история версий исходника не переносится).
+  r.post("/custom-scenarios/:id/copy", async (req, res) => {
+    const { toProjectId } = req.body as { toProjectId?: string };
+    if (!toProjectId || !ObjectId.isValid(toProjectId)) {
+      res
+        .status(400)
+        .json({ error: "toProjectId обязателен и должен быть валидным id" });
+      return;
+    }
+    const targetProject = await deps.store.projects.findOne({
+      _id: new ObjectId(toProjectId),
+    });
+    if (!targetProject) {
+      res.status(404).json({ error: "целевой проект не найден" });
+      return;
+    }
+    const src = await deps.store.customScenarios.findOne(
+      await scopedCustomScenarioFilter(req.params.id),
+    );
+    if (!src) {
+      res.status(404).json({ error: "custom scenario not found" });
+      return;
+    }
+    const newId = await uniqueCustomId(deps.store, src.title);
+    const now = new Date();
+    const doc: CustomScenarioDoc = {
+      id: newId,
+      title: src.title,
+      ...(src.description ? { description: src.description } : {}),
+      steps: src.steps,
+      suites: src.suites,
+      envPolicy: src.envPolicy,
+      archived: false,
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      projectId: toProjectId,
+    };
+    await deps.store.customScenarios.insertOne(doc);
+    res.status(201).json({ scenario: doc });
   });
 
   // ── Прогоны ────────────────────────────────────────────────────────────────
@@ -1436,7 +1489,7 @@ export function apiRouter(deps: {
     }),
   );
   r.use(webhooksRouter({ store: deps.store }));
-  r.use(accountsRouter({ vault: deps.vault }));
+  r.use(accountsRouter({ vault: deps.vault, store: deps.store }));
   r.use(accountGroupsRouter({ store: deps.store }));
   r.use(
     catalogGroupsRouter({ store: deps.store, catalogPath: deps.catalogPath }),

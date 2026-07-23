@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
+import { ObjectId } from "mongodb";
 import express from "express";
 import { apiRouter } from "../http/api.js";
 import type { Store } from "../store/mongo.js";
@@ -32,6 +33,27 @@ function makeStoreWithVault(): {
     vaultSessions: sessions,
   } as unknown as Store;
   return { store, vault: new Vault(store, KEY), accounts, sessions };
+}
+
+/** То же, что makeStoreWithVault(), + projects/settings (нужны POST .../copy). */
+function makeStoreWithVaultAndProjects(): {
+  store: Store;
+  vault: Vault;
+  accounts: FakeCollection;
+  sessions: FakeCollection;
+  projects: FakeCollection;
+} {
+  const accounts = new FakeCollection();
+  const sessions = new FakeCollection();
+  const projects = new FakeCollection();
+  const settings = new FakeCollection();
+  const store = {
+    vaultAccounts: accounts,
+    vaultSessions: sessions,
+    projects,
+    settings,
+  } as unknown as Store;
+  return { store, vault: new Vault(store, KEY), accounts, sessions, projects };
 }
 
 async function startApi(
@@ -204,6 +226,142 @@ test("DELETE /vault/accounts: невалидная роль → 400", async () =
       email: "u@x.io",
     });
     assert.equal(res.status, 400);
+  } finally {
+    await api.close();
+  }
+});
+
+// ── POST /vault/accounts/:id/copy (задача #18, copy-to-project) ────────────
+
+test("GET /vault/accounts: отдаёт id аккаунта (нужен панели для copy)", async () => {
+  const { store, vault } = makeStoreWithVault();
+  const api = await startApi(store, vault);
+  try {
+    await req(`${api.url}/api/v1/qa/vault/accounts`, "PUT", {
+      env: "dev",
+      role: "user",
+      email: "u@x.io",
+      secret: "p@ss",
+    });
+    const res = await req(`${api.url}/api/v1/qa/vault/accounts`, "GET");
+    const list = res.json.accounts as { id?: string; email: string }[];
+    assert.equal(list.length, 1);
+    assert.ok(list[0]?.id, "id проброшен в ответе");
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /vault/accounts/:id/copy: копирует аккаунт (+сессии) в целевой проект (201)", async () => {
+  const ctx = makeStoreWithVaultAndProjects();
+  const api = await startApi(ctx.store, ctx.vault);
+  try {
+    await req(`${api.url}/api/v1/qa/vault/accounts`, "PUT", {
+      env: "dev",
+      role: "user",
+      email: "u@x.io",
+      secret: "p@ss",
+    });
+    await req(`${api.url}/api/v1/qa/vault/sessions`, "POST", {
+      env: "dev",
+      role: "user",
+      email: "u@x.io",
+      storageState: { cookies: [], origins: [] },
+    });
+    const list = await req(`${api.url}/api/v1/qa/vault/accounts`, "GET");
+    const accountId = (list.json.accounts as { id: string }[])[0]!.id;
+
+    const targetProjectId = new ObjectId();
+    await ctx.projects.insertOne({
+      _id: targetProjectId,
+      name: "Целевой",
+      createdAt: new Date(),
+      targets: [],
+    });
+
+    const res = await req(
+      `${api.url}/api/v1/qa/vault/accounts/${accountId}/copy`,
+      "POST",
+      { toProjectId: String(targetProjectId) },
+    );
+    assert.equal(res.status, 201);
+    assert.ok(res.json.accountId);
+    assert.equal(res.json.copiedSessions, 1);
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /vault/accounts/:id/copy: отсутствующий/невалидный toProjectId → 400", async () => {
+  const ctx = makeStoreWithVaultAndProjects();
+  const api = await startApi(ctx.store, ctx.vault);
+  try {
+    await req(`${api.url}/api/v1/qa/vault/accounts`, "PUT", {
+      env: "dev",
+      role: "user",
+      email: "u@x.io",
+    });
+    const list = await req(`${api.url}/api/v1/qa/vault/accounts`, "GET");
+    const accountId = (list.json.accounts as { id: string }[])[0]!.id;
+
+    const noBody = await req(
+      `${api.url}/api/v1/qa/vault/accounts/${accountId}/copy`,
+      "POST",
+      {},
+    );
+    assert.equal(noBody.status, 400);
+
+    const badId = await req(
+      `${api.url}/api/v1/qa/vault/accounts/${accountId}/copy`,
+      "POST",
+      { toProjectId: "not-an-id" },
+    );
+    assert.equal(badId.status, 400);
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /vault/accounts/:id/copy: несуществующий целевой проект → 404", async () => {
+  const ctx = makeStoreWithVaultAndProjects();
+  const api = await startApi(ctx.store, ctx.vault);
+  try {
+    await req(`${api.url}/api/v1/qa/vault/accounts`, "PUT", {
+      env: "dev",
+      role: "user",
+      email: "u@x.io",
+    });
+    const list = await req(`${api.url}/api/v1/qa/vault/accounts`, "GET");
+    const accountId = (list.json.accounts as { id: string }[])[0]!.id;
+
+    const res = await req(
+      `${api.url}/api/v1/qa/vault/accounts/${accountId}/copy`,
+      "POST",
+      { toProjectId: new ObjectId().toHexString() },
+    );
+    assert.equal(res.status, 404);
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /vault/accounts/:id/copy: несуществующий аккаунт → 404", async () => {
+  const ctx = makeStoreWithVaultAndProjects();
+  const api = await startApi(ctx.store, ctx.vault);
+  try {
+    const targetProjectId = new ObjectId();
+    await ctx.projects.insertOne({
+      _id: targetProjectId,
+      name: "Целевой",
+      createdAt: new Date(),
+      targets: [],
+    });
+    const res = await req(
+      `${api.url}/api/v1/qa/vault/accounts/${new ObjectId().toHexString()}/copy`,
+      "POST",
+      { toProjectId: String(targetProjectId) },
+    );
+    assert.equal(res.status, 404);
   } finally {
     await api.close();
   }
