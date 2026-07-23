@@ -831,6 +831,51 @@ export interface SeqCounterDoc {
 // ── Проекты и профили целей (мульти-проектный фундамент) ───────────────────────
 
 /**
+ * Провайдер источника логов цели (задача #42 — платформа НЕ привязана к
+ * Grafana/Loki: «у кого-то Grafana, у кого-то другое»). `"none"` — логи для
+ * этой цели ЯВНО выключены (в отличие от отсутствия `logSource` вовсе, что
+ * трактуется как «конфига нет — фолбэк на process-env», см.
+ * `observability/resolveLogSource.ts`). Регистр реализаций —
+ * `observability/providers.ts` (добавление нового провайдера — новая запись
+ * в реестре, без правки резолвера/роута).
+ */
+export type LogSourceProvider = "grafana-loki" | "loki" | "none";
+
+/**
+ * Конфигурация источника логов ОДНОЙ цели проекта (аддитивно/опционально на
+ * {@link TargetProfile} — старые цели без поля читаются как «конфига нет»,
+ * см. {@link TargetProfile.logSource}).
+ *
+ * Поля специфичны по провайдеру (см. `observability/providers.ts`):
+ *  - `grafana-loki`: `url` (база Grafana), `datasourceUid`, `user`/`password`
+ *    (basic-auth) — запрос идёт через `{url}/api/datasources/proxy/uid/{uid}/…`.
+ *  - `loki`: `url` (база Loki), `user`/`password` опциональны (запрос идёт
+ *    напрямую в `{url}/loki/api/v1/…`, без Grafana).
+ *  - `"none"`: остальные поля игнорируются.
+ */
+export interface LogSourceConfig {
+  provider: LogSourceProvider;
+  /** База Grafana (`grafana-loki`) или база Loki (`loki`). */
+  url?: string;
+  /** Basic-auth логин (нужен для `grafana-loki`; опционален для `loki`). */
+  user?: string;
+  /** Basic-auth пароль (нужен для `grafana-loki`; опционален для `loki`). */
+  password?: string;
+  /** UID датасорса Loki в Grafana (нужен только для `grafana-loki`). */
+  datasourceUid?: string;
+  /** Имя лейбла сервиса в LogQL-селекторе; пусто ⇒ дефолт `"service_name"`. */
+  serviceLabel?: string;
+  /**
+   * Имя контейнера api-gateway стенда (справочно/для будущих провайдеров —
+   * напр. чтения логов напрямую из docker без Loki вовсе); текущими
+   * провайдерами (`grafana-loki`/`loki`) не используется.
+   */
+  gatewayContainer?: string;
+  /** Доп. статические лейблы LogQL-селектора (`{k="v", ...}`), помимо сервиса. */
+  extraLabels?: Record<string, string>;
+}
+
+/**
  * Профиль цели (стенда) проекта: адреса шлюза/фронтенда/админки + метаданные
  * куки сессии. Раньше это был хардкод BUILTIN в vault/gatewayTarget.ts —
  * теперь данные, привязанные к проекту (см. {@link ProjectDoc.targets}).
@@ -853,6 +898,13 @@ export interface TargetProfile {
   /** Домен сессионной куки (опционально). */
   sessionCookieDomain?: string;
   note?: string;
+  /**
+   * Конфигурация источника логов ЭТОЙ цели (задача #42). Опционально/аддитивно
+   * ради обратной совместимости: цели без поля резолвятся через
+   * `observability/resolveLogSource.ts` фолбэком на process-env
+   * (`QA_LOKI_*`/`QA_GRAFANA_*`) — прежнее поведение не меняется.
+   */
+  logSource?: LogSourceConfig;
 }
 
 /**

@@ -13,6 +13,7 @@ import {
 } from "../../store/projects.js";
 import { SCENARIO_TEMPLATES } from "@qa/catalog";
 import { uniqueCustomId } from "../api.js";
+import { validateLogSourceConfig } from "../../observability/validateLogSourceConfig.js";
 
 /**
  * CRUD «Проектов» + профилей целей (мульти-проектный фундамент — платформа
@@ -269,6 +270,65 @@ export function projectsRouter(deps: { store: Store }): Router {
     await deps.store.projects.updateOne({ _id }, { $set: update });
     const updated = await deps.store.projects.findOne({ _id });
     res.json({ project: updated });
+  });
+
+  // ── Log-source конфиг цели (задача #42, см. observability/*) ────────────
+  // Отдельная ручка, а не поле в общем POST /targets: конфиг источника логов
+  // редактируется независимо от адресов стенда (свой владелец фичи/момент
+  // правки), и провалидировать его нужно ПО ПРОВАЙДЕРУ (см.
+  // validateLogSourceConfig) — общий upsert выше этого не делает.
+  r.put("/projects/:id/targets/:targetId/log-source", async (req, res) => {
+    if (!ObjectId.isValid(req.params.id)) {
+      res.status(400).json({ error: "невалидный id" });
+      return;
+    }
+    const _id = new ObjectId(req.params.id);
+    const project = await deps.store.projects.findOne({ _id });
+    if (!project) {
+      res.status(404).json({ error: "project not found" });
+      return;
+    }
+    const targets = [...(project.targets ?? [])];
+    const idx = targets.findIndex((t) => t.id === req.params.targetId);
+    if (idx === -1) {
+      res.status(404).json({ error: "target not found" });
+      return;
+    }
+    const parsed = validateLogSourceConfig(req.body);
+    if (!parsed.ok) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    targets[idx] = { ...targets[idx]!, logSource: parsed.config };
+    await deps.store.projects.updateOne({ _id }, { $set: { targets } });
+    const updated = await deps.store.projects.findOne({ _id });
+    res.json({ project: updated, target: targets[idx] });
+  });
+
+  // Удаление конфига — цель возвращается к фолбэку на process-env
+  // (см. resolveLogSource.ts), а не к какому-то дефолтному провайдеру.
+  r.delete("/projects/:id/targets/:targetId/log-source", async (req, res) => {
+    if (!ObjectId.isValid(req.params.id)) {
+      res.status(400).json({ error: "невалидный id" });
+      return;
+    }
+    const _id = new ObjectId(req.params.id);
+    const project = await deps.store.projects.findOne({ _id });
+    if (!project) {
+      res.status(404).json({ error: "project not found" });
+      return;
+    }
+    const targets = [...(project.targets ?? [])];
+    const idx = targets.findIndex((t) => t.id === req.params.targetId);
+    if (idx === -1) {
+      res.status(404).json({ error: "target not found" });
+      return;
+    }
+    const { logSource: _drop, ...rest } = targets[idx]!;
+    targets[idx] = rest as TargetProfile;
+    await deps.store.projects.updateOne({ _id }, { $set: { targets } });
+    const updated = await deps.store.projects.findOne({ _id });
+    res.json({ project: updated, target: targets[idx] });
   });
 
   r.post("/projects/:id/targets/:targetId/activate", async (req, res) => {

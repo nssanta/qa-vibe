@@ -7,7 +7,22 @@
  *
  * Суффиксы лейблов сервисов различаются по стендам:
  *   prod → `-ru` / `-ru-prod`, dev → `-dev` (например `llm-orchestrator-dev`).
+ *
+ * ИСТОРИЧЕСКИ единственный источник логов control-plane (резолв ТОЛЬКО по
+ * process-env `QA_GRAFANA_*`/`QA_LOKI_*`, см. {@link lokiTargetFromEnv}).
+ * Задача #42 (гибкие/подключаемые провайдеры логов — платформа НЕ привязана
+ * к Grafana/Loki) добавила провайдер-абстракцию поверх ({@link LogProvider}
+ * в `logSource.ts`, реестр в `providers.ts`, резолв в `resolveLogSource.ts`):
+ * `queryLoki`/`lokiTargetFromEnv` НИЖЕ остаются как есть (сигнатуры и
+ * поведение не менялись, кроме опционального `fetchImpl` для тестов) — это
+ * именно ФОЛБЭК-ветка резолвера, обеспечивающая обратную совместимость
+ * («работал только env — продолжает работать один в один»). Сама сборка
+ * LogQL-запроса/парсинг ответа вынесены в общий `logql.ts` — им же
+ * пользуются НОВЫЕ провайдеры, чтобы не дублировать логику.
  */
+
+import { buildLogQlSelector, buildQueryRangeParams, fetchLogQlRange } from "./logql.js";
+import type { LogLine, LogQuery } from "./logSource.js";
 
 /** Настройки подключения к одному стенду Grafana. */
 export interface LokiTarget {
@@ -23,44 +38,24 @@ export interface LokiTarget {
   serviceSuffix: string;
 }
 
-/** Одна строка лога. */
-export interface LokiLine {
-  ts: Date;
-  line: string;
-  service: string;
-}
+/** Одна строка лога. Совпадает по форме с {@link LogLine} (провайдер-абстракция). */
+export type LokiLine = LogLine;
 
-/** Параметры выборки. */
-export interface LokiQuery {
-  /** Имена сервисов платформы БЕЗ суффикса стенда (llm-orchestrator, …). */
-  services: string[];
-  /** Начало окна. */
-  from: Date;
-  /** Конец окна. */
-  to: Date;
-  /** Подстрока-фильтр (опционально; экранируется). */
-  contains?: string;
-  /** Максимум строк на сервис. */
-  limit?: number;
-}
-
-/** Экранирует строку для вставки в LogQL-фильтр `|~ "..."`. */
-function escapeLogql(s: string): string {
-  return s
-    .replace(/[\\"]/g, (m) => `\\${m}`)
-    .replace(/([.*+?^${}()|[\]])/g, "\\$1");
-}
+/** Параметры выборки. Совпадает по форме с {@link LogQuery} (провайдер-абстракция). */
+export type LokiQuery = LogQuery;
 
 /**
  * Выбирает логи сервисов из Loki за окно времени.
  *
- * @param target Стенд Grafana/Loki.
- * @param q      Параметры запроса.
+ * @param target    Стенд Grafana/Loki.
+ * @param q         Параметры запроса.
+ * @param fetchImpl Реализация fetch (по умолчанию — глобальный fetch; в тестах — стаб).
  * @returns Строки логов (по всем сервисам, отсортированы по времени).
  */
 export async function queryLoki(
   target: LokiTarget,
   q: LokiQuery,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<LokiLine[]> {
   const base = `${target.grafanaUrl.replace(/\/$/, "")}/api/datasources/proxy/uid/${target.datasourceUid}/loki/api/v1/query_range`;
   const auth =
@@ -70,36 +65,11 @@ export async function queryLoki(
 
   for (const service of q.services) {
     const label = `${service}${target.serviceSuffix}`;
-    let logql = `{service_name="${label}"}`;
-    if (q.contains) logql += ` |~ "${escapeLogql(q.contains)}"`;
-
-    const params = new URLSearchParams({
-      query: logql,
-      start: `${q.from.getTime()}000000`,
-      end: `${q.to.getTime()}000000`,
-      limit: String(q.limit ?? 100),
-      direction: "backward",
-    });
-
-    const res = await fetch(`${base}?${params}`, {
-      headers: { Authorization: auth },
-    });
-    if (!res.ok) {
-      out.push({
-        ts: new Date(),
-        service: label,
-        line: `[loki] запрос не удался: HTTP ${res.status}`,
-      });
-      continue;
-    }
-    const body = (await res.json()) as {
-      data?: { result?: { values?: [string, string][] }[] };
-    };
-    for (const stream of body.data?.result ?? []) {
-      for (const [ns, line] of stream.values ?? []) {
-        out.push({ ts: new Date(Number(ns) / 1e6), line, service: label });
-      }
-    }
+    const selector = buildLogQlSelector("service_name", label);
+    const params = buildQueryRangeParams(selector, q);
+    // eslint-disable-next-line no-await-in-loop
+    const lines = await fetchLogQlRange(base, params, auth, label, fetchImpl);
+    out.push(...lines);
   }
 
   out.sort((a, b) => a.ts.getTime() - b.ts.getTime());

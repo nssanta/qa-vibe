@@ -7,10 +7,11 @@
  * JSON/схеме — один ретрай с явным указанием ошибки, затем осмысленный провал.
  */
 
-import { StepsSchema, STEP_TEMPLATES } from "@qa/catalog";
+import { StepsSchema } from "@qa/catalog";
 import type { Step } from "@qa/catalog";
 import type { LlmClient } from "./client.js";
 import { LlmError } from "./client.js";
+import { allStepTemplates, EVAL_JS_GUIDANCE } from "./stepVocabulary.js";
 
 /** Результат генерации черновика. */
 export interface DraftResult {
@@ -26,10 +27,11 @@ export class DraftError extends Error {}
  *
  * Экспортирована — переиспользуется агентным tool-loop'ом (`agentLoop.ts`) и
  * для системного промпта, и для ответа тула `inspect{kind:"steps"}`, чтобы не
- * дублировать список шаблонов.
+ * дублировать список шаблонов. Источник — {@link allStepTemplates} (каталог
+ * `@qa/catalog` + доп. шаблоны control-plane, сейчас — `eval_js`, задача #40).
  */
 export function stepsReference(): string {
-  return STEP_TEMPLATES.map((tpl) => {
+  return allStepTemplates().map((tpl) => {
     const params =
       tpl.params.length === 0
         ? "    (без параметров)"
@@ -52,6 +54,8 @@ function systemPrompt(): string {
     "",
     "Доступные шаги (type и параметры):",
     stepsReference(),
+    "",
+    EVAL_JS_GUIDANCE,
     "",
     "Требования к ответу:",
     "- Верни ТОЛЬКО JSON-массив шагов (steps[]), без пояснений и markdown-обёрток.",
@@ -138,6 +142,8 @@ function editSystemPrompt(): string {
     "",
     "Доступные шаги (type и параметры):",
     stepsReference(),
+    "",
+    EVAL_JS_GUIDANCE,
     "",
     "Требования к ответу:",
     "- Верни ТОЛЬКО JSON-массив шагов (steps[]), без пояснений и markdown-обёрток.",

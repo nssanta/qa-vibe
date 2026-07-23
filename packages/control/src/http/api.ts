@@ -29,7 +29,7 @@ import {
   activeProjectStamp,
   isDuplicateKeyError,
 } from "../store/projects.js";
-import { lokiTargetFromEnv, queryLoki } from "../observability/loki.js";
+import { resolveLogSource } from "../observability/resolveLogSource.js";
 import { applyRunEvents, parseRunEvents } from "../runner/events.js";
 import { diffRuns } from "../analytics/diff.js";
 import { computeFlaky } from "../analytics/flaky.js";
@@ -38,14 +38,11 @@ import { COMPLETED_STATUSES, findPrevRun } from "../analytics/prevRun.js";
 import type { LiveHub } from "../live/hub.js";
 import { parseLiveFrame, parseLiveInput } from "../live/hub.js";
 import { log } from "../log.js";
-import {
-  CustomScenarioInputSchema,
-  STEP_TEMPLATES,
-  StepsSchema,
-} from "@qa/catalog";
+import { CustomScenarioInputSchema, StepsSchema } from "@qa/catalog";
 import type { LlmClient } from "../llm/client.js";
 import { LlmError } from "../llm/client.js";
 import { DraftError, draftScenario, editScenario } from "../llm/draft.js";
+import { allStepTemplates } from "../llm/stepVocabulary.js";
 import { diagnoseTest } from "../llm/diagnose.js";
 import { buildDiagnoseContext } from "../llm/diagnoseContext.js";
 import type { WebFetchClient } from "../llm/webFetch.js";
@@ -1256,7 +1253,7 @@ export function apiRouter(deps: {
     res.status(ok ? 200 : 404).json({ ok });
   });
 
-  // ── Логи (Loki через Grafana datasource-proxy) ──────────────────────────────
+  // ── Логи (провайдер источника логов — задача #42, см. observability/*) ─────
   r.get("/logs", async (req, res) => {
     const env = String(req.query.env ?? "dev");
     const services = String(req.query.services ?? "")
@@ -1267,8 +1264,17 @@ export function apiRouter(deps: {
       res.status(400).json({ error: "services (csv) обязателен" });
       return;
     }
-    const target = lokiTargetFromEnv(env);
-    if (!target) {
+    // Резолв: сначала logSource ЦЕЛИ активного проекта (по env), иначе —
+    // фолбэк на process-env (QA_LOKI_*/QA_GRAFANA_*, прежнее поведение) —
+    // см. resolveLogSource.ts. Ответ/статусы НЕ меняются относительно
+    // прежнего прямого lokiTargetFromEnv+queryLoki.
+    const resolved = await resolveLogSource(
+      deps.store,
+      env,
+      process.env,
+      deps.fetchImpl,
+    );
+    if (!resolved) {
       res
         .status(503)
         .json({ error: `Loki для окружения '${env}' не сконфигурирован` });
@@ -1279,7 +1285,7 @@ export function apiRouter(deps: {
     const from = req.query.from
       ? new Date(String(req.query.from))
       : new Date(to.getTime() - minutes * 60_000);
-    const lines = await queryLoki(target, {
+    const lines = await resolved.provider.fetchLogs({
       services,
       from,
       to,
@@ -1292,7 +1298,9 @@ export function apiRouter(deps: {
   // ── LLM-ассистент (черновик сценария, диагноз падений) ──────────────────────
   r.get("/ai/step-templates", (_req, res) => {
     // Белый список шаблонов шагов (для UI-конструктора). Доступен без LLM.
-    res.json({ templates: STEP_TEMPLATES });
+    // Каталог @qa/catalog + доп. шаблоны control-plane (eval_js, задача #40) —
+    // см. llm/stepVocabulary.ts allStepTemplates().
+    res.json({ templates: allStepTemplates() });
   });
 
   r.post("/ai/draft", async (req, res) => {

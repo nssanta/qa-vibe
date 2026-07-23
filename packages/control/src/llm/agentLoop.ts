@@ -19,6 +19,7 @@ import { StepsSchema } from "@qa/catalog";
 import type { Step } from "@qa/catalog";
 import type { LlmClient, LlmMessage } from "./client.js";
 import { formatIssues, stepsReference } from "./draft.js";
+import { EVAL_JS_GUIDANCE } from "./stepVocabulary.js";
 import type { WebFetchClient } from "./webFetch.js";
 import type { Store } from "../store/mongo.js";
 import type { RunDoc } from "../store/types.js";
@@ -202,7 +203,8 @@ function systemPrompt(): string {
     "  формально не упали; проверь, что проверки (element_visible/expect_*)",
     "  реально осмысленны и относятся к загруженному состоянию страницы.",
     "- Шаги — СТРОГО из белого списка ниже. Выдумывать типы шагов/параметры",
-    "  или произвольный код (page.evaluate и т.п.) запрещено — это не поддерживается.",
+    "  запрещено. Единственное исключение — крайний инструмент eval_js (см.",
+    "  ниже) для состояний/проверок, которые иначе не выразить.",
     "- В thought каждого хода кратко (1-2 предложения) объясняй план: что и зачем.",
     "- Прежде чем объявить done, хотя бы один раз прогони dry_run с текущим",
     "  черновиком шагов и убедись, что он проходит (passed:true) либо",
@@ -210,6 +212,8 @@ function systemPrompt(): string {
     "",
     "Доступные шаги (type и параметры):",
     stepsReference(),
+    "",
+    EVAL_JS_GUIDANCE,
     "",
     protocolReference(),
   ].join("\n");
