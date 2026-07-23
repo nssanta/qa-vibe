@@ -86,12 +86,27 @@ export function Select({
       if (!inWrap && !inMenu) setOpen(false);
     };
     const onScrollResize = (): void => setOpen(false);
+    // Escape ловим в фазе CAPTURE на window: (1) список закрывается независимо
+    // от того, на триггере ли фокус (нативная кнопка на части ОС фокус по клику
+    // не держит — иначе Escape «не скрывал меню»); (2) stopPropagation не даёт
+    // Escape долететь до родительской модалки (useEscapeToClose) и закрыть её
+    // заодно — приоритет у открытого списка. Прочие клавиши не трогаем: они
+    // доходят до onKeyDown триггера (стрелки/Enter/Home/End) как раньше.
+    const onEscapeCapture = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
     window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onEscapeCapture, true);
     // capture=true — ловим прокрутку любого контейнера, не только окна.
     window.addEventListener("scroll", onScrollResize, true);
     window.addEventListener("resize", onScrollResize);
     return () => {
       window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onEscapeCapture, true);
       window.removeEventListener("scroll", onScrollResize, true);
       window.removeEventListener("resize", onScrollResize);
     };

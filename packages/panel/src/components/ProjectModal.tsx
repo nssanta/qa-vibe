@@ -4,6 +4,7 @@ import {
   updateProject,
   type ProjectDoc,
 } from "../api/projects";
+import { useEscapeToClose } from "../hooks";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
 
 /**
@@ -30,6 +31,9 @@ export function ProjectModal({
   const [note, setNote] = useState(editing?.note ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Escape закрывает модалку (в дополнение к клику по подложке).
+  useEscapeToClose(true, onClose);
 
   const trimmedName = name.trim();
   const canSave = trimmedName !== "" && !saving;

@@ -1,12 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getHitlPending, getRuns } from "./api";
 import { ConfirmHost } from "./components/ConfirmModal";
 import { HudBar } from "./components/HudBar";
 import { Sidebar } from "./components/Sidebar";
-import { ToastHost } from "./components/Toast";
+import { pushErrorToast, pushSuccessToast, ToastHost } from "./components/Toast";
 import { Tour } from "./components/Tour";
-import { useFetch, useHashRoute, useHotkeys, useTheme } from "./hooks";
+import { formatDuration, runDurationMs } from "./format";
+import { routeToHash, useFetch, useHashRoute, useHotkeys, useTheme } from "./hooks";
 import { runsHealth } from "./runStats";
+import type { RunDoc, RunStatus } from "./types";
 import { DashboardSection } from "./sections/DashboardSection";
 import { RunDetailSection } from "./sections/RunDetailSection";
 import { CatalogSection } from "./sections/CatalogSection";
@@ -32,6 +34,38 @@ const STATUS_TITLE_EMOJI: Record<string, string> = {
   stopped: "⏹",
   error: "⚠️",
 };
+
+/** Терминальные статусы прогона — те, на переход в которые показываем тост. */
+const TERMINAL_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
+  "passed",
+  "failed",
+  "error",
+  "stopped",
+]);
+
+/**
+ * Показать тост о ВНОВЬ завершившемся прогоне: passed — зелёный (с длительностью),
+ * прочие терминальные (failed/error/stopped) — красный. Клик по тосту открывает
+ * деталку прогона (через hash-роутер — routeToHash, без зависимости от навигации).
+ *
+ * @param run Завершившийся прогон (уже в терминальном статусе).
+ */
+function notifyRunFinished(run: RunDoc): void {
+  const openRun = (): void => {
+    window.location.hash = routeToHash({ name: "run-detail", seq: run.seq });
+  };
+  if (run.status === "passed") {
+    pushSuccessToast(`#${run.seq} passed за ${formatDuration(runDurationMs(run))}`, openRun);
+    return;
+  }
+  const label =
+    run.status === "failed"
+      ? `#${run.seq} FAILED`
+      : run.status === "error"
+        ? `#${run.seq} — ошибка прогона`
+        : `#${run.seq} остановлен`;
+  pushErrorToast(label, openRun);
+}
 
 /** Корневой компонент панели: сайдбар + текущий раздел по hash-маршруту. */
 export function App(): JSX.Element {
@@ -78,6 +112,33 @@ export function App(): JSX.Element {
     intervalMs: 15000,
   });
   const health = runsHealth(lastRun.data?.runs ?? [], HUD_HEALTH_WINDOW);
+
+  // Тосты о завершении прогонов (#36): `lastRun` — единственная всегда
+  // смонтированная точка поллинга прогонов, поэтому уведомления работают на
+  // любой странице панели. Между опросами сравниваем статус каждого прогона со
+  // снапшотом прошлого опроса и уведомляем ТОЛЬКО о реальном переходе
+  // не-терминальный → терминальный. Первый снапшот только фиксируем (не шумим о
+  // ранее завершённых прогонах при первой загрузке / после смены проекта-env).
+  const runStatusSnapshot = useRef<Map<number, RunStatus> | null>(null);
+  useEffect(() => {
+    const runs = lastRun.data?.runs;
+    if (runs === undefined) return;
+    const prev = runStatusSnapshot.current;
+    const next = new Map<number, RunStatus>();
+    for (const r of runs) next.set(r.seq, r.status);
+    if (prev !== null) {
+      for (const r of runs) {
+        if (!TERMINAL_STATUSES.has(r.status)) continue;
+        const before = prev.get(r.seq);
+        // Уведомляем, только если прогон РАНЬШЕ был виден не-терминальным.
+        // before === undefined (впервые увиден уже завершённым — напр. подгрузка
+        // старого в окно) и уже-терминальный before пропускаем — иначе спам.
+        if (before === undefined || TERMINAL_STATUSES.has(before)) continue;
+        notifyRunFinished(r);
+      }
+    }
+    runStatusSnapshot.current = next;
+  }, [lastRun.data]);
 
   // Фоновый счётчик ожидающих HITL-запросов — для бейджа в навигации (показываем
   // ТОЛЬКО когда есть ожидающие). Модуль может быть не подключён (404) — тогда

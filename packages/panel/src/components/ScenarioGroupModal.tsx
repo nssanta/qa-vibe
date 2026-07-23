@@ -5,6 +5,7 @@ import {
   updateScenarioGroup,
   type ScenarioGroup,
 } from "../api/scenarioGroups";
+import { useEscapeToClose } from "../hooks";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
 
 /**
@@ -34,6 +35,9 @@ export function ScenarioGroupModal({
   const [nameTouched, setNameTouched] = useState(editing !== undefined);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Escape закрывает модалку (в дополнение к клику по подложке).
+  useEscapeToClose(true, onClose);
 
   const onTitleChange = (v: string): void => {
     setTitle(v);

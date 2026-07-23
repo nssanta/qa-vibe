@@ -105,6 +105,42 @@ export function emitGlobalRefresh(): void {
   for (const cb of refreshListeners) cb();
 }
 
+// ── Закрытие оверлея по Escape ──────────────────────────────────────────────
+
+/**
+ * Единый механизм «Escape закрывает оверлей» для модалок панели: пока оверлей
+ * открыт (`active`), на `window` висит слушатель `keydown` (фаза bubble),
+ * который по Escape вызывает `onClose`. Слушатель ставится ТОЛЬКО пока
+ * `active === true` и снимается при закрытии/размонтировании — никаких
+ * постоянных глобальных побочных эффектов.
+ *
+ * Выпадашка `Select` гасит свой Escape в фазе capture со `stopPropagation`,
+ * поэтому Escape над открытым списком внутри модалки закрывает именно список, а
+ * не саму модалку (см. Select.tsx). `ConfirmModal` исторически реализует Escape
+ * сам (рядом с фокус-трапом) — его не трогаем.
+ *
+ * @param active Открыт ли оверлей (слушатель активен только когда true).
+ * @param onClose Колбэк закрытия — вызывается по нажатию Escape.
+ */
+export function useEscapeToClose(active: boolean, onClose: () => void): void {
+  // Держим свежий колбэк в ref, чтобы не переподписываться на каждый рендер
+  // (частая смена идентичности onClose не должна дёргать addEventListener).
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active]);
+}
+
 // ── Hash-роутинг ──────────────────────────────────────────────────────────────
 
 /** Маршруты панели. */

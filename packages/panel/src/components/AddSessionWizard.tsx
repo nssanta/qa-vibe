@@ -11,7 +11,7 @@ import {
   type VaultRole,
 } from "../api/accounts";
 import { ENV_LABELS, KNOWN_ENVS, targetHost } from "../constants";
-import { useFetch } from "../hooks";
+import { useEscapeToClose, useFetch } from "../hooks";
 import { Select } from "./Select";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
 
@@ -579,6 +579,11 @@ export function AddSessionWizard({
   const [target, setTarget] = useState<WizardAccount | null>(account ?? null);
   const [method, setMethod] = useState<VaultAuthMethod | null>(null);
   const standalone = account === undefined;
+
+  // Escape закрывает мастер целиком (в дополнение к клику по подложке) — на
+  // любом шаге. Открытая выпадашка Select внутри гасит свой Escape в фазе
+  // capture, поэтому её закрытие не долетает сюда и мастер не схлопывается.
+  useEscapeToClose(true, onClose);
 
   const methodLabel = method !== null ? AUTH_METHOD_OPTIONS.find((o) => o.value === method)?.label ?? method : null;
   const showBareClose = method !== null && method !== "guest" && method !== "paste-token" && method !== "admin-token";

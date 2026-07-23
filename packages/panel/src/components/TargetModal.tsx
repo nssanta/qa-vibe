@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { saveTarget, type TargetProfile } from "../api/projects";
+import { useEscapeToClose } from "../hooks";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
 
 /**
@@ -33,6 +34,9 @@ export function TargetModal({
   const [cookieDomain, setCookieDomain] = useState(editing?.sessionCookieDomain ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Escape закрывает модалку (в дополнение к клику по подложке).
+  useEscapeToClose(true, onClose);
 
   const isEdit = editing !== undefined;
   const canSave =
