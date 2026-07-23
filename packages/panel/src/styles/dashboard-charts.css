@@ -427,6 +427,14 @@
 .dash-feed__bar {
   flex: 0 0 auto;
   width: 90px;
+  /* Клип: полоска результата и её фосфор-свечение не должны вылезать за свои
+     90px и налезать на время справа (баг «каши»/«наложения» в ленте журнала). */
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.dash-feed__bar .stacked-bar {
+  width: 100%;
 }
 
 .dash-feed__meta {
