@@ -161,6 +161,22 @@ export function IconPalette({ size = 16 }: IconProps): JSX.Element {
   );
 }
 
+/**
+ * Марка бренда QA.CONTROL (issue #29, branding polish) — шестиугольник со
+ * срезанными верхне-левым/нижне-правым углами (та же форма, что у
+ * augmented-ui-панелей data-augmented-ui="tl-clip br-clip") и чек-меткой
+ * внутри: quality assurance + характер терминала панели в одном знаке.
+ * currentColor — красится акцентом темы, как остальные иконки сайдбара.
+ */
+export function IconLogoMark({ size = 18 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <path d="M4 8.5 8.5 4H20v11.5L15.5 20H4z" />
+      <path d="M8.3 12.6l2.6 2.6L16 9.3" />
+    </svg>
+  );
+}
+
 export function IconChevron({ size = 14, open = false }: IconProps & { open?: boolean }): JSX.Element {
   return (
     <svg

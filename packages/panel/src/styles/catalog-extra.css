@@ -8,6 +8,46 @@
   margin-top: 16px;
 }
 
+/* Акцент раздела (issue #29, «свечение групп») — «Мои папки» получает свой
+   фиксированный оттенок (--cat-my-folders, см. catalogAccent.ts): полоска
+   слева на самой секции + акцентная "лампочка" у заголовка (тот же приём,
+   что у h2::before остальных секций, только в своём цвете).
+   ВАЖНО #1: секция рисуется через augmented-ui (`data-augmented-ui="…"`), а
+   у него `.panel-block[data-augmented-ui]{border:none}` — обычный CSS-бордер
+   для среза НЕ работает, форму даёт aug на ::after. Поэтому полоска —
+   собственный ::before, а не border.
+   ВАЖНО #2 (найденный баг соседства): у самой библиотеки augmented-ui есть
+   СВОЁ правило `[data-augmented-ui]::before{content:var(...);position:...}`
+   (инлей-механизм, см. node_modules/augmented-ui/augmented-ui.css) — та же
+   специфичность (0,1,1), что у голого `.catalog-folders::before`. Модульные
+   CSS-файлы секций (этот в т.ч.) физически бандлятся РАНЬШЕ
+   augmented-ui.min.css в итоговом styles (react-дерево App→CatalogSection
+   импортируется раньше, чем main.tsx доходит до своего import
+   "augmented-ui/..."), поэтому при равной специфичности побеждал бы aug —
+   наш ::before гас. Селектор `.panel-block.catalog-folders::before`
+   (0,2,1) специфичнее `[data-augmented-ui]::before` (0,1,1) железно, вне
+   зависимости от порядка файлов — так и оставляем впредь для любого
+   ::before/::after на augmented-ui-элементе.
+   Отступ сверху 14px — чтобы не залезать в скошенный (tl-clip) угол, снизу
+   угол прямой (br-clip только справа-снизу), поэтому bottom:0 безопасно. */
+.panel-block.catalog-folders::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 14px;
+  bottom: 0;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: color-mix(in srgb, var(--suite-accent) 65%, transparent);
+  box-shadow: 2px 0 8px -4px color-mix(in srgb, var(--suite-accent) 45%, transparent);
+  pointer-events: none;
+}
+
+.catalog-folders .panel-block__header h2::before {
+  background: linear-gradient(var(--suite-accent), color-mix(in srgb, var(--suite-accent) 45%, transparent));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--suite-accent) 45%, transparent);
+}
+
 /* ── Переключатель плотности (комфортный/компактный), persist см. hooks.ts ─── */
 .catalog-density-toggle {
   display: inline-flex;
@@ -72,6 +112,21 @@
 .catalog-folder-section--drop-over {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* Акцент категории (issue #29) — папка названа так же, как известная suite
+   (см. isKnownCatalogCategory в catalogAccent.ts). Тот же язык, что у
+   .suite-accordion в styles.css: полоска слева + едва заметное свечение,
+   --suite-accent приходит инлайн-стилем от родителя. */
+.catalog-folder-section--accent {
+  border-left: 3px solid color-mix(in srgb, var(--suite-accent) 60%, var(--border));
+  box-shadow: inset 3px 0 10px -7px color-mix(in srgb, var(--suite-accent) 50%, transparent);
+}
+
+/* Пока тащат строку над категоризированной папкой — сигнал "сюда можно
+   бросить" важнее цвета категории, левый край тоже уходит в --accent. */
+.catalog-folder-section--accent.catalog-folder-section--drop-over {
+  border-left-color: var(--accent);
 }
 
 .catalog-folder-section__header {

@@ -442,6 +442,32 @@
   --annot-opacity: 0;
 }
 
+/* ── Каталог: фиксированные акценты категорий (issue #29, «свечение групп») ──
+   10 АБСОЛЮТНЫХ hue, ОДИНАКОВЫХ во всех 7 темах выше — 8 под suite
+   («auth-methods» … «tiers», строго по алфавиту → слот 1..8 категориальной
+   dataviz-палитры для тёмных поверхностей, соседние пары провалидированы по
+   CVD ΔE) + 2 под постоянные разделы каталога «Мои папки»/«Мои наборы» (не
+   suite, весь раздел целиком — та же светлота/насыщенность, добавлены в
+   двух ранее незанятых промежутках цветового круга). Сознательно НЕ выводятся
+   из var(--accent) темы (в отличие от --cat-tint в sidebar-nav.css, который
+   намеренно "звучит в тон" активной теме) — категория обязана читаться ОДНИМ
+   И ТЕМ ЖЕ оттенком независимо от пресета, иначе в монохромных фосфорных
+   темах разные группы схлопнутся в один цвет. Карта имя→токен и как её
+   расширить новой suite — см. catalogAccent.ts. */
+:root {
+  --cat-auth-methods: #3987e5; /* синий */
+  --cat-custom: #d95926; /* оранжевый */
+  --cat-daily: #199e70; /* бирюзовый */
+  --cat-demo: #c98500; /* янтарный */
+  --cat-manual: #d55181; /* маджента */
+  --cat-regression: #008300; /* зелёный */
+  --cat-smoke: #9085e9; /* фиолетовый */
+  --cat-tiers: #e66767; /* красный */
+  --cat-my-folders: #8bbd2c; /* лаймовый — раздел «Мои папки» */
+  --cat-my-sets: #a64dd1; /* орхидея — раздел «Мои наборы» */
+  --cat-fallback: var(--text-muted); /* suite/папка без выделенного hue — нейтрально */
+}
+
 * {
   box-sizing: border-box;
 }
@@ -632,12 +658,17 @@ body::before {
 .hud-bar__brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
+  min-width: 0;
 }
 
-.hud-bar__glyph {
+/* Марка бренда (issue #29, branding polish) — инлайн-SVG, повторяет форму
+   срезанных углов augmented-ui-панелей (tl-clip/br-clip), currentColor →
+   красится акцентом темы, как остальные иконки (icons.tsx). */
+.hud-bar__mark {
+  display: inline-flex;
   color: var(--accent);
-  font-size: 10px;
+  flex-shrink: 0;
 }
 
 .hud-bar__sys {
@@ -645,11 +676,33 @@ body::before {
   letter-spacing: 0.14em;
   color: var(--text);
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .hud-bar__sys-dim,
 .sidebar__wordmark-dim {
   color: var(--text-muted);
+}
+
+/* Подпись-тег бренда — тонкая, приглушённая, отделена точкой; первой уходит
+   при нехватке места (до брейкпоинта сайдбара #920px — см. медиа-запрос
+   ниже), чтобы никогда не спорить с HUD-кластером (ENV/SYNC/LINK-OK). */
+.hud-bar__tagline {
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-bar__tagline::before {
+  content: "· ";
+}
+
+@media (max-width: 1024px) {
+  .hud-bar__tagline {
+    display: none;
+  }
 }
 
 .hud-bar__spacer {
@@ -2007,8 +2060,20 @@ button:active:not(:disabled) {
 
 .suite-accordion {
   border: 1px solid var(--border);
+  /* Акцент категории (issue #29) — тонкая цветная полоска слева на ВСЁМ
+     блоке (не на кликабельной шапке — у неё свой border-left для hover-фидбека
+     чуть ниже, независимый и поверх). --suite-accent ставит инлайн-стилем
+     потребитель (см. catalogAccent.ts) — сама подмешана с --border на 60%,
+     поэтому даже неизвестная suite (fallback) не выглядит ошибкой, а мягкий
+     нейтральный акцент. */
+  border-left: 3px solid
+    color-mix(in srgb, var(--suite-accent, var(--cat-fallback)) 60%, var(--border));
   border-radius: 3px;
   overflow: hidden;
+  /* Едва заметное "свечение группы" — inset-блюр от левого края, полностью
+     гаснет к середине блока (-7px), поэтому не спорит с текстом/бейджами. */
+  box-shadow: inset 3px 0 10px -7px
+    color-mix(in srgb, var(--suite-accent, var(--cat-fallback)) 50%, transparent);
 }
 
 .suite-accordion__header {
@@ -2037,6 +2102,20 @@ button:active:not(:disabled) {
   box-shadow: none;
   color: var(--accent);
   border-left-color: var(--accent);
+}
+
+/* Дот-индикатор категории перед названием suite — тот же язык, что у
+   live-dot/health-dot (currentColor + var(--dot-glow), которое уже выключено
+   в classic-dark — там "без свечений" осознанное решение темы). Общий класс
+   .cat-accent-dot переиспользуется и в «Моих папках» (CatalogFolderBoard). */
+.cat-accent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: currentColor;
+  box-shadow: var(--dot-glow);
+  color: var(--suite-accent, var(--cat-fallback));
 }
 
 .scenario-list {
@@ -3227,8 +3306,7 @@ body::after {
 }
 
 :root[data-theme^="phosphor"] .stat-card__value,
-:root[data-theme^="phosphor"] .run-progress__big,
-:root[data-theme^="phosphor"] .hud-bar .brand {
+:root[data-theme^="phosphor"] .run-progress__big {
   text-shadow: var(--ts-crt);
 }
 
@@ -3351,6 +3429,12 @@ body::after {
 :root[data-theme^="phosphor"] .hud-bar__sys,
 :root[data-theme^="phosphor"] .nav-tab--active {
   text-shadow: var(--ts-accent);
+}
+
+/* Марка бренда — тот же приём, что у aug-кнопок (drop-shadow вместо
+   text-shadow: она уважает силуэт SVG, а не прямоугольный бокс). */
+:root[data-theme^="phosphor"] .hud-bar__mark {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 45%, transparent));
 }
 
 /* ── Статусы с префиксами [ OK ] / [FAIL] / [STOP] / [ RUN] (как в эталоне) ─── */
