@@ -1,0 +1,489 @@
+/* Стили киберпанк-сводки Дашборда: кольцо pass-rate, тренд, разбивка по
+   наборам, блок «Сейчас» и лента «Журнал». Только CSS-переменные тем
+   (var(--...)), без хардкод-цветов и внешних либ. Классы — с префиксом `dash-`,
+   чтобы не сталкиваться с другими разделами (аналитика использует `an-`). */
+
+/* ── Сетка сводки (кольцо + тренд + разбивка по наборам) ────────────────── */
+
+.dash-summary-grid {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(260px, 1.4fr);
+  gap: 22px;
+  margin-top: 6px;
+}
+
+.dash-summary-cell {
+  min-width: 0;
+}
+
+.dash-summary-cell--suites {
+  grid-column: 1 / -1;
+}
+
+.dash-summary-cell__title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin: 0 0 10px;
+}
+
+/* ── Кольцо pass-rate (PassRateDonut) ────────────────────────────────────── */
+
+.dash-donut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+}
+
+.dash-donut__ring-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  width: 132px;
+  height: 132px;
+}
+
+.dash-donut__ring-wrap svg {
+  display: block;
+}
+
+.dash-donut__track {
+  stroke: var(--bg-elevated);
+  stroke-width: 16px;
+}
+
+.dash-donut__seg {
+  stroke-width: 16px;
+  transition: stroke-width 0.15s ease-out;
+  cursor: pointer;
+}
+
+.dash-donut__seg:hover,
+.dash-donut__seg:focus-visible {
+  stroke-width: 20px;
+  outline: none;
+}
+
+.dash-donut__center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.dash-donut__pct {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+
+.dash-donut__pct--ok {
+  color: var(--c-ok);
+  text-shadow: var(--ts-accent);
+}
+
+.dash-donut__pct--warn {
+  color: var(--c-warn);
+}
+
+.dash-donut__pct--err {
+  color: var(--c-err);
+}
+
+.dash-donut__pct--default {
+  color: var(--text-muted);
+}
+
+.dash-donut__sub {
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+
+.dash-donut__legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 140px;
+  min-width: 140px;
+}
+
+.dash-donut__legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.dash-donut__legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.dash-donut__legend-label {
+  color: var(--text);
+  flex: 1 1 auto;
+}
+
+.dash-donut__legend-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-donut__health {
+  flex-basis: 100%;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  padding-top: 4px;
+  border-top: 1px solid var(--rule);
+}
+
+.dash-donut__health--ok {
+  color: var(--c-ok);
+}
+
+.dash-donut__health--warn {
+  color: var(--c-warn);
+}
+
+.dash-donut__health--err {
+  color: var(--c-err);
+}
+
+.dash-donut__health--default {
+  color: var(--text-muted);
+}
+
+/* ── Тренд pass-rate (PassRateTrend) ─────────────────────────────────────── */
+
+.dash-trend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.dash-trend svg {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.dash-trend__area {
+  fill: var(--accent);
+  opacity: 0.1;
+  stroke: none;
+}
+
+.dash-trend__line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.dash-trend__dot {
+  fill: var(--accent);
+  stroke: var(--bg-panel);
+  stroke-width: 2px;
+  r: 4px;
+  transition: r 0.15s ease-out;
+  cursor: pointer;
+}
+
+.dash-trend__dot:hover,
+.dash-trend__dot:focus-visible {
+  r: 6px;
+  outline: none;
+}
+
+.dash-trend__end {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.dash-trend__end--ok {
+  color: var(--c-ok);
+}
+
+.dash-trend__end--warn {
+  color: var(--c-warn);
+}
+
+.dash-trend__end--err {
+  color: var(--c-err);
+}
+
+.dash-trend__end--default {
+  color: var(--text-muted);
+}
+
+/* ── Разбивка по наборам (SuiteBreakdownBars) ───────────────────────────── */
+
+.dash-suites {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.dash-suites__row {
+  display: grid;
+  grid-template-columns: minmax(90px, 160px) 1fr minmax(120px, auto);
+  align-items: center;
+  gap: 10px;
+}
+
+.dash-suites__name {
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-suites__bar {
+  min-width: 0;
+}
+
+.dash-suites__value {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.dash-suites__more {
+  font-size: 11px;
+  padding-top: 2px;
+}
+
+.dash-suites--empty {
+  padding: 10px 0;
+}
+
+/* ── «Сейчас»: живые карточки running/queued ─────────────────────────────── */
+
+.dash-now__quiet {
+  padding: 22px 20px;
+}
+
+.dash-now__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dash-now-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--c-info);
+  border-radius: 4px;
+  padding: 10px 12px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease-out,
+    transform 0.15s ease-out;
+}
+
+.dash-now-card:hover {
+  border-color: var(--border-strong);
+  transform: translateX(2px);
+}
+
+.dash-now-card--queued {
+  border-left-color: var(--c-muted);
+}
+
+.dash-now-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dash-now-card__what {
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.dash-now-card__env {
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+
+.dash-now-card__foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.dash-now-card__progress {
+  flex: 1 1 160px;
+  min-width: 140px;
+}
+
+.dash-now-card__elapsed {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+/* ── «Журнал»: лента последних прогонов (замена таблицы «Прогоны») ──────── */
+
+.dash-feed {
+  display: flex;
+  flex-direction: column;
+}
+
+.dash-feed__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--rule);
+  padding: 10px 4px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.12s ease-out;
+}
+
+.dash-feed__item:last-child {
+  border-bottom: none;
+}
+
+.dash-feed__item:hover {
+  background: var(--bg-hover);
+}
+
+.dash-feed__item:disabled {
+  cursor: default;
+}
+
+.dash-feed__item:disabled:hover {
+  background: none;
+}
+
+.dash-feed__seq {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  min-width: 34px;
+}
+
+.dash-feed__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dash-feed__what {
+  font-size: 13px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+
+.dash-feed__env {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+}
+
+.dash-feed__bar {
+  flex: 0 0 auto;
+  width: 90px;
+}
+
+.dash-feed__meta {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+/* ── Адаптив ─────────────────────────────────────────────────────────────── */
+
+@media (max-width: 860px) {
+  .dash-summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dash-suites__row {
+    grid-template-columns: 100px 1fr;
+    row-gap: 4px;
+  }
+
+  .dash-suites__value {
+    grid-column: 2 / 3;
+    text-align: left;
+  }
+
+  .dash-feed__item {
+    flex-wrap: wrap;
+  }
+
+  .dash-feed__what {
+    max-width: 220px;
+  }
+}
+
+@media (max-width: 560px) {
+  .dash-donut {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .dash-now-card__foot {
+    align-items: flex-start;
+  }
+}
+
+/* prefers-reduced-motion: гасим transition-based hover-эффекты новых графиков
+   (базовый пульс/blink и т.п. уже гасится общим правилом в styles.css). */
+@media (prefers-reduced-motion: reduce) {
+  .dash-donut__seg,
+  .dash-trend__dot,
+  .dash-now-card,
+  .dash-feed__item {
+    transition: none !important;
+  }
+}

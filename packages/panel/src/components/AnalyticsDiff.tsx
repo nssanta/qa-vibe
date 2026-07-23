@@ -105,7 +105,7 @@ export function AnalyticsDiff({ seq, against }: { seq: number | null; against: s
   return (
     <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
       <div className="panel-block__header">
-        <h2>Дифф прогонов</h2>
+        <h2>Что изменилось (дифф прогонов)</h2>
         {seq !== null && (
           <div className="panel-block__header-actions">
             <button
@@ -121,6 +121,12 @@ export function AnalyticsDiff({ seq, against }: { seq: number | null; against: s
           </div>
         )}
       </div>
+
+      <p className="help-lead">
+        Сравнивает выбранный прогон с базой (предыдущим прогоном или эталоном) и раскладывает тесты на 4 понятные
+        группы: что сломалось только что (регресс), что починили, что не работает уже давно, и что «скачет» —
+        то проходит, то падает.
+      </p>
 
       {seq === null && (
         <div className="empty-state">

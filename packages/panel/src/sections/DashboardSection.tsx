@@ -6,35 +6,39 @@ import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
 import { StackedBar } from "../components/Bars";
 import { BrowserStateControls, type BrowserState } from "../components/BrowserStateControls";
+import { DashboardNow } from "../components/DashboardNow";
 import { InfoTip } from "../components/InfoTip";
 import { LiveDot } from "../components/LiveDot";
+import { PassRateDonut } from "../components/PassRateDonut";
+import { PassRateTrend } from "../components/PassRateTrend";
 import { PlatformChips } from "../components/PlatformChips";
 import { Select } from "../components/Select";
 import { SkeletonRows, SkeletonStatCards } from "../components/Skeleton";
 import { StatCard } from "../components/StatCard";
 import { StatusBadge } from "../components/StatusBadge";
+import { SuiteBreakdownBars } from "../components/SuiteBreakdownBars";
 import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { confirmDialog } from "../components/ConfirmModal";
 import { ENV_LABELS, ENV_WARNINGS, KNOWN_ENVS, KNOWN_SUITES, SUITE_PRESETS, targetHost } from "../constants";
 import { isPhosphorTheme, useFetch, useSelectedAccount, useSelectedEnv, type Route, type Theme } from "../hooks";
-import { describeRunWhat, formatDateTime, formatDuration, runDurationMs, suiteScenarioCount } from "../format";
-import type { RunDoc, ScenarioMeta } from "../types";
+import {
+  describeRunWhat,
+  formatDateTime,
+  formatDuration,
+  formatRelativeTime,
+  runDurationMs,
+  suiteScenarioCount,
+} from "../format";
+import { healthFromPassRate, passRateTrendSeries, suiteBreakdown, sumRunStats } from "../runStats";
+import type { ScenarioMeta } from "../types";
 import "../styles/scenario-groups.css";
+import "../styles/dashboard-charts.css";
 
-/** Посчитать pass-rate по последним прогонам, где есть stats (завершённые). */
-function passRateOverLast(runs: RunDoc[], n: number): { passed: number; total: number } {
-  const withStats = runs.filter((r) => r.stats !== undefined).slice(0, n);
-  let passed = 0;
-  let total = 0;
-  for (const r of withStats) {
-    const s = r.stats;
-    if (s === undefined) continue;
-    passed += s.passed;
-    total += s.passed + s.failed + s.skipped + s.flaky;
-  }
-  return { passed, total };
-}
+/** Сколько последних завершённых прогонов берём в композицию pass-rate (кольцо + верхняя плитка). */
+const PASS_RATE_WINDOW = 10;
+/** Сколько последних завершённых прогонов берём в спарклайн-тренд pass-rate. */
+const TREND_WINDOW = 12;
 
 /** Заголовки сценариев по их id (для тултипа колонки «Что» — прогон набором сценариев). */
 function scenarioTitlesTooltip(ids: string[] | undefined, scenarios: ScenarioMeta[]): string | undefined {
@@ -43,7 +47,12 @@ function scenarioTitlesTooltip(ids: string[] | undefined, scenarios: ScenarioMet
   return ids.map((id) => byId.get(id) ?? id).join("\n");
 }
 
-/** Дашборд-главная: стат-карточки + форма запуска + таблица прогонов. */
+/**
+ * Дашборд-главная: стат-карточки → сводка (кольцо pass-rate + тренд + разбивка
+ * по наборам) → форма запуска → «Сейчас» (живые running/queued) → «Журнал»
+ * (лента последних прогонов). Все данные — один опрос `GET /runs` (5с), кроме
+ * каталога (для счётчиков сценариев/карантина).
+ */
 export function DashboardSection({ navigate, theme }: { navigate: (route: Route) => void; theme: Theme }): JSX.Element {
   const phosphor = isPhosphorTheme(theme);
   const runsQuery = useFetch((signal) => getRuns(50, signal), { intervalMs: 5000 });
@@ -169,7 +178,14 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
 
   const runs = runsQuery.data?.runs ?? [];
   const lastRun = runs[0];
-  const last10 = useMemo(() => passRateOverLast(runs, 10), [runs]);
+  // Завершённые прогоны (со stats) — единая база для всех графиков сводки:
+  // кольца pass-rate, тренда и разбивки по наборам (см. runStats.ts — считаем
+  // ОДИНАКОВО везде в панели, чтобы цифры на Дашборде не расходились с Аналитикой).
+  const finishedRuns = useMemo(() => runs.filter((r) => r.stats !== undefined), [runs]);
+  const last10Runs = useMemo(() => finishedRuns.slice(0, PASS_RATE_WINDOW), [finishedRuns]);
+  const last10 = useMemo(() => sumRunStats(last10Runs), [last10Runs]);
+  const trendPoints = useMemo(() => passRateTrendSeries(runs, TREND_WINDOW), [runs]);
+  const suiteRows = useMemo(() => suiteBreakdown(runs), [runs]);
   const scenarios = catalogQuery.data?.scenarios ?? [];
   const quarantinedCount = scenarios.filter((s) => s.override?.quarantined === true).length;
 
@@ -190,7 +206,10 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
             label="Pass-rate (10 прогонов)"
             value={last10.total > 0 ? `${Math.round((last10.passed / last10.total) * 100)}%` : "—"}
             hint={last10.total > 0 ? `${last10.passed}/${last10.total} тестов` : "недостаточно данных"}
-            tone={last10.total > 0 && last10.passed / last10.total < 0.8 ? "err" : "ok"}
+            tone={healthFromPassRate(
+              last10.total > 0 ? Math.round((last10.passed / last10.total) * 100) : 0,
+              last10.total,
+            ).tone}
           />
           <StatCard
             label="Сценариев в каталоге"
@@ -203,6 +222,31 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
             tone={quarantinedCount > 0 ? "warn" : "default"}
           />
         </div>
+      )}
+
+      {!showSkeleton && (
+        <section className="panel-block dash-charts" data-augmented-ui="tl-clip br-clip border">
+          <div className="panel-block__header">
+            <h2>Сводка</h2>
+            <LiveDot updatedAt={runsQuery.updatedAt} intervalMs={5000} stalled={runsQuery.error !== null} />
+          </div>
+          <div className="dash-summary-grid">
+            <div className="dash-summary-cell">
+              <div className="dash-summary-cell__title">
+                Pass-rate · последние {last10Runs.length} завершённых
+              </div>
+              <PassRateDonut counts={last10} />
+            </div>
+            <div className="dash-summary-cell">
+              <div className="dash-summary-cell__title">Тренд pass-rate · {trendPoints.length} прогонов</div>
+              <PassRateTrend points={trendPoints} />
+            </div>
+            <div className="dash-summary-cell dash-summary-cell--suites">
+              <div className="dash-summary-cell__title">По наборам (suite)</div>
+              <SuiteBreakdownBars rows={suiteRows} />
+            </div>
+          </div>
+        </section>
       )}
 
       <section className="panel-block mission-console" data-augmented-ui="tl-clip br-clip border">
@@ -233,8 +277,8 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
               полном режиме (как dev), запуск подтверждается вручную.
             </li>
             <li>
-              Жми <strong>Запустить</strong> — прогон появится в «Прогонах» ниже, ход виден вживую, по клику — деталка с
-              каждым тестом и отчётом.
+              Жми <strong>Запустить</strong> — прогон появится в блоке «Сейчас», ход виден вживую, а по завершении —
+              в «Журнале»; по клику — деталка с каждым тестом и отчётом.
             </li>
           </ol>
         </details>
@@ -378,11 +422,24 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
         {submitError !== null && <div className="banner banner--error">Не удалось запустить: {submitError}</div>}
       </section>
 
-      <section className="panel-block" data-augmented-ui="tl-clip br-clip border" data-tour="runs">
+      <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
         <div className="panel-block__header">
-          <h2>Прогоны</h2>
+          <h2>Сейчас</h2>
           <LiveDot updatedAt={runsQuery.updatedAt} intervalMs={5000} stalled={runsQuery.error !== null} />
         </div>
+        <p className="help-lead">Что выполняется прямо сейчас и что ждёт очереди — обновляется само.</p>
+
+        {runsQuery.error !== null && <ApiErrorBanner error={runsQuery.error} />}
+
+        {showSkeleton ? <SkeletonRows rows={2} cols={4} /> : <DashboardNow runs={runs} navigate={navigate} />}
+      </section>
+
+      <section className="panel-block" data-augmented-ui="tl-clip br-clip border" data-tour="runs">
+        <div className="panel-block__header">
+          <h2>Журнал</h2>
+          <LiveDot updatedAt={runsQuery.updatedAt} intervalMs={5000} stalled={runsQuery.error !== null} />
+        </div>
+        <p className="help-lead">Лента последних прогонов — что и когда происходило. Клик по строке открывает деталку.</p>
 
         {runsQuery.error !== null && <ApiErrorBanner error={runsQuery.error} />}
 
@@ -398,70 +455,51 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
         )}
 
         {!showSkeleton && runs.length > 0 && (
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Что</th>
-                  <th>Env</th>
-                  <th>Статус</th>
-                  <th>Результат</th>
-                  <th>Длительность</th>
-                  <th>Когда</th>
-                </tr>
-              </thead>
-              <tbody>
-                {runs.map((run) => {
-                  // seq у прогона — всегда число из control-plane; но защищаемся от
-                  // «дырявых» данных (осиротевший/частично записанный прогон): без
-                  // валидного seq строка не кликабельна и не ведёт в /runs/undefined.
-                  const hasSeq = Number.isFinite(run.seq);
-                  const openRun = (): void => {
+          <div className="dash-feed">
+            {runs.map((run) => {
+              // seq у прогона — всегда число из control-plane; но защищаемся от
+              // «дырявых» данных (осиротевший/частично записанный прогон): без
+              // валидного seq строка не кликабельна и не ведёт в /runs/undefined.
+              const hasSeq = Number.isFinite(run.seq);
+              const activeLive = run.live === true && (run.status === "running" || run.status === "queued");
+              return (
+                <button
+                  type="button"
+                  key={run.seq}
+                  className="dash-feed__item"
+                  disabled={!hasSeq}
+                  onClick={() => {
                     if (hasSeq) navigate({ name: "run-detail", seq: run.seq });
-                  };
-                  const activeLive =
-                    run.live === true && (run.status === "running" || run.status === "queued");
-                  return (
-                    <tr
-                      key={run.seq}
-                      className={hasSeq ? "table__row--clickable" : undefined}
-                      onClick={openRun}
-                      title={hasSeq ? undefined : "У прогона нет номера — деталка недоступна"}
-                    >
-                      <td>{hasSeq ? run.seq : "—"}</td>
-                      <td title={scenarioTitlesTooltip(run.scenarios, scenarios)}>{describeRunWhat(run)}</td>
-                      <td>{run.env}</td>
-                      <td>
-                        <StatusBadge status={run.status} />
-                        {activeLive && hasSeq && (
-                          <button
-                            type="button"
-                            className="live-chip"
-                            title="Открыть живой экран этого прогона"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              navigate({ name: "run-detail", seq: run.seq });
-                            }}
-                          >
-                            👁 LIVE
-                          </button>
-                        )}
-                      </td>
-                      <td>
-                        {run.stats !== undefined ? (
-                          <StackedBar passed={run.stats.passed} failed={run.stats.failed} skipped={run.stats.skipped} />
-                        ) : (
-                          <span className="hint">—</span>
-                        )}
-                      </td>
-                      <td>{formatDuration(runDurationMs(run))}</td>
-                      <td>{formatDateTime(run.createdAt)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  }}
+                  title={
+                    hasSeq
+                      ? scenarioTitlesTooltip(run.scenarios, scenarios)
+                      : "У прогона нет номера — деталка недоступна"
+                  }
+                >
+                  <span className="dash-feed__seq">{hasSeq ? `#${run.seq}` : "—"}</span>
+                  <span className="dash-feed__main">
+                    <StatusBadge status={run.status} />
+                    <span className="dash-feed__what">{describeRunWhat(run)}</span>
+                    <span className="dash-feed__env">{run.env}</span>
+                    {activeLive && hasSeq && (
+                      <span className="live-chip" aria-hidden="true">
+                        👁 LIVE
+                      </span>
+                    )}
+                  </span>
+                  {run.stats !== undefined && (
+                    <span className="dash-feed__bar">
+                      <StackedBar passed={run.stats.passed} failed={run.stats.failed} skipped={run.stats.skipped} />
+                    </span>
+                  )}
+                  <span className="dash-feed__meta">
+                    <span>{formatDuration(runDurationMs(run))}</span>
+                    <span title={formatDateTime(run.createdAt)}>{formatRelativeTime(run.createdAt)}</span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
       </section>

@@ -24,6 +24,29 @@ export function formatDuration(ms: number | undefined): string {
   return `${min}м ${sec}с`;
 }
 
+/**
+ * Отформатировать ISO-дату как относительное время («только что» / «5 мин
+ * назад» / «2 ч назад»), а на суточной дистанции — откатиться на абсолютный
+ * `formatDateTime` (относительное «3 дня назад» на таком горизонте читается
+ * хуже точной даты). Для ленты «Журнал» на Дашборде — там нужен вид
+ * активности-фида, а не таблицы.
+ *
+ * @param iso Дата события (ISO-строка).
+ */
+export function formatRelativeTime(iso: string | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const diffSec = Math.round((Date.now() - d.getTime()) / 1000);
+  if (diffSec < 5) return "только что";
+  if (diffSec < 60) return `${diffSec}с назад`;
+  const diffMin = Math.round(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} мин назад`;
+  const diffHour = Math.round(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} ч назад`;
+  return formatDateTime(iso);
+}
+
 /** Отформатировать ISO-дату в локальный вид (ru-RU). */
 export function formatDateTime(iso: string | undefined): string {
   if (!iso) return "—";
