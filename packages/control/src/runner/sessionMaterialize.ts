@@ -13,14 +13,15 @@ import type { VaultRole } from "../store/types.js";
 export interface SessionSource {
   /**
    * Расшифрованный storageState для env+role (опционально сужается по email
-   * конкретного аккаунта и/или имени именованной сессии) или null, если
-   * валидной сессии нет.
+   * конкретного аккаунта, имени именованной сессии и/или id ПРОЕКТА прогона —
+   * см. {@link materializeSession}) или null, если валидной сессии нет.
    */
   getSession(
     env: string,
     role: VaultRole,
     email?: string,
     name?: string,
+    projectId?: string,
   ): Promise<string | null>;
 }
 
@@ -49,6 +50,17 @@ export interface MaterializedSession {
  *               сессии до этого аккаунта (см. Vault.getSession).
  * @param name   Имя именованной сессии аккаунта (опционально); задано (в т.ч.
  *               "") — сужает поиск до конкретной именованной сессии.
+ * @param projectId Id ПРОЕКТА ПРОГОНА (задача #18, КРИТИЧНАЯ точка стыка —
+ *               см. `RunDoc.projectId`, `runner/runner.ts` `resolveSessionState`).
+ *               Не задан ⇒ БЕЗ скоупа по проекту (буквально прежнее поведение,
+ *               см. `Vault.getSession`) — легаси-прогоны (заведённые до
+ *               «Проектов», без `RunDoc.projectId`) резолвят сессию как раньше.
+ *               Задан ⇒ сужает поиск до сессий ИМЕННО этого проекта (легаси
+ *               vault-доки без `projectId` — под ДЕФОЛТНЫМ, см.
+ *               store/projects.ts) — НАМЕРЕННО скоуп ПО ПРОЕКТУ ПРОГОНА, а не
+ *               по текущему активному проекту панели: он мог разойтись с ним к
+ *               моменту фактического исполнения (прогон в очереди/параллельно
+ *               с переключением активного проекта).
  * @returns Материализованная сессия или null, если валидной сессии в vault нет.
  */
 export async function materializeSession(
@@ -57,8 +69,9 @@ export async function materializeSession(
   role: VaultRole,
   email?: string,
   name?: string,
+  projectId?: string,
 ): Promise<MaterializedSession | null> {
-  const json = await source.getSession(env, role, email, name);
+  const json = await source.getSession(env, role, email, name, projectId);
   if (json === null || json === "") return null;
   // Уникальный подкаталог во временном каталоге ОС (ВНЕ artifactsDir).
   const tmpRoot = await mkdtemp(join(tmpdir(), "qa-session-"));
