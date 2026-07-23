@@ -17,6 +17,11 @@ import type { Page } from "@playwright/test";
  *
  * Остальное применяется к уже созданным `context`/`page` напрямую:
  *  - `QA_BROWSER_CLEAR_COOKIES=1` → `context.clearCookies()`;
+ *  - `QA_BROWSER_CLEAR_CACHE=1` → CDP `Network.clearBrowserCache` (см.
+ *    RunBrowserState.clearCache в control-plane — раньше сериализовался в
+ *    QA_BROWSER_CLEAR_CACHE, но здесь не читался: тумблер «очистить кэш» был
+ *    молчаливым no-op, см. issue #5). CDP-only — работает ТОЛЬКО в Chromium,
+ *    в Firefox/WebKit пропускается с предупреждением (не роняет тест);
  *  - `QA_BROWSER_VIEWPORT="1280x800"` → `page.setViewportSize()`;
  *  - `QA_BROWSER_USER_AGENT` → CDP `Network.setUserAgentOverride` (тот же
  *    приём, что `../fixtures/screencast.ts` использует для стрима кадров) —
@@ -45,6 +50,11 @@ export interface NetworkConditions {
 export interface BrowserStateEnv {
   /** `QA_BROWSER_CLEAR_COOKIES=1` — очистить куки контекста перед тестом. */
   clearCookies: boolean;
+  /**
+   * `QA_BROWSER_CLEAR_CACHE=1` — очистить HTTP-кэш браузера перед тестом
+   * (CDP `Network.clearBrowserCache`, только chromium — см. докстринг модуля).
+   */
+  clearCache: boolean;
   /** `QA_BROWSER_USER_AGENT` — строка UA для CDP-оверрайда (пусто — не применять). */
   userAgent: string;
   /** `QA_BROWSER_LOCALE` — см. ограничение в докстринге модуля (не применяется отсюда). */
@@ -128,6 +138,7 @@ export function resolveBrowserStateEnv(
   const network = parseNetworkProfile(rawNetwork);
   return {
     clearCookies: (env.QA_BROWSER_CLEAR_COOKIES ?? "").trim() === "1",
+    clearCache: (env.QA_BROWSER_CLEAR_CACHE ?? "").trim() === "1",
     userAgent: (env.QA_BROWSER_USER_AGENT ?? "").trim(),
     locale: (env.QA_BROWSER_LOCALE ?? "").trim(),
     timezone: (env.QA_BROWSER_TIMEZONE ?? "").trim(),
@@ -161,6 +172,24 @@ export async function applyBrowserStateEnv(
 
   if (env.clearCookies) {
     await page.context().clearCookies();
+  }
+
+  if (env.clearCache) {
+    if (browserName === "chromium") {
+      try {
+        const client = await page.context().newCDPSession(page);
+        await client.send("Network.clearBrowserCache");
+        // Явный detach не нужен: это одноразовая команда (в отличие от
+        // UA/network-оверрайдов ниже, которые живут вместе с сессией) — сессию
+        // закроет сам Playwright при завершении контекста/страницы.
+      } catch {
+        // Страница/контекст уже недоступны — не роняем тест из-за неприоритетной настройки среды.
+      }
+    } else {
+      notes.push(
+        `QA_BROWSER_CLEAR_CACHE=1 задан, но очистка кэша через CDP доступна только в chromium (сейчас: ${browserName})`,
+      );
+    }
   }
 
   if (env.viewportInvalid) {
