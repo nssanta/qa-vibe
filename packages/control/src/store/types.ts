@@ -150,6 +150,13 @@ export interface RunDoc {
   sessionName?: string;
   /** Состояние браузера прогона (сброс кук/кэша, подмена ua/локали и т.п.). */
   browserState?: RunBrowserState;
+  /**
+   * Таймауты прогона (см. `OverrideConfig.timeouts`) — переопределяют
+   * process-level дефолты e2e (`QA_TIMEOUT_*`, см. packages/e2e/src/config.ts)
+   * для дочернего процесса ЭТОГО прогона (см. runner/leases.ts timeoutsEnv).
+   * Не задано ⇒ e2e берёт свои исторические дефолты (прежнее поведение).
+   */
+  timeouts?: OverrideConfig["timeouts"];
   /** Идентификатор раннера, взявшего прогон в работу (для параллельного раннера). */
   runnerId?: string;
   /** Момент захвата прогона раннером (аренда — для параллельного раннера). */
@@ -572,11 +579,15 @@ export interface ScenarioGroupDoc {
  * http/routes/scenarioGroups.ts). `platforms` — туда же (тоже per-run env,
  * см. `RunDoc.platforms`/QA_PLATFORMS).
  *
- * `timeouts` — ЗАГОТОВКА: сейчас НЕ прокидывается в исполнение (нет
- * per-run канала для QA_TIMEOUT_* — это process-level env самого e2e, см.
- * packages/e2e/src/config.ts) и НЕ участвует в группировке fan-out (иначе
- * различие в таймаутах без реального эффекта плодило бы лишние прогоны).
- * Сохраняется как часть конфига на будущее — см. TODO у runFanOut.
+ * `timeouts` переопределяет process-level `QA_TIMEOUT_*` e2e (см.
+ * packages/e2e/src/config.ts) для дочернего процесса, в который попал этот
+ * сценарий (прокидывается через `RunDoc.timeouts` → `runner/leases.ts`
+ * `timeoutsEnv`, см. код-ревью #32). Поскольку таймауты — process-level (один
+ * набор на ВЕСЬ дочерний процесс playwright), они УЧАСТВУЮТ в группировке
+ * fan-out (см. `EffectiveScenarioConfig`/`configKey` в
+ * http/routes/scenarioGroups.ts): сценарии с различающимся `timeouts`
+ * разносятся по разным прогонам, как и `env`/`accountId`/`role`/
+ * `sessionName`/`network`.
  */
 export interface OverrideConfig {
   env?: string;

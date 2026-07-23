@@ -26,6 +26,7 @@ import {
 import {
   activeProjectListFilter,
   activeProjectStamp,
+  isDuplicateKeyError,
 } from "../store/projects.js";
 import { lokiTargetFromEnv, queryLoki } from "../observability/loki.js";
 import { applyRunEvents, parseRunEvents } from "../runner/events.js";
@@ -1274,6 +1275,8 @@ export function apiRouter(deps: {
         confidence: result.confidence,
         likelyKnownIssue: result.likelyKnownIssue,
       };
+      let responseDoc: AiDiagnosisDoc = doc;
+      let cached = false;
       if (force) {
         await deps.store.aiDiagnoses.updateOne(
           { runSeq, testId },
@@ -1281,9 +1284,27 @@ export function apiRouter(deps: {
           { upsert: true },
         );
       } else {
-        await deps.store.aiDiagnoses.insertOne(doc);
+        try {
+          await deps.store.aiDiagnoses.insertOne(doc);
+        } catch (insertErr) {
+          // Гонка с параллельным диагнозом ТОГО ЖЕ (runSeq,testId) — авто-триггер
+          // (см. llm/autoDiagnose.ts, срабатывает на failed-прогонах) или другой
+          // ручной запрос успели вставить запись первыми: уникальный индекс
+          // (runSeq,testId) даёт E11000. Раньше это падало 500 пользователю
+          // (см. код-ревью FIX8) — теперь читаем уже вставленный документ
+          // конкурента и отдаём его как кэш, вместо повторной ошибки. Настоящие
+          // ошибки драйвера (НЕ duplicate key) по-прежнему не глотаем.
+          if (!isDuplicateKeyError(insertErr)) throw insertErr;
+          const winner = await deps.store.aiDiagnoses.findOne({
+            runSeq,
+            testId,
+          });
+          if (!winner) throw insertErr; // крайне маловероятно — пробрасываем
+          responseDoc = winner as AiDiagnosisDoc;
+          cached = true;
+        }
       }
-      res.json({ ...diagnosisDocToResponse(doc), cached: false });
+      res.json({ ...diagnosisDocToResponse(responseDoc), cached });
     } catch (err) {
       if (err instanceof LlmError) {
         res.status(422).json({ error: err.message });

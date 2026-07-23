@@ -63,8 +63,12 @@ export function newTargetId(): string {
  * Используется, чтобы отличить ОЖИДАЕМУЮ гонку на partial-unique индексе
  * `{isDefault:1}` (см. mongo.ts connect()) от прочих ошибок драйвера —
  * последние не глотаем (см. {@link ensureDefaultProject}).
+ *
+ * Экспортируется: тот же признак нужен и вне модуля проектов — см. код-ревью
+ * FIX8 (гонка `POST /ai/diagnose` на уникальном индексе `{runSeq,testId}`,
+ * `http/api.ts`), чтобы не дублировать одну и ту же проверку `code:11000`.
  */
-function isDuplicateKeyError(err: unknown): boolean {
+export function isDuplicateKeyError(err: unknown): boolean {
   return (
     typeof err === "object" &&
     err !== null &&

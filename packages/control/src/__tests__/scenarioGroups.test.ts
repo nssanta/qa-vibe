@@ -649,6 +649,87 @@ test("fan-out: override.env переопределяет env конкретно�
   }
 });
 
+test("fan-out: override.timeouts разносит сценарии по прогонам, timeouts доходит до enqueue (код-ревью #32)", async () => {
+  const { runner, calls } = fakeRunner();
+  const ctx = await setup({ runner });
+  try {
+    await req(`${ctx.url}/api/v1/qa/groups`, "POST", {
+      name: "timeout-split",
+      title: "Т",
+      scenarioIds: ["web.chat-send", "web.chat-guest.smoke"],
+    });
+    await req(`${ctx.url}/api/v1/qa/groups/timeout-split/overrides`, "PUT", {
+      overrides: {
+        "web.chat-send": { timeouts: { test: 180_000, chatReply: 90_000 } },
+      },
+    });
+    const res = await req(
+      `${ctx.url}/api/v1/qa/groups/timeout-split/run`,
+      "POST",
+      { env: "staging" },
+    );
+    assert.equal(res.status, 201);
+    const body = res.json as {
+      runs: Array<{
+        scenarios: string[];
+        config: { timeouts?: Record<string, number> };
+      }>;
+    };
+    // Различающийся timeouts ⇒ два прогона (процесс-уровневый env, см. leases.ts).
+    assert.equal(body.runs.length, 2);
+    assert.equal(calls.length, 2);
+
+    const withTimeouts = calls.find(
+      (c) => (c.scenarios as string[]).includes("web.chat-send"),
+    );
+    const withoutTimeouts = calls.find(
+      (c) => (c.scenarios as string[]).includes("web.chat-guest.smoke"),
+    );
+    assert.deepEqual(withTimeouts?.timeouts, {
+      test: 180_000,
+      chatReply: 90_000,
+    });
+    // Сценарий без override.timeouts — enqueue вызван БЕЗ поля timeouts вовсе
+    // (нет override ⇒ нет QA_TIMEOUT_* ⇒ прежнее поведение, см. leases.ts).
+    assert.equal("timeouts" in (withoutTimeouts ?? {}), false);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("fan-out: два сценария с ОДИНАКОВЫМ timeouts override — одна группа (не плодит лишние прогоны)", async () => {
+  const { runner, calls } = fakeRunner();
+  const ctx = await setup({ runner });
+  try {
+    await req(`${ctx.url}/api/v1/qa/groups`, "POST", {
+      name: "timeout-same",
+      title: "Т",
+      scenarioIds: ["web.chat-send", "web.chat-guest.smoke"],
+    });
+    await req(`${ctx.url}/api/v1/qa/groups/timeout-same/overrides`, "PUT", {
+      overrides: {
+        "web.chat-send": { timeouts: { test: 180_000 } },
+        "web.chat-guest.smoke": { timeouts: { test: 180_000 } },
+      },
+    });
+    const res = await req(
+      `${ctx.url}/api/v1/qa/groups/timeout-same/run`,
+      "POST",
+      { env: "staging" },
+    );
+    assert.equal(res.status, 201);
+    const body = res.json as { runs: Array<{ scenarios: string[] }> };
+    assert.equal(body.runs.length, 1);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(
+      [...(body.runs[0]?.scenarios ?? [])].sort(),
+      ["web.chat-guest.smoke", "web.chat-send"].sort(),
+    );
+  } finally {
+    await ctx.close();
+  }
+});
+
 test("fan-out: отсутствующий env в теле → 400", async () => {
   const { runner } = fakeRunner();
   const ctx = await setup({ runner });
@@ -702,4 +783,40 @@ test("buildFanOutPlan: группирует по env+accountId+role+sessionName+
   assert.ok(byKey.has("a,b"));
   assert.ok(byKey.has("c"));
   assert.ok(byKey.has("d"));
+});
+
+test("buildFanOutPlan: различающийся timeouts разносит сценарии по группам (процесс-уровневый env, см. код-ревью #32)", () => {
+  const plan = buildFanOutPlan(
+    ["a", "b", "c"],
+    { env: "staging" },
+    {
+      a: { timeouts: { test: 120_000 } },
+      b: { timeouts: { test: 120_000 } }, // тот же timeouts, что и у a ⇒ та же группа
+      c: { timeouts: { test: 60_000 } }, // другой timeouts ⇒ отдельная группа
+      // без override.timeouts вовсе была бы четвёртая группа — не участвует здесь
+    },
+  );
+  assert.equal(plan.length, 2);
+  const byKey = new Map(plan.map((g) => [g.scenarios.join(","), g]));
+  assert.ok(byKey.has("a,b"));
+  assert.ok(byKey.has("c"));
+});
+
+test("buildFanOutPlan: порядок ключей в объекте timeouts не влияет на группировку (каноническая сериализация)", () => {
+  const plan = buildFanOutPlan(
+    ["a", "b"],
+    { env: "staging" },
+    {
+      a: { timeouts: { test: 1000, action: 2000 } },
+      b: { timeouts: { action: 2000, test: 1000 } }, // те же значения, другой порядок ключей
+    },
+  );
+  assert.equal(plan.length, 1, "должна получиться одна группа, а не две");
+  assert.deepEqual([...plan[0]!.scenarios].sort(), ["a", "b"]);
+});
+
+test("buildFanOutPlan: без override.timeouts (только другие поля) — timeouts НЕ проставляется в конфиге группы", () => {
+  const plan = buildFanOutPlan(["a"], { env: "staging" }, { a: { accountId: "x" } });
+  assert.equal(plan.length, 1);
+  assert.equal(plan[0]?.config.timeouts, undefined);
 });

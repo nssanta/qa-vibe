@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import type { Store } from "../store/mongo.js";
 import type {
+  OverrideConfig,
   RunBrowserState,
   RunDoc,
   RunTestAttachment,
@@ -18,6 +19,7 @@ import {
   browserStateEnv,
   makeRunnerId,
   pickClaimable,
+  timeoutsEnv,
 } from "./leases.js";
 import { materializeSession } from "./sessionMaterialize.js";
 import { activeProjectStamp } from "../store/projects.js";
@@ -237,6 +239,8 @@ export class Runner {
     sessionName?: string;
     /** Состояние браузера прогона (сброс кук/кэша, подмена ua/локали и т.п.). */
     browserState?: RunBrowserState;
+    /** Таймауты прогона (см. RunDoc.timeouts / leases.ts timeoutsEnv). */
+    timeouts?: OverrideConfig["timeouts"];
   }): Promise<RunDoc> {
     const scenarios = input.scenarios?.filter((s) => s.trim() !== "");
     // Штамп активного проекта — единая точка для ВСЕХ путей создания прогона
@@ -260,6 +264,7 @@ export class Runner {
         ? { sessionName: input.sessionName }
         : {}),
       ...(input.browserState ? { browserState: input.browserState } : {}),
+      ...(input.timeouts ? { timeouts: input.timeouts } : {}),
       ...projectStamp,
     };
     const res = await this.store.runs.insertOne(doc);
@@ -658,10 +663,12 @@ export class Runner {
         stages = [collapseToLiveStage(stages)];
       }
 
-      // Общие для всех стадий env прогона: состояние браузера (QA_BROWSER_*) и
-      // путь к vault-сессии (QA_AUTH_STORAGE_STATE — для проекта web-auth).
+      // Общие для всех стадий env прогона: состояние браузера (QA_BROWSER_*),
+      // таймауты (QA_TIMEOUT_* — см. код-ревью #32) и путь к vault-сессии
+      // (QA_AUTH_STORAGE_STATE — для проекта web-auth).
       const runEnv: Record<string, string> = {
         ...browserStateEnv(claimed.browserState),
+        ...timeoutsEnv(claimed.timeouts),
         ...(session.authStoragePath
           ? { QA_AUTH_STORAGE_STATE: session.authStoragePath }
           : {}),

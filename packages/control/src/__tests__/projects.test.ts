@@ -123,13 +123,14 @@ function makeStore(): {
 async function startApi(
   store: Store,
   catalogPath = "/nonexistent/catalog.json",
+  runner: Runner = {} as unknown as Runner,
 ): Promise<{ url: string; close: () => Promise<void> }> {
   const app = express();
   app.use(
     "/api/v1/qa",
     apiRouter({
       store,
-      runner: {} as unknown as Runner,
+      runner,
       catalogPath,
       hitl: {} as unknown as HitlBroker,
       vault: {} as unknown as Vault,
@@ -791,6 +792,225 @@ test("scenario-groups (/groups): штампует активным проект�
 
     const list2 = await req(`${api.url}/api/v1/qa/groups`, "GET");
     assert.equal((list2.json.groups as unknown[]).length, 0);
+  } finally {
+    await api.close();
+  }
+});
+
+// ── scenario-groups: per-проектная изоляция (код-ревью FIX4) ────────────────
+// Раньше {name} был ГЛОБАЛЬНО уникальным индексом, а PUT/DELETE/overrides/run
+// искали набор по name БЕЗ скоупа проекта — два РАЗНЫХ проекта не могли
+// завести набор с одинаковым слагом (ложный 409), а PUT/DELETE рисковали
+// задеть одноимённый набор ЧУЖОГО проекта. Компаунд-уникальность
+// (name, projectId, см. mongo.ts) + скоуп резолва (см. scenarioGroups.ts) это
+// чинят — ниже проверяем оба направления.
+
+test("scenario-groups: одинаковый name в РАЗНЫХ проектах — оба создаются, БЕЗ ложного 409", async () => {
+  const { store } = makeStore();
+  const api = await startApi(store);
+  try {
+    const g1 = await req(`${api.url}/api/v1/qa/groups`, "POST", {
+      name: "smoke",
+      title: "Смоук (дефолт)",
+      scenarioIds: ["custom.a"],
+    });
+    assert.equal(g1.status, 201);
+
+    const createdProject = await req(`${api.url}/api/v1/qa/projects`, "POST", {
+      name: "Иное",
+    });
+    const projectId = (createdProject.json.project as { _id: string })._id;
+    await req(`${api.url}/api/v1/qa/projects/${projectId}/activate`, "POST");
+
+    // Тот же name, но теперь активен ДРУГОЙ проект — раньше был бы 409.
+    const g2 = await req(`${api.url}/api/v1/qa/groups`, "POST", {
+      name: "smoke",
+      title: "Смоук (иное)",
+      scenarioIds: ["custom.b"],
+    });
+    assert.equal(g2.status, 201);
+  } finally {
+    await api.close();
+  }
+});
+
+test("scenario-groups: PUT/DELETE резолвят набор ТОЛЬКО в активном проекте — одноимённый набор чужого проекта не задет", async () => {
+  const { store } = makeStore();
+  const api = await startApi(store);
+  try {
+    // Дефолтный проект (активен по умолчанию) — свой "smoke".
+    await req(`${api.url}/api/v1/qa/groups`, "POST", {
+      name: "smoke",
+      title: "Дефолт-версия",
+      scenarioIds: ["custom.a"],
+    });
+
+    // Другой проект — тоже "smoke", другое содержимое.
+    const createdProject = await req(`${api.url}/api/v1/qa/projects`, "POST", {
+      name: "Иное",
+    });
+    const projectId = (createdProject.json.project as { _id: string })._id;
+    await req(`${api.url}/api/v1/qa/projects/${projectId}/activate`, "POST");
+    await req(`${api.url}/api/v1/qa/groups`, "POST", {
+      name: "smoke",
+      title: "Иное-версия",
+      scenarioIds: ["custom.b", "custom.c"],
+    });
+
+    // Возвращаемся на дефолтный проект и правим "smoke" ТАМ.
+    const projList = await req(`${api.url}/api/v1/qa/projects`, "GET");
+    const def = (
+      projList.json.projects as { _id: string; isDefault?: boolean }[]
+    ).find((p) => p.isDefault)!;
+    await req(`${api.url}/api/v1/qa/projects/${def._id}/activate`, "POST");
+
+    const upd = await req(`${api.url}/api/v1/qa/groups/smoke`, "PUT", {
+      title: "Дефолт-переименовано",
+      scenarioIds: ["custom.a"],
+    });
+    assert.equal(upd.status, 200);
+    assert.equal(
+      (upd.json.group as { title: string }).title,
+      "Дефолт-переименовано",
+    );
+
+    // Набор "Иное" проекта НЕ должен был измениться.
+    await req(`${api.url}/api/v1/qa/projects/${projectId}/activate`, "POST");
+    const otherList = await req(`${api.url}/api/v1/qa/groups`, "GET");
+    const otherGroups = otherList.json.groups as { title: string }[];
+    assert.equal(otherGroups.length, 1);
+    assert.equal(otherGroups[0]?.title, "Иное-версия");
+
+    // Удаляем "smoke" под ДЕФОЛТНЫМ проектом — версия "Иное" не должна пострадать.
+    await req(`${api.url}/api/v1/qa/projects/${def._id}/activate`, "POST");
+    const del = await req(`${api.url}/api/v1/qa/groups/smoke`, "DELETE");
+    assert.equal(del.status, 200);
+    const defList = await req(`${api.url}/api/v1/qa/groups`, "GET");
+    assert.equal((defList.json.groups as unknown[]).length, 0);
+
+    await req(`${api.url}/api/v1/qa/projects/${projectId}/activate`, "POST");
+    const otherListAfter = await req(`${api.url}/api/v1/qa/groups`, "GET");
+    assert.equal(
+      (otherListAfter.json.groups as unknown[]).length,
+      1,
+      "набор чужого проекта НЕ должен был удалиться",
+    );
+  } finally {
+    await api.close();
+  }
+});
+
+test("scenario-groups: PUT/DELETE/overrides НЕСУЩЕСТВУЮЩЕГО в активном проекте набора (но существующего в другом) → 404, не чужой набор", async () => {
+  const { store } = makeStore();
+  const api = await startApi(store);
+  try {
+    // Набор "smoke" заводим ТОЛЬКО в другом (не дефолтном) проекте.
+    const createdProject = await req(`${api.url}/api/v1/qa/projects`, "POST", {
+      name: "Иное",
+    });
+    const projectId = (createdProject.json.project as { _id: string })._id;
+    await req(`${api.url}/api/v1/qa/projects/${projectId}/activate`, "POST");
+    await req(`${api.url}/api/v1/qa/groups`, "POST", {
+      name: "smoke",
+      title: "Иное-версия",
+      scenarioIds: ["custom.a"],
+    });
+
+    // Переключаемся на ДЕФОЛТНЫЙ проект — там "smoke" нет вовсе.
+    const projList = await req(`${api.url}/api/v1/qa/projects`, "GET");
+    const def = (
+      projList.json.projects as { _id: string; isDefault?: boolean }[]
+    ).find((p) => p.isDefault)!;
+    await req(`${api.url}/api/v1/qa/projects/${def._id}/activate`, "POST");
+
+    const upd = await req(`${api.url}/api/v1/qa/groups/smoke`, "PUT", {
+      title: "X",
+      scenarioIds: ["custom.a"],
+    });
+    assert.equal(upd.status, 404);
+    const del = await req(`${api.url}/api/v1/qa/groups/smoke`, "DELETE");
+    assert.equal(del.status, 404);
+    const ov = await req(`${api.url}/api/v1/qa/groups/smoke/overrides`, "PUT", {
+      overrides: {},
+    });
+    assert.equal(ov.status, 404);
+
+    // Набор "Иное" проекта пережил все попытки резолва по имени из дефолтного.
+    await req(`${api.url}/api/v1/qa/projects/${projectId}/activate`, "POST");
+    const otherList = await req(`${api.url}/api/v1/qa/groups`, "GET");
+    assert.equal((otherList.json.groups as unknown[]).length, 1);
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /groups/:name/run: резолвит набор ИМЕННО активного проекта — 404 для одноимённого набора чужого проекта, 201 с верным набором сценариев для своего", async () => {
+  const { store } = makeStore();
+  const calls: Array<Record<string, unknown>> = [];
+  let seq = 0;
+  const runner: Pick<Runner, "enqueue"> = {
+    async enqueue(input: Record<string, unknown>) {
+      seq += 1;
+      calls.push(input);
+      return {
+        seq,
+        suite: "",
+        env: input.env as string,
+        platforms: (input.platforms as string) ?? "",
+        trigger: input.trigger,
+        status: "queued",
+        createdAt: new Date(),
+      } as unknown as Awaited<ReturnType<Runner["enqueue"]>>;
+    },
+  };
+  const api = await startApi(
+    store,
+    "/nonexistent/catalog.json",
+    runner as Runner,
+  );
+  try {
+    // Дефолтный проект: "smoke" из ОДНОГО сценария.
+    await req(`${api.url}/api/v1/qa/groups`, "POST", {
+      name: "smoke",
+      title: "Дефолт-версия",
+      scenarioIds: ["custom.a"],
+    });
+
+    // Другой проект: "smoke" из ДВУХ сценариев.
+    const createdProject = await req(`${api.url}/api/v1/qa/projects`, "POST", {
+      name: "Иное",
+    });
+    const projectId = (createdProject.json.project as { _id: string })._id;
+    await req(`${api.url}/api/v1/qa/projects/${projectId}/activate`, "POST");
+    await req(`${api.url}/api/v1/qa/groups`, "POST", {
+      name: "smoke",
+      title: "Иное-версия",
+      scenarioIds: ["custom.b", "custom.c"],
+    });
+
+    // Запуск под активным ("Иное") — должен взять ИМЕННО его 2 сценария.
+    const run = await req(`${api.url}/api/v1/qa/groups/smoke/run`, "POST", {
+      env: "staging",
+    });
+    assert.equal(run.status, 201);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(
+      [...(calls[0]?.scenarios as string[])].sort(),
+      ["custom.b", "custom.c"],
+    );
+
+    // Переключаемся на ДЕФОЛТНЫЙ — запуск того же имени берёт ЕГО набор (1 сценарий).
+    const projList = await req(`${api.url}/api/v1/qa/projects`, "GET");
+    const def = (
+      projList.json.projects as { _id: string; isDefault?: boolean }[]
+    ).find((p) => p.isDefault)!;
+    await req(`${api.url}/api/v1/qa/projects/${def._id}/activate`, "POST");
+    const run2 = await req(`${api.url}/api/v1/qa/groups/smoke/run`, "POST", {
+      env: "staging",
+    });
+    assert.equal(run2.status, 201);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1]?.scenarios, ["custom.a"]);
   } finally {
     await api.close();
   }

@@ -23,7 +23,7 @@ import type { Vault } from "../vault/vault.js";
 import { LiveHub } from "../live/hub.js";
 import type { Store } from "../store/mongo.js";
 import type { RunDoc, RunTestResult } from "../store/types.js";
-import { FakeCollection } from "./fakeMongo.js";
+import { FakeCollection, type Doc } from "./fakeMongo.js";
 
 /** Fake LLM-клиент: возвращает заранее заданные ответы по очереди. */
 function fakeLlm(replies: string[]): LlmClient & { calls: LlmCompleteOpts[] } {
@@ -537,6 +537,34 @@ async function postJson(
   return { status: res.status, json: (await res.json()) as Record<string, unknown> };
 }
 
+/**
+ * FakeCollection, чей ПЕРВЫЙ `insertOne` бросает duplicate key (код 11000) —
+ * симулирует гонку ручного `POST /ai/diagnose` с параллельным диагнозом того
+ * же `(runSeq,testId)` (авто-триггер или другой ручной запрос, см. код-ревью
+ * FIX8). «Победитель» гонки кладётся в `docs` НАПРЯМУЮ (как будто уже вставлен
+ * конкурентом) до броска ошибки — детерминированная модель, без завязки на
+ * тайминг (по образцу `ConflictingFirstInsertCollection` в projects.test.ts).
+ */
+class DuplicateKeyOnceCollection extends FakeCollection {
+  private triggered = false;
+  constructor(private readonly winnerDoc: Doc) {
+    super();
+  }
+  async insertOne(doc: Doc): Promise<{ insertedId: ObjectId }> {
+    if (!this.triggered) {
+      this.triggered = true;
+      this.docs.push({ ...this.winnerDoc, _id: new ObjectId() });
+      throw Object.assign(
+        new Error(
+          "E11000 duplicate key error collection: qa_db.ai_diagnoses index: runSeq_1_testId_1 dup key",
+        ),
+        { code: 11000 },
+      );
+    }
+    return super.insertOne(doc);
+  }
+}
+
 /** Store с одним failed-прогоном (seq=20, тест "Тест A::web-guest"). */
 function makeHttpStore(): {
   store: Store;
@@ -673,6 +701,63 @@ test("POST /ai/diagnose?force=1: перезаписывает кэш (не ду�
       String(aiDiagnoses.docs[0]?.diagnosis).includes("новая причина"),
       true,
     );
+  } finally {
+    await api.close();
+  }
+});
+
+test("POST /ai/diagnose (без force): гонка на insertOne (E11000) → НЕ 500, отдаёт диагноз конкурента, cached:true, без дубля", async () => {
+  const runs = new FakeCollection();
+  runs.docs.push({
+    _id: new ObjectId(),
+    ...makeRun({
+      seq: 30,
+      perTest: [
+        {
+          title: "Тест A",
+          project: "web-guest",
+          status: "failed",
+          durationMs: 10,
+          error: "boom",
+        },
+      ],
+    }),
+  });
+  const winnerDoc: Doc = {
+    runSeq: 30,
+    testId: "Тест A::web-guest",
+    diagnosis: "диагноз конкурента (успел раньше)",
+    model: "fake-model",
+    createdAt: new Date(),
+    cause: "гонка авто-триггера",
+    confidence: "medium",
+  };
+  const aiDiagnoses = new DuplicateKeyOnceCollection(winnerDoc);
+  const store = {
+    runs,
+    aiDiagnoses,
+    runEvents: new FakeCollection(),
+    knownIssues: new FakeCollection(),
+  } as unknown as Store;
+  const llm = fakeLlm([
+    JSON.stringify({
+      cause: "наша причина (проиграла гонку)",
+      failedStep: "",
+      suggestion: "s",
+      confidence: "low",
+      likelyKnownIssue: false,
+    }),
+  ]);
+  const api = await startApi(store, llm);
+  try {
+    const res = await postJson(`${api.url}/api/v1/qa/ai/diagnose`, {
+      runSeq: 30,
+      testId: "Тест A::web-guest",
+    });
+    assert.equal(res.status, 200); // раньше падало 500 на E11000
+    assert.equal(res.json.cached, true);
+    assert.equal(res.json.cause, "гонка авто-триггера");
+    assert.equal(aiDiagnoses.docs.length, 1, "не задублировали документ");
   } finally {
     await api.close();
   }

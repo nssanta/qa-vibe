@@ -107,6 +107,25 @@ test("buildGatewayCookieHeader: шлёт ВСЕ домен-куки шлюза, 
   );
 });
 
+test("buildGatewayCookieHeader: host-only кука веб-хоста (chat.*) включается в пробинг api.* (код-ревью FIX6)", () => {
+  const target = {
+    apiUrl: "https://api.maracuya.dev/gateway/api/v1",
+    webUrl: "https://chat.maracuya.dev",
+  };
+  const state = JSON.stringify({
+    // Host-only кука: домен = ТОЧНЫЙ хост, на котором её поставили (chat.*),
+    // без ведущей точки — раньше отбрасывалась при отборе только по api-хосту.
+    cookies: [
+      { name: "maracuya_chat_session", value: "abc", domain: "chat.maracuya.dev" },
+    ],
+    origins: [],
+  });
+  assert.equal(
+    buildGatewayCookieHeader(state, target),
+    "maracuya_chat_session=abc",
+  );
+});
+
 test("buildGatewayCookieHeader: нет подходящих кук / битый JSON → null", () => {
   const target = {
     apiUrl: "https://api.maracuya.dev/gateway/api/v1",

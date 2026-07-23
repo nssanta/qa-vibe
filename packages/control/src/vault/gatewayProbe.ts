@@ -15,23 +15,46 @@ interface StoredCookie {
   domain?: string;
 }
 
-/** Хост API-шлюза из target.apiUrl — для доменного отбора кук. */
-function gatewayHost(target: GatewayTarget): string {
+/** Хост из URL (пустая строка при невалидном URL). */
+function hostOf(url: string): string {
   try {
-    return new URL(target.apiUrl).hostname;
+    return new URL(url).hostname;
   } catch {
     return "";
   }
 }
 
 /**
- * Отправлять ли куку на хост шлюза: как в браузере — если домен куки не задан
- * (тестовые/безымянные — включаем) или является суффиксом хоста запроса.
+ * «Семья» хостов стенда для доменного отбора кук пробинга (см. код-ревью
+ * FIX6): и API-хост (`api.*`, куда реально идёт запрос), и веб-хост (`chat.*`,
+ * где сессия обычно и ставится браузером). Сессионная кука нередко приходит
+ * host-only (домен в storageState = точный хост `chat.*`, без ведущей точки)
+ * — при отборе кук ТОЛЬКО по api-хосту такая кука отбрасывалась бы как
+ * «чужой домен» и пробинг ложно отдавал бы «сессия невалидна» (реальный
+ * баг). Здесь — не буквальное повторение cross-origin правил браузера (это
+ * серверная имитация «жива ли сессия платформы», см. докстринг
+ * {@link buildGatewayCookieHeader}), а сознательно ОБЕ точки одного стенда —
+ * не «слать всем кукам всё».
  */
-function cookieMatchesHost(host: string, cookieDomain: string | undefined): boolean {
+function gatewayHostFamily(target: GatewayTarget): string[] {
+  return [...new Set([hostOf(target.apiUrl), hostOf(target.webUrl)])].filter(
+    Boolean,
+  );
+}
+
+/**
+ * Отправлять ли куку на хост(ы) шлюза: как в браузере — если домен куки не
+ * задан (тестовые/безымянные — включаем) или является суффиксом ЛЮБОГО хоста
+ * семьи (см. {@link gatewayHostFamily}), либо совпадает с ним точно (host-only
+ * кука конкретного хоста семьи).
+ */
+function cookieMatchesHost(
+  hosts: readonly string[],
+  cookieDomain: string | undefined,
+): boolean {
   if (cookieDomain === undefined || cookieDomain === "") return true;
   const d = cookieDomain.replace(/^\./, "");
-  return host === d || host.endsWith(`.${d}`);
+  return hosts.some((host) => host === d || host.endsWith(`.${d}`));
 }
 
 /**
@@ -59,7 +82,7 @@ export function buildGatewayCookieHeader(
   } catch {
     return null;
   }
-  const host = gatewayHost(target);
+  const hosts = gatewayHostFamily(target);
   const parts = cookies
     .filter(
       (c) =>
@@ -67,7 +90,7 @@ export function buildGatewayCookieHeader(
         c.name !== "" &&
         typeof c.value === "string",
     )
-    .filter((c) => cookieMatchesHost(host, c.domain))
+    .filter((c) => cookieMatchesHost(hosts, c.domain))
     .map((c) => `${c.name}=${c.value}`);
   return parts.length > 0 ? parts.join("; ") : null;
 }
