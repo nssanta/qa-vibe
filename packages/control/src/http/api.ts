@@ -39,6 +39,8 @@ import type { LlmClient } from "../llm/client.js";
 import { LlmError } from "../llm/client.js";
 import { DraftError, draftScenario, editScenario } from "../llm/draft.js";
 import { diagnoseTest } from "../llm/diagnose.js";
+import type { WebFetchClient } from "../llm/webFetch.js";
+import { UNCONFIGURED_WEB_FETCH } from "../llm/webFetch.js";
 import { schedulesRouter } from "./routes/schedules.js";
 import { webhooksRouter } from "./routes/webhooks.js";
 import { accountsRouter } from "./routes/accounts.js";
@@ -47,6 +49,7 @@ import { catalogGroupsRouter } from "./routes/catalogGroups.js";
 import { scenarioGroupsRouter } from "./routes/scenarioGroups.js";
 import { visualRouter } from "./routes/visual.js";
 import { scenarioTemplatesRouter } from "./routes/scenarioTemplates.js";
+import { aiAgentRouter } from "./routes/aiAgent.js";
 import type { ScheduleManager } from "../schedules/manager.js";
 
 /** Допустимые виды HITL-запросов (валидация тела POST /hitl). */
@@ -109,6 +112,10 @@ export function apiRouter(deps: {
   live: LiveHub;
   /** LLM-клиент для ai/* ручек (undefined = LLM-фичи выключены → 503). */
   llm?: LlmClient;
+  /** «Зрение» ИИ-агента сборки сценариев (web-search-engine); undefined = тул web_fetch недоступен. */
+  webFetch?: WebFetchClient;
+  /** Таймаут поллинга dry_run-прогона ИИ-агента, мс (см. config.ts). */
+  agentDryRunTimeoutMs?: number;
   /** Менеджер cron-расписаний (для перерегистрации при CRUD /schedules). */
   scheduleManager?: ScheduleManager;
   /** Реализация fetch для серверного пробинга сессии (тесты — стаб; default — глобальный fetch). */
@@ -1250,6 +1257,18 @@ export function apiRouter(deps: {
   );
   r.use(visualRouter({ store: deps.store }));
   r.use(scenarioTemplatesRouter({ store: deps.store }));
+  r.use(
+    aiAgentRouter({
+      store: deps.store,
+      catalogPath: deps.catalogPath,
+      runner: deps.runner,
+      webFetch: deps.webFetch ?? UNCONFIGURED_WEB_FETCH,
+      ...(deps.llm ? { llm: deps.llm } : {}),
+      ...(deps.agentDryRunTimeoutMs
+        ? { dryRunTimeoutMs: deps.agentDryRunTimeoutMs }
+        : {}),
+    }),
+  );
 
   return r;
 }

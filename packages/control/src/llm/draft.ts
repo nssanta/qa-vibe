@@ -21,8 +21,14 @@ export interface DraftResult {
 /** Ошибка генерации черновика (невалидный ответ LLM после ретрая). */
 export class DraftError extends Error {}
 
-/** Строит текстовое описание белого списка шагов для промпта. */
-function stepsReference(): string {
+/**
+ * Строит текстовое описание белого списка шагов для промпта.
+ *
+ * Экспортирована — переиспользуется агентным tool-loop'ом (`agentLoop.ts`) и
+ * для системного промпта, и для ответа тула `inspect{kind:"steps"}`, чтобы не
+ * дублировать список шаблонов.
+ */
+export function stepsReference(): string {
   return STEP_TEMPLATES.map((tpl) => {
     const params =
       tpl.params.length === 0
@@ -109,8 +115,13 @@ function extractNotATest(text: string): string | null {
   return null;
 }
 
-/** Компактно форматирует ошибки zod для ретрай-подсказки. */
-function formatIssues(err: import("zod").ZodError): string {
+/**
+ * Компактно форматирует ошибки zod для ретрай-подсказки.
+ *
+ * Экспортирована — переиспользуется агентным tool-loop'ом (`agentLoop.ts`)
+ * для того же формата диагностики (невалидные шаги в `dry_run`/`done`).
+ */
+export function formatIssues(err: import("zod").ZodError): string {
   return err.issues
     .map((i) => `${i.path.join(".") || "(корень)"}: ${i.message}`)
     .join("; ");

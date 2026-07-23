@@ -490,6 +490,58 @@ export interface ScenarioGroupDoc {
   updatedAt: Date;
 }
 
+// ── ИИ-агент сборки автотест-сценариев (ручной tool-loop) ──────────────────────
+
+/** Статус сессии ИИ-агента. */
+export type AiAgentSessionStatus = "running" | "done" | "stopped" | "error";
+
+/**
+ * Сессия ИИ-агента сборки сценария (qa_db.ai_agent_sessions). Заводится сразу
+ * при `POST /ai/agent` (status:"running"), исполнение идёт асинхронно —
+ * прогресс наполняет {@link AiAgentEventDoc}, сюда пишется только финал.
+ */
+export interface AiAgentSessionDoc {
+  _id?: ObjectId;
+  /** Стабильный id сессии (случайный, для URL/поллинга панелью). */
+  sessionId: string;
+  status: AiAgentSessionStatus;
+  /** Исходное описание намерения на русском (если задано). */
+  description?: string;
+  /** Целевая страница, с которой стоит начать (если задана). */
+  url?: string;
+  /** Окружение, в котором агент гоняет dry_run-прогоны. */
+  env: string;
+  pro: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+  finishedAt?: Date;
+  /** Итоговые шаги (только при status:"done"). */
+  steps?: Step[];
+  /** Итоговое резюме на русском (только при status:"done"). */
+  summary?: string;
+  /** Причина остановки цикла (см. `AgentStopReason` в llm/agentLoop.ts). */
+  stopReason?: string;
+  /** Пояснение к причине остановки (диагностика для человека). */
+  detail?: string;
+  /** Текст фатальной ошибки (status:"error", неожиданное исключение цикла). */
+  errorMessage?: string;
+}
+
+/**
+ * Одно событие живого лога сессии ИИ-агента (qa_db.ai_agent_events) — по
+ * образцу {@link RunEventLogDoc}. `seq` — монотонный номер события В РАМКАХ
+ * сессии (не глобальный), проставляется циклом при записи.
+ */
+export interface AiAgentEventDoc {
+  _id?: ObjectId;
+  sessionId: string;
+  seq: number;
+  ts: Date;
+  /** Тип события (см. `AgentEvent["type"]` в llm/agentLoop.ts). */
+  type: string;
+  payload: Record<string, unknown>;
+}
+
 // ── Атомарные счётчики ─────────────────────────────────────────────────────────
 
 /**

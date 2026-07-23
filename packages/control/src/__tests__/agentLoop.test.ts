@@ -1,0 +1,349 @@
+/**
+ * Юнит-тесты ручного tool-loop ИИ-агента сборки сценариев (`llm/agentLoop.ts`):
+ * полный успешный проход (web_fetch → inspect → dry_run → done) со СТАБ-LLM,
+ * отказ dry_run на невалидных шагах (прогон не стартует), анти-зацикливание,
+ * лимит итераций, ретрай на невалидный JSON-ответ.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { RunDoc } from "../store/types.js";
+import type { Store } from "../store/mongo.js";
+import type { LlmClient, LlmCompleteOpts } from "../llm/client.js";
+import type { WebFetchClient, WebFetchResult } from "../llm/webFetch.js";
+import {
+  runAgentSession,
+  type AgentEvent,
+  type AgentLoopDeps,
+} from "../llm/agentLoop.js";
+import { FakeCollection } from "./fakeMongo.js";
+
+/** Fake LLM: отдаёт заранее заданные ответы по очереди (в порядке вызовов). */
+function fakeLlm(replies: string[]): LlmClient & { calls: LlmCompleteOpts[] } {
+  const calls: LlmCompleteOpts[] = [];
+  let i = 0;
+  return {
+    calls,
+    async complete(opts: LlmCompleteOpts): Promise<string> {
+      calls.push(opts);
+      if (i >= replies.length) {
+        throw new Error(`fakeLlm: запрошен ответ #${i}, но их только ${replies.length}`);
+      }
+      return replies[i++]!;
+    },
+    modelName(): string {
+      return "fake-model";
+    },
+  };
+}
+
+/** Fake web_fetch: всегда сконфигурирован, отдаёт заданный markdown. */
+function fakeWebFetch(result: WebFetchResult = { markdown: "# Chat\n<textarea placeholder=\"Помаракуем?\">" }): WebFetchClient & { calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    isConfigured: () => true,
+    async fetchPage(url: string): Promise<WebFetchResult> {
+      calls.push(url);
+      return result;
+    },
+  };
+}
+
+/** Стор поверх in-memory коллекций (customScenarios/runs/runEvents). */
+function makeStore(): {
+  store: Store;
+  customScenarios: FakeCollection;
+  runs: FakeCollection;
+  runEvents: FakeCollection;
+} {
+  const customScenarios = new FakeCollection();
+  const runs = new FakeCollection();
+  const runEvents = new FakeCollection();
+  const store = { customScenarios, runs, runEvents } as unknown as Store;
+  return { store, customScenarios, runs, runEvents };
+}
+
+/**
+ * Fake-раннер: enqueue сразу пишет RunDoc в store.runs готовым терминальным
+ * статусом (status по умолчанию "passed") — dry_run не ждёт реальный поллинг
+ * в тестах.
+ */
+function makeFakeRunner(
+  runs: FakeCollection,
+  opts: { status?: RunDoc["status"]; perTest?: RunDoc["perTest"]; errorMessage?: string } = {},
+): { enqueue(input: { env: string; scenarios: string[]; trigger: { type: "api"; actor?: string } }): Promise<RunDoc> } {
+  let seq = 0;
+  return {
+    async enqueue(input): Promise<RunDoc> {
+      seq += 1;
+      const doc: RunDoc = {
+        seq,
+        suite: "",
+        env: input.env,
+        scenarios: input.scenarios,
+        platforms: "",
+        trigger: input.trigger,
+        status: opts.status ?? "passed",
+        createdAt: new Date(),
+        perTest: opts.perTest ?? [],
+        ...(opts.errorMessage ? { errorMessage: opts.errorMessage } : {}),
+      };
+      await runs.insertOne(doc as unknown as Record<string, unknown>);
+      return doc;
+    },
+  };
+}
+
+function collectEvents(): { events: AgentEvent[]; onEvent: (e: AgentEvent) => void } {
+  const events: AgentEvent[] = [];
+  return { events, onEvent: (e) => void events.push(e) };
+}
+
+const VALID_STEPS = [
+  { type: "open_page", path: "/chat" },
+  { type: "chat_ask", message: "2+2?" },
+  { type: "chat_expect_reply", minLength: 1 },
+];
+
+// ── (a) Полный успешный проход: web_fetch → inspect → dry_run → done ───────
+
+test("runAgentSession: полный проход исполняет тулы, валидирует шаги, эмитит события, возвращает done", async () => {
+  const { store, customScenarios, runs } = makeStore();
+  const webFetch = fakeWebFetch();
+  const llm = fakeLlm([
+    JSON.stringify({
+      thought: "сначала посмотрю на страницу",
+      tool: "web_fetch",
+      args: { url: "https://target.example/chat" },
+    }),
+    JSON.stringify({
+      thought: "проверю белый список шагов",
+      tool: "inspect",
+      args: { kind: "steps" },
+    }),
+    JSON.stringify({
+      thought: "прогоню черновик",
+      tool: "dry_run",
+      args: { steps: VALID_STEPS },
+    }),
+    JSON.stringify({
+      thought: "всё прошло, финал",
+      done: { steps: VALID_STEPS, summary: "Проверка ответа бота на 2+2" },
+    }),
+  ]);
+  const runner = makeFakeRunner(runs);
+  const { events, onEvent } = collectEvents();
+
+  const deps: AgentLoopDeps = {
+    llm,
+    webFetch,
+    store,
+    catalogPath: "/nonexistent/catalog.json",
+    runner,
+    dryRunPollMs: 5,
+  };
+  const result = await runAgentSession(deps, { description: "проверить ответ бота на 2+2" }, onEvent);
+
+  assert.equal(result.stopReason, "done");
+  assert.equal(result.steps?.length, 3);
+  assert.equal(result.summary, "Проверка ответа бота на 2+2");
+
+  // Тулы реально исполнились: web_fetch дошёл до fake-клиента, dry_run создал
+  // custom-сценарий и поставил прогон в очередь.
+  assert.deepEqual(webFetch.calls, ["https://target.example/chat"]);
+  assert.equal(customScenarios.docs.length, 1);
+  assert.match(String(customScenarios.docs[0]?.id), /^custom\.ai-agent-/);
+  assert.equal(runs.docs.length, 1);
+
+  // События покрывают весь ход: thought → tool_call/tool_result по каждому
+  // тулу → done.
+  const types = events.map((e) => e.type);
+  assert.deepEqual(types, [
+    "thought", "tool_call", "tool_result",
+    "thought", "tool_call", "tool_result",
+    "thought", "tool_call", "tool_result",
+    "thought", "done",
+  ]);
+  const toolCalls = events.filter((e) => e.type === "tool_call") as Extract<AgentEvent, { type: "tool_call" }>[];
+  assert.deepEqual(toolCalls.map((e) => e.tool), ["web_fetch", "inspect", "dry_run"]);
+  const doneEvent = events.find((e) => e.type === "done") as Extract<AgentEvent, { type: "done" }>;
+  assert.equal(doneEvent.steps.length, 3);
+});
+
+// ── (b) dry_run с невалидными шагами → zod-ошибка модели, прогон НЕ стартует ─
+
+test("runAgentSession: dry_run с невалидными шагами возвращает zod-ошибку и НЕ запускает прогон", async () => {
+  const { store, customScenarios, runs } = makeStore();
+  const webFetch = fakeWebFetch();
+  const llm = fakeLlm([
+    JSON.stringify({
+      tool: "dry_run",
+      args: { steps: [{ type: "not_a_real_step" }] },
+    }),
+    JSON.stringify({
+      done: { steps: VALID_STEPS, summary: "ок, поправил" },
+    }),
+  ]);
+  const runner = makeFakeRunner(runs);
+  const { events, onEvent } = collectEvents();
+
+  const deps: AgentLoopDeps = {
+    llm,
+    webFetch,
+    store,
+    catalogPath: "/nonexistent/catalog.json",
+    runner,
+  };
+  const result = await runAgentSession(deps, { description: "что-нибудь" }, onEvent);
+
+  // Ни сценарий, ни прогон не созданы — невалидные шаги отклонены ДО записи.
+  assert.equal(customScenarios.docs.length, 0);
+  assert.equal(runs.docs.length, 0);
+  assert.equal(result.stopReason, "done"); // модель поправилась и завершила сессию
+
+  const toolResult = events.find((e) => e.type === "tool_result") as Extract<
+    AgentEvent,
+    { type: "tool_result" }
+  >;
+  assert.match(toolResult.result, /невалидны/);
+  assert.match(toolResult.result, /НЕ запущен/);
+});
+
+// ── (c) Анти-зацикливание: идентичный tool+args 2 раза подряд → stopReason "loop" ─
+
+test("runAgentSession: повтор идентичного tool+args подряд → stopReason loop", async () => {
+  const { store, runs } = makeStore();
+  const webFetch = fakeWebFetch();
+  const repeated = JSON.stringify({ tool: "inspect", args: { kind: "steps" } });
+  const llm = fakeLlm([repeated, repeated]);
+  const runner = makeFakeRunner(runs);
+  const { events, onEvent } = collectEvents();
+
+  const deps: AgentLoopDeps = {
+    llm,
+    webFetch,
+    store,
+    catalogPath: "/nonexistent/catalog.json",
+    runner,
+  };
+  const result = await runAgentSession(deps, { description: "что-нибудь" }, onEvent);
+
+  assert.equal(result.stopReason, "loop");
+  // Ровно 2 обращения к LLM — цикл остановился, не дав третьего хода.
+  assert.equal(llm.calls.length, 2);
+  const stopped = events.find((e) => e.type === "stopped") as Extract<
+    AgentEvent,
+    { type: "stopped" }
+  >;
+  assert.equal(stopped.reason, "loop");
+});
+
+// ── (d) Лимит итераций ──────────────────────────────────────────────────────
+
+test("runAgentSession: достижение лимита итераций → stopReason max_iterations", async () => {
+  const { store, runs } = makeStore();
+  const webFetch = fakeWebFetch();
+  const llm = fakeLlm([
+    JSON.stringify({ tool: "inspect", args: { kind: "steps" } }),
+    JSON.stringify({ tool: "inspect", args: { kind: "selectors" } }),
+  ]);
+  const runner = makeFakeRunner(runs);
+  const { events, onEvent } = collectEvents();
+
+  const deps: AgentLoopDeps = {
+    llm,
+    webFetch,
+    store,
+    catalogPath: "/nonexistent/catalog.json",
+    runner,
+    maxIterations: 2,
+  };
+  const result = await runAgentSession(deps, { description: "что-нибудь" }, onEvent);
+
+  assert.equal(result.stopReason, "max_iterations");
+  assert.equal(llm.calls.length, 2);
+  const stopped = events.find((e) => e.type === "stopped") as Extract<
+    AgentEvent,
+    { type: "stopped" }
+  >;
+  assert.match(stopped.detail ?? "", /лимит итераций/);
+});
+
+// ── Ретрай на невалидный JSON-ответ (как draft.ts) ──────────────────────────
+
+test("runAgentSession: невалидный JSON на ходу → один ретрай, затем успешный done", async () => {
+  const { store, runs } = makeStore();
+  const webFetch = fakeWebFetch();
+  const llm = fakeLlm([
+    "это не JSON вообще",
+    JSON.stringify({ done: { steps: VALID_STEPS, summary: "восстановились" } }),
+  ]);
+  const runner = makeFakeRunner(runs);
+  const { events, onEvent } = collectEvents();
+
+  const deps: AgentLoopDeps = {
+    llm,
+    webFetch,
+    store,
+    catalogPath: "/nonexistent/catalog.json",
+    runner,
+  };
+  const result = await runAgentSession(deps, { description: "что-нибудь" }, onEvent);
+
+  assert.equal(result.stopReason, "done");
+  assert.equal(llm.calls.length, 2);
+  assert.ok(events.some((e) => e.type === "retry"));
+});
+
+test("runAgentSession: невалидный JSON дважды подряд → stopReason invalid_response", async () => {
+  const { store, runs } = makeStore();
+  const webFetch = fakeWebFetch();
+  const llm = fakeLlm(["мусор", "снова мусор"]);
+  const runner = makeFakeRunner(runs);
+  const { onEvent } = collectEvents();
+
+  const deps: AgentLoopDeps = {
+    llm,
+    webFetch,
+    store,
+    catalogPath: "/nonexistent/catalog.json",
+    runner,
+  };
+  const result = await runAgentSession(deps, { description: "что-нибудь" }, onEvent);
+
+  assert.equal(result.stopReason, "invalid_response");
+  assert.equal(llm.calls.length, 2);
+});
+
+// ── web_fetch недоступен ────────────────────────────────────────────────────
+
+test("runAgentSession: web_fetch не сконфигурирован → тексту модели понятное сообщение, сессия продолжается", async () => {
+  const { store, runs } = makeStore();
+  const webFetch: WebFetchClient = {
+    isConfigured: () => false,
+    fetchPage: async () => ({ error: "не должен вызываться" }),
+  };
+  const llm = fakeLlm([
+    JSON.stringify({ tool: "web_fetch", args: { url: "https://x" } }),
+    JSON.stringify({ done: { steps: VALID_STEPS, summary: "ладно, без web_fetch" } }),
+  ]);
+  const runner = makeFakeRunner(runs);
+  const { events, onEvent } = collectEvents();
+
+  const deps: AgentLoopDeps = {
+    llm,
+    webFetch,
+    store,
+    catalogPath: "/nonexistent/catalog.json",
+    runner,
+  };
+  const result = await runAgentSession(deps, { description: "что-нибудь" }, onEvent);
+
+  assert.equal(result.stopReason, "done");
+  const toolResult = events.find((e) => e.type === "tool_result") as Extract<
+    AgentEvent,
+    { type: "tool_result" }
+  >;
+  assert.match(toolResult.result, /недоступен/);
+});

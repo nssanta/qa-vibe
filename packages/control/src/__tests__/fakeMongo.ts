@@ -135,6 +135,11 @@ function matches(doc: Doc, filter: Record<string, unknown>): boolean {
           if (val.getTime() <= c.$gt.getTime()) return false;
           continue;
         }
+        // Числовой $gt (напр. монотонный seq событий) — см. ai_agent_events.
+        if (typeof val === "number" && typeof c.$gt === "number") {
+          if (val <= c.$gt) return false;
+          continue;
+        }
         return false;
       }
       if ("$ne" in c) {

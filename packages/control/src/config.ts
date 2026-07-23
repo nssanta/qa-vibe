@@ -31,6 +31,25 @@ export interface Config {
   maxConcurrentRuns: number;
   /** LLM для QA-фич (черновик сценария, диагноз падений). */
   llm: LlmConfig;
+  /** «Зрение» ИИ-агента сборки сценариев — клиент web-search-engine. */
+  webFetch: WebFetchConfig;
+  /**
+   * Таймаут поллинга `dry_run`-прогона ИИ-агента, мс. ОГРАНИЧЕНИЕ: очередь
+   * раннера общая (см. QA_MAX_CONCURRENT_RUNS, default 1) — при занятой
+   * очереди dry_run может ждать долго. Отдельный фаст-лейн для агентных
+   * dry_run-прогонов — вне рамок этой задачи.
+   */
+  agentDryRunTimeoutMs: number;
+}
+
+/**
+ * Настройки клиента «зрения» ИИ-агента (web-search-engine). Пустой baseUrl =
+ * тул `web_fetch` недоступен (агент опирается на `inspect`/`dry_run`).
+ */
+export interface WebFetchConfig {
+  baseUrl: string;
+  /** Внутренний токен сервиса (X-Service-Token); пусто = без заголовка. */
+  token: string;
 }
 
 /**
@@ -87,5 +106,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       proApiKey: str(env, "QA_LLM_PRO_API_KEY", ""),
       proModel: str(env, "QA_LLM_PRO_MODEL", ""),
     },
+    webFetch: {
+      baseUrl: str(env, "QA_WEB_FETCH_URL", ""),
+      token: str(env, "QA_WEB_FETCH_TOKEN", ""),
+    },
+    agentDryRunTimeoutMs: Number(
+      str(env, "QA_AGENT_DRYRUN_TIMEOUT_MS", "120000"),
+    ),
   };
 }
