@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
-  ApiError,
-  aiDiagnose,
   artifactUrl,
   artifactsRootUrl,
   createRun,
   getCatalog,
   getRun,
+  getRunDiagnoses,
   htmlReportUrl,
   liveStreamUrl,
   sendLiveInput,
   stopRun,
   type LiveInputCommand,
 } from "../api";
+import { AiDiagnosisCard } from "../components/AiDiagnosisCard";
 import { ApiErrorBanner } from "../components/Banner";
 import { DurationBar } from "../components/Bars";
 import { Chip, KindBadge } from "../components/Chip";
@@ -27,7 +27,7 @@ import { targetHost } from "../constants";
 import { describeRunWhat, formatDateTime, formatDuration, runDurationMs, stripAnsi, testKey } from "../format";
 import { describeDraftStep, stepGlyph } from "../steps";
 import { classifyStatus } from "../statusKinds";
-import type { RunStatus, RunTestAttachment, RunTestResult, ScenarioMeta } from "../types";
+import type { AiDiagnosisEntry, RunStatus, RunTestAttachment, RunTestResult, ScenarioMeta } from "../types";
 import "../styles/live-log.css";
 
 type StatusFilter = "all" | "failed" | "skipped";
@@ -107,90 +107,18 @@ function TestAttachments({ attachments }: { attachments: RunTestAttachment[] }):
 }
 
 /**
- * Кнопка «🤖 Диагноз ИИ» + стилизованный блок с ответом. По клику дёргает
- * POST /ai/diagnose (runSeq + стабильный testId). Повторный клик — мгновенно
- * (бэк кэширует по runSeq+testId). 503 → подсказка «LLM не настроена».
- *
- * @param runSeq Номер прогона.
- * @param test Результат теста (из него берём стабильный testId — см. testKey).
- */
-function AiDiagnosis({ runSeq, test }: { runSeq: number; test: RunTestResult }): JSX.Element {
-  const [loading, setLoading] = useState(false);
-  const [diagnosis, setDiagnosis] = useState<string | null>(null);
-  const [cached, setCached] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const onDiagnose = async (e: MouseEvent): Promise<void> => {
-    e.stopPropagation();
-    if (loading) return;
-    setLoading(true);
-    setError(null);
-    setUnavailable(false);
-    try {
-      const res = await aiDiagnose(runSeq, testKey(test));
-      setDiagnosis(res.diagnosis);
-      setCached(res.cached === true);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 503) {
-        setUnavailable(true);
-      } else {
-        setError(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="ai-diagnosis">
-      <button
-        type="button"
-        className="btn-sm ai-diagnosis__btn"
-        disabled={loading}
-        title={unavailable ? "LLM не настроена на этом стенде" : "Спросить ИИ, почему упал тест и что чинить"}
-        onClick={(e) => void onDiagnose(e)}
-      >
-        {loading ? "🤖 Думаю…" : diagnosis !== null ? "🤖 Переспросить ИИ" : "🤖 Диагноз ИИ"}
-      </button>
-
-      {loading && (
-        <div className="ai-diagnosis__loading" aria-live="polite">
-          <span className="block-meter" aria-hidden="true">
-            {Array.from({ length: 12 }).map((_, i) => (
-              <span key={i} className="block-meter__cell" style={{ animationDelay: `${(i / 12) * 1.1}s` }} />
-            ))}
-          </span>
-          <span className="hint">ИИ читает ошибку и мету теста…</span>
-        </div>
-      )}
-
-      {unavailable && <span className="hint ai-diagnosis__unavail">LLM не настроена на этом стенде — диагноз недоступен.</span>}
-      {error !== null && <span className="hint ai-diagnosis__unavail">Не удалось получить диагноз: {error}</span>}
-
-      {diagnosis !== null && (
-        <div className="ai-diagnosis__box" data-augmented-ui="tl-clip br-clip border" onClick={(e) => e.stopPropagation()}>
-          <div className="ai-diagnosis__head">
-            🤖 Диагноз ИИ{cached && <span className="hint"> · из кэша</span>}
-          </div>
-          <p className="ai-diagnosis__text">{diagnosis}</p>
-          <div className="ai-diagnosis__foot hint">подсказка ИИ, не приговор — проверь по логу и артефактам выше</div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
  * Строка одного теста — раскрывающийся аккордеон. По клику показывает «голову»
- * сценария из каталога (заголовок, описание, проверки, suites/платформы), блок
- * ошибки для упавших, медиа-артефакты и LLM-диагноз падения.
+ * сценария из каталога (заголовок, описание, проверки, suites/платформы),
+ * ИИ-диагноз падения (структурная карточка сверху), сырую Playwright-ошибку
+ * (свёрнута под «Показать техническую ошибку»), медиа-артефакты.
  *
  * @param test Результат теста.
  * @param runSeq Номер прогона (для запроса диагноза).
  * @param maxMs Максимальная длительность в выборке (для нормировки бара).
  * @param isNew Подсветка только что прилетевшей строки.
  * @param scenario Мета сценария из каталога (по scenarioId) или undefined, если вне каталога.
+ * @param diagnosisEntry Уже посчитанный диагноз этого теста из bulk-ответа `GET /runs/:seq/diagnoses`.
+ * @param diagnosesReady Bulk-запрос диагнозов прогона хотя бы раз завершился (см. AiDiagnosisCard).
  */
 function TestRow({
   test,
@@ -198,12 +126,16 @@ function TestRow({
   maxMs,
   isNew,
   scenario,
+  diagnosisEntry,
+  diagnosesReady,
 }: {
   test: RunTestResult;
   runSeq: number;
   maxMs: number;
   isNew: boolean;
   scenario: ScenarioMeta | undefined;
+  diagnosisEntry: AiDiagnosisEntry | undefined;
+  diagnosesReady: boolean;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   const hasError = test.error !== undefined && test.error !== null && test.error !== "";
@@ -325,20 +257,30 @@ function TestRow({
                 </p>
               )}
 
+              {isFail && (
+                <AiDiagnosisCard
+                  runSeq={runSeq}
+                  test={test}
+                  entry={diagnosisEntry}
+                  bulkReady={diagnosesReady}
+                />
+              )}
+
               {hasError && (
-                <div className="error-block">
-                  <button className="link-button" onClick={(e) => void onCopy(e)}>
-                    <IconCopy /> копировать ошибку
-                  </button>
-                  <pre className="error-pre">{cleanError}</pre>
-                </div>
+                <details className="tech-error">
+                  <summary>Показать техническую ошибку</summary>
+                  <div className="error-block">
+                    <button className="link-button" onClick={(e) => void onCopy(e)}>
+                      <IconCopy /> копировать ошибку
+                    </button>
+                    <pre className="error-pre">{cleanError}</pre>
+                  </div>
+                </details>
               )}
 
               {test.attachments !== undefined && test.attachments.length > 0 && (
                 <TestAttachments attachments={test.attachments} />
               )}
-
-              {isFail && <AiDiagnosis runSeq={runSeq} test={test} />}
             </div>
           </td>
         </tr>
@@ -1042,6 +984,35 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
   const perTest = data?.run.perTest ?? [];
   const progress = data?.run.progress ?? null;
 
+  // ── ИИ-диагнозы падений (bulk, авто-показ) ──────────────────────────────────
+  // Читаем ВСЕ уже посчитанные диагнозы прогона одним запросом (вместо N
+  // точечных POST /ai/diagnose по каждому упавшему тесту) — control-plane сам
+  // генерит их на падении прогона и кладёт в кэш. Лёгкий опрос — только пока
+  // есть упавшие тесты без диагноза (авто-триггер бэка мог не успеть); как
+  // только все упавшие тесты обзавелись диагнозом (или упавших нет), опрос сам
+  // выключается.
+  const [diagnosesPollMs, setDiagnosesPollMs] = useState(0);
+  const diagnosesQuery = useFetch((signal) => getRunDiagnoses(seq, signal), {
+    intervalMs: diagnosesPollMs,
+    deps: [seq],
+  });
+  const diagnosesById = useMemo(() => {
+    const map = new Map<string, AiDiagnosisEntry>();
+    for (const d of diagnosesQuery.data?.diagnoses ?? []) map.set(d.testId, d);
+    return map;
+  }, [diagnosesQuery.data]);
+  // «Готов» — bulk-запрос хотя бы раз ответил (успехом или ошибкой): не
+  // показываем «ИИ ещё не проанализировал» во время самой первой загрузки.
+  const diagnosesReady = diagnosesQuery.data !== null || diagnosesQuery.error !== null;
+  useEffect(() => {
+    const terminal =
+      status === "passed" || status === "failed" || status === "stopped" || status === "error";
+    const missing =
+      terminal &&
+      perTest.some((t) => classifyStatus(t.status) === "fail" && !diagnosesById.has(testKey(t)));
+    setDiagnosesPollMs(missing ? 4000 : 0);
+  }, [status, perTest, diagnosesById]);
+
   /** Id упавших тестов, у которых есть scenarioId (только такие можно перезапустить точечно). */
   const failedScenarioIds = useMemo(() => {
     const ids = new Set<string>();
@@ -1357,6 +1328,8 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
                               ? scenarioById.get(test.scenarioId)
                               : undefined
                           }
+                          diagnosisEntry={diagnosesById.get(testKey(test))}
+                          diagnosesReady={diagnosesReady}
                         />
                       ))}
                     </tbody>

@@ -3448,7 +3448,8 @@ body::after {
   .block-meter__cell,
   .live-screen__badge-dot,
   .tour__hole,
-  .tour__pop {
+  .tour__pop,
+  .tech-error[open] > .error-block {
     animation: none !important;
     transition: none !important;
   }
@@ -5355,18 +5356,7 @@ body::after {
   flex-wrap: wrap;
 }
 
-/* ── ИИ-диагноз падения ────────────────────────────────────────────────────── */
-.ai-diagnosis {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  align-items: flex-start;
-}
-
-.ai-diagnosis__btn {
-  align-self: flex-start;
-}
-
+/* ── ИИ-диагноз падения: авто-карточка на деталке прогона ─────────────────── */
 .ai-diagnosis__loading {
   display: flex;
   align-items: center;
@@ -5377,22 +5367,62 @@ body::after {
   color: var(--text-muted);
 }
 
-.ai-diagnosis__box {
+/* Карточка структурного диагноза (см. AiDiagnosisCard) — показывается
+   автоматически для каждого упавшего теста, сверху над технической ошибкой. */
+.ai-diagnosis-card {
   width: 100%;
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   background: color-mix(in srgb, var(--accent) 6%, transparent);
   border-radius: 4px;
   padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.ai-diagnosis__head {
+.ai-diagnosis-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ai-diagnosis-card__title {
   font-size: 13px;
   font-weight: 600;
   color: var(--accent);
-  margin-bottom: 7px;
 }
 
-.ai-diagnosis__text {
+.ai-diagnosis-card__pending {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ai-diagnosis-card__fields {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-diagnosis-card__field dt {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.ai-diagnosis-card__field dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.ai-diagnosis-card__text {
   margin: 0;
   font-size: 13px;
   line-height: 1.55;
@@ -5400,9 +5430,55 @@ body::after {
   white-space: pre-wrap;
 }
 
-.ai-diagnosis__foot {
-  margin-top: 8px;
+.ai-diagnosis-card__foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
   font-size: 11px;
+}
+
+/* Сырая Playwright-ошибка — свёрнута по умолчанию под нативным <details>
+   (тот же язык, что у .howto): не «простыня» на глаза, а по клику. */
+.tech-error {
+  margin: 2px 0 0;
+  border: 1px dashed var(--border);
+  background: var(--bg-hover);
+  padding: 8px 14px;
+  border-radius: 3px;
+}
+
+.tech-error summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  user-select: none;
+}
+
+.tech-error summary::marker {
+  content: "▸ ";
+}
+
+.tech-error[open] summary {
+  color: var(--text);
+  margin-bottom: 8px;
+}
+
+.tech-error[open] > .error-block {
+  animation: tech-error-reveal 0.18s ease-out;
+}
+
+@keyframes tech-error-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @media (max-width: 640px) {
