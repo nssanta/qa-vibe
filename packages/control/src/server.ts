@@ -5,6 +5,7 @@ import { Runner } from "./runner/runner.js";
 import { HitlBroker } from "./hitl/broker.js";
 import { Vault } from "./vault/vault.js";
 import { HttpLlmClient } from "./llm/client.js";
+import { runAutoDiagnose } from "./llm/autoDiagnose.js";
 import { HttpWebFetchClient } from "./llm/webFetch.js";
 import { LiveHub } from "./live/hub.js";
 import { ScheduleManager } from "./schedules/manager.js";
@@ -41,8 +42,21 @@ async function main(): Promise<void> {
   const liveHub = new LiveHub();
   // Доставка вебхуков по завершении прогона (подписки + per-schedule webhookUrl).
   const webhookSender = new WebhookSender(store);
+
+  // LLM-клиент для ai/* ручек — только если сконфигурирован (иначе фичи 503).
+  // Объявлен ДО onRunFinished/Runner: колбэк ссылается на `llm` замыканием.
+  const llm = HttpLlmClient.isConfigured(config.llm)
+    ? new HttpLlmClient(config.llm)
+    : undefined;
+  if (llm) {
+    log.info("llm configured", { model: config.llm.model });
+  } else {
+    log.info("llm not configured — ai/* ручки вернут 503");
+  }
+
   // Колбэк раннера на завершение прогона (контракт `opts.onRunFinished`):
-  // раннер вызывает его ровно раз при финализации прогона — доставляем вебхуки.
+  // раннер вызывает его ровно раз при финализации прогона — доставляем
+  // вебхуки и (если включено и failed) авто-диагностируем упавшие тесты.
   const onRunFinished = (run: RunDoc): void => {
     void webhookSender.deliverForRun(run).catch((err) =>
       log.warn("webhook delivery failed", {
@@ -50,6 +64,15 @@ async function main(): Promise<void> {
         err: String(err),
       }),
     );
+    if (config.autoDiagnose) {
+      void runAutoDiagnose({ store, ...(llm ? { llm } : {}) }, run).catch(
+        (err) =>
+          log.warn("auto-diagnose failed", {
+            seq: run.seq,
+            err: String(err),
+          }),
+      );
+    }
   };
   const runner = new Runner(store, {
     e2eDir: config.e2eDir,
@@ -76,16 +99,6 @@ async function main(): Promise<void> {
   const hitl = new HitlBroker(store, config.hitlTimeoutMs);
   hitl.start();
   const vault = new Vault(store, config.vaultKey);
-
-  // LLM-клиент для ai/* ручек — только если сконфигурирован (иначе фичи 503).
-  const llm = HttpLlmClient.isConfigured(config.llm)
-    ? new HttpLlmClient(config.llm)
-    : undefined;
-  if (llm) {
-    log.info("llm configured", { model: config.llm.model });
-  } else {
-    log.info("llm not configured — ai/* ручки вернут 503");
-  }
 
   // «Зрение» ИИ-агента сборки сценариев (web-search-engine) — конфигурируется
   // независимо от llm: web_fetch может быть выключен даже при рабочем LLM
