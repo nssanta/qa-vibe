@@ -1,5 +1,5 @@
 import type { Cookie } from "@playwright/test";
-import { urls, sessionCookieDomain } from "../config";
+import { urls, sessionCookieDomain, sessionCookieName } from "../config";
 
 export interface Session {
   /** Opaque gateway access token (also the session-cookie value). */
@@ -127,7 +127,7 @@ export function sessionFromToken(token: string): Session {
 
 function tokenCookie(token: string): Cookie {
   return {
-    name: "maracuya_session",
+    name: sessionCookieName,
     value: token,
     domain: `.${sessionCookieDomain}`,
     path: "/",

@@ -20,7 +20,7 @@ import { LoginPage } from "../pages/LoginPage";
 import { AgentsPanel } from "../pages/components/AgentsPanel";
 import { AttachmentPicker } from "../pages/components/AttachmentPicker";
 import { retrieveVerificationCode } from "../auth/codeRetriever";
-import { auth, timeouts, urls } from "../config";
+import { auth, env, timeouts, urls } from "../config";
 import { postVisualCheck, resolveVisualCheckEnv } from "./visualCheck";
 
 /**
@@ -81,10 +81,11 @@ const DEFAULT_UPLOAD_ASSET = "qa-facts.txt";
  * Провайдер моделей по умолчанию для шага `create_agent`. Схема шага не
  * содержит отдельного поля «провайдер» (только `model`) — на дев-стенде
  * единственный реально используемый провайдер моделей агента «Maracuya» (см.
- * `agent-crud.spec.ts`/`agent-chat.spec.ts`), поэтому он захардкожен как
- * единственно осмысленный дефолт.
+ * `agent-crud.spec.ts`/`agent-chat.spec.ts`), поэтому он остаётся дефолтом,
+ * но настраивается через `E2E_AGENT_PROVIDER` — на другой целевой площадке
+ * имя провайдера может быть другим.
  */
-const DEFAULT_AGENT_PROVIDER = "Maracuya";
+const DEFAULT_AGENT_PROVIDER = env("E2E_AGENT_PROVIDER", "Maracuya");
 
 /**
  * Экранирует спецсимволы регулярного выражения — превращает произвольную

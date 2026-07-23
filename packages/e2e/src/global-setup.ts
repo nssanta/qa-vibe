@@ -4,6 +4,7 @@ import type { Cookie } from "@playwright/test";
 import {
   auth,
   authDir,
+  env,
   seedTargets,
   storageState,
   tierSessionEnv,
@@ -33,7 +34,7 @@ const EMPTY_STATE = { cookies: [] as Cookie[], origins: [] as unknown[] };
 
 /** Email тарифного qa-аккаунта: один предсеянный аккаунт на тариф, стабильный между прогонами. */
 function tierEmail(tier: PaidTier): string {
-  return `qa-tier-${tier}@maracuya.dev`;
+  return `qa-tier-${tier}@${env("E2E_TIER_EMAIL_DOMAIN", "maracuya.dev")}`;
 }
 
 async function writeState(path: string, cookies: Cookie[]): Promise<void> {

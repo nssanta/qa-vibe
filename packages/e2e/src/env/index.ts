@@ -73,6 +73,7 @@ function parseCodeRetrieval(raw: string, source: string): CodeRetrieval {
  * Оверрайды:
  *  - URL-ы: `WEB_URL`, `ADMIN_URL`, `TELEGRAM_URL`, `API_URL`;
  *  - домен cookie: `SESSION_COOKIE_DOMAIN`;
+ *  - имя cookie сессии: `E2E_SESSION_COOKIE_NAME`;
  *  - capability: `QA_CAPABILITIES` (CSV, ПОЛНАЯ замена набора);
  *  - стратегия кода: `QA_CODE_STRATEGY` (алиас) либо `E2E_CODE_STRATEGY` (легаси);
  *  - предохранители: `QA_ALLOW_CREDIT_SPEND`, `QA_ALLOW_DESTRUCTIVE` (`1` → true, `0` → false).
@@ -96,6 +97,9 @@ export function resolveProfile(env: EnvVars = process.env): EnvProfile {
 
   const cookieDomain = read(env, "SESSION_COOKIE_DOMAIN");
   if (cookieDomain !== undefined) profile.sessionCookieDomain = cookieDomain;
+
+  const cookieName = read(env, "E2E_SESSION_COOKIE_NAME");
+  if (cookieName !== undefined) profile.sessionCookieName = cookieName;
 
   // Полная замена набора capability.
   const caps = read(env, "QA_CAPABILITIES");

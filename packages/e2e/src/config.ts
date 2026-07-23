@@ -10,7 +10,10 @@ export const rootDir = resolve(here, "..");
 // Load .env from the e2e root if present (does not override real env vars).
 loadEnv({ path: resolve(rootDir, ".env") });
 
-function env(name: string, fallback: string): string {
+// Экспортируем: тот же хелпер переиспользуют другие модули пакета (напр.
+// `templates/registry.ts` — дефолт провайдера моделей `create_agent`), чтобы не
+// плодить копии одной и той же логики чтения env с фолбэком.
+export function env(name: string, fallback: string): string {
   const v = process.env[name];
   return v === undefined || v === "" ? fallback : v;
 }
@@ -40,6 +43,7 @@ export const urls = {
 } as const;
 
 export const sessionCookieDomain = profile.sessionCookieDomain;
+export const sessionCookieName = profile.sessionCookieName;
 
 export const auth = {
   accessToken: process.env.E2E_ACCESS_TOKEN?.trim() || "",

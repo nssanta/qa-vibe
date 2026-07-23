@@ -18,6 +18,7 @@ test("дефолт = prod (полный режим, как dev — по реше
   assert.equal(p.urls.telegram, "https://telegram.maracuya.ru");
   assert.equal(p.urls.api, "https://api.maracuya.ru/gateway/api/v1");
   assert.equal(p.sessionCookieDomain, "maracuya.ru");
+  assert.equal(p.sessionCookieName, "maracuya_session");
   assert.deepEqual(p.capabilities, []);
   assert.equal(p.codeRetrieval, "env");
   assert.deepEqual(p.safety, {
@@ -32,6 +33,7 @@ test("резолв профиля dev", () => {
   assert.equal(p.urls.web, "https://chat.maracuya.dev");
   assert.equal(p.urls.api, "https://api.maracuya.dev/gateway/api/v1");
   assert.equal(p.sessionCookieDomain, "maracuya.dev");
+  assert.equal(p.sessionCookieName, "maracuya_session");
   assert.deepEqual(p.capabilities, [
     "mongo-direct",
     "internal-seeding",
@@ -52,6 +54,7 @@ test("резолв профиля local", () => {
   assert.equal(p.urls.web, "http://localhost:3000");
   assert.equal(p.urls.api, "http://127.0.0.1:8000/gateway/api/v1");
   assert.equal(p.sessionCookieDomain, "localhost");
+  assert.equal(p.sessionCookieName, "maracuya_session");
   assert.equal(p.codeRetrieval, "mongo");
   assert.equal(p.safety.allowCreditSpend, true);
 });
@@ -72,6 +75,16 @@ test("точечные оверрайды URL и домена cookie", () => {
   assert.equal(p.sessionCookieDomain, "example.test");
   // Остальное осталось от базового профиля dev.
   assert.equal(p.name, "dev");
+});
+
+test("оверрайд имени cookie сессии (E2E_SESSION_COOKIE_NAME)", () => {
+  const p = resolveProfile({
+    QA_ENV: "dev",
+    E2E_SESSION_COOKIE_NAME: "custom_session",
+  });
+  assert.equal(p.sessionCookieName, "custom_session");
+  // Домен cookie не затронут.
+  assert.equal(p.sessionCookieDomain, "maracuya.dev");
 });
 
 test("пустая env-переменная не переопределяет дефолт профиля", () => {

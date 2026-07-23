@@ -46,6 +46,8 @@ export interface EnvProfile {
   name: EnvName;
   urls: EnvUrls;
   sessionCookieDomain: string;
+  /** Имя сессионной cookie шлюза (значение — access-токен, см. `auth/gateway.ts`). */
+  sessionCookieName: string;
   capabilities: EnvCapability[];
   codeRetrieval: CodeRetrieval;
   safety: EnvSafety;
@@ -80,6 +82,7 @@ const BUILTIN_FACTORIES: Record<EnvName, () => EnvProfile> = {
       api: "https://api.maracuya.ru/gateway/api/v1",
     },
     sessionCookieDomain: "maracuya.ru",
+    sessionCookieName: "maracuya_session",
     capabilities: [],
     codeRetrieval: "env",
     safety: { allowCreditSpend: true, allowDestructive: true },
@@ -96,6 +99,7 @@ const BUILTIN_FACTORIES: Record<EnvName, () => EnvProfile> = {
       api: "https://api.maracuya.dev/gateway/api/v1",
     },
     sessionCookieDomain: "maracuya.dev",
+    sessionCookieName: "maracuya_session",
     capabilities: [...FULL_CAPABILITIES],
     codeRetrieval: "mongo",
     safety: { allowCreditSpend: true, allowDestructive: true },
@@ -112,6 +116,7 @@ const BUILTIN_FACTORIES: Record<EnvName, () => EnvProfile> = {
       api: "http://127.0.0.1:8000/gateway/api/v1",
     },
     sessionCookieDomain: "localhost",
+    sessionCookieName: "maracuya_session",
     capabilities: [...FULL_CAPABILITIES],
     codeRetrieval: "mongo",
     safety: { allowCreditSpend: true, allowDestructive: true },
