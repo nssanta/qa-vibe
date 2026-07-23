@@ -4327,6 +4327,43 @@ body::after {
   }
 }
 
+/* ── Витрина «Скоро» (issue #35) ───────────────────────────────────────────
+   Карточки на базе .help-step (тот же бокс/паддинг/hover-подъём выше) —
+   отличия только в содержимом: иконка вместо рисованного SVG, бейдж «СКОРО»
+   вместо номера шага. Список данных — SoonItem[] в HelpSection.tsx. */
+.soon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+  margin-top: 6px;
+}
+
+.soon-card__badge {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 3px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.soon-card__icon {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  color: var(--accent);
+}
+
+:root[data-theme^="phosphor"] .soon-card__icon {
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 40%, transparent));
+}
+
 /* ══════════════════════════════════════════════════════════════════════════
    Фаза 5б: мастер «Новый тест», медиа-артефакты, ИИ-диагноз
    ══════════════════════════════════════════════════════════════════════════ */

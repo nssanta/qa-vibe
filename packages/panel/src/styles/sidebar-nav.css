@@ -50,6 +50,45 @@
   margin-bottom: 4px;
 }
 
+/* ── Мапа цветовых акцентов категорий (issue #29) ──────────────────────────
+   Каждая категория (data-cat="…", проставляется в Sidebar.tsx по id группы
+   из NAV_GROUPS) получает свой ЛЁГКИЙ оттенок в переменной --cat-tint —
+   владелец просил "один стиль ахуенно, но чутка добавить попробовать", т.е.
+   тонко, не пёстро. --cat-tint читают ниже: ярлык категории, ствол/уголок
+   дерева (--tree-line/--tree-glow) и иконка пункта — САМ текст пункта
+   (.nav-tab__label) в оттенок НЕ красим, он остаётся var(--text).
+
+   Оттенок собран через color-mix ИЗ ТЕКУЩЕГО --accent темы + семантического
+   токена темы (--c-ok/--c-warn/--neon-magenta) — это готовые var(--...),
+   не хардкод-цвета, поэтому оттенок автоматически звучит в тон активной
+   темы и читаем во всех пресетах (включая "белый" и "строгую тёмную", где
+   сам --accent почти без цвета — там оттенок тоже мягче, что уместно).
+   "Прогоны" оставлены чистым --accent — это базовая/домашняя категория,
+   остальные 4 — едва заметный уклон в сторону своего семантического тона.
+   Активная категория переопределяет цвета на чистый --accent ниже по файлу
+   (.nav-group--active) — акцент категории не спорит с "где я сейчас".
+
+   Правится в одном месте — просто поменяй color-mix в нужной строке. */
+.nav-group[data-cat="runs"] {
+  --cat-tint: var(--accent);
+}
+.nav-group[data-cat="tests"] {
+  --cat-tint: color-mix(in srgb, var(--accent) 70%, var(--c-ok) 30%);
+}
+.nav-group[data-cat="analytics"] {
+  --cat-tint: color-mix(in srgb, var(--accent) 70%, var(--c-warn) 30%);
+}
+.nav-group[data-cat="automation"] {
+  --cat-tint: color-mix(in srgb, var(--accent) 70%, var(--neon-magenta) 30%);
+}
+.nav-group[data-cat="access"] {
+  --cat-tint: color-mix(
+    in srgb,
+    var(--accent) 55%,
+    color-mix(in srgb, var(--c-warn) 50%, var(--neon-magenta) 50%) 45%
+  );
+}
+
 .nav-group__header {
   padding: 4px 12px 3px;
 }
@@ -58,12 +97,16 @@
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.13em;
-  color: var(--text-muted);
+  /* Базовый (неактивный) цвет — мягкая примесь --cat-tint к обычному
+     text-muted, а не сам --cat-tint: категория должна ЧУТЬ-ЧУТЬ отличаться,
+     не сиять своим цветом в полную силу. */
+  color: color-mix(in srgb, var(--cat-tint) 45%, var(--text-muted));
   transition: color 0.18s ease-out;
 }
 
 /* Категория с активным пунктом — лёгкая акцентная подсветка ярлыка, чтобы
-   было видно "где я" в дереве. */
+   было видно "где я" в дереве. Чистый --accent (БЕЗ --cat-tint) — активный
+   маркер положения должен быть однозначным и не спорить с оттенком категории. */
 .nav-group--active > .nav-group__header > .nav-group__label {
   color: var(--accent);
 }
@@ -72,8 +115,9 @@
 
 .nav-group__items {
   --tree-gap: 2px;
-  --tree-line: color-mix(in srgb, var(--accent) 38%, var(--border));
-  --tree-glow: color-mix(in srgb, var(--accent) 28%, transparent);
+  /* Ствол/уголок дерева — в оттенке категории (--cat-tint, карта выше). */
+  --tree-line: color-mix(in srgb, var(--cat-tint) 38%, var(--border));
+  --tree-glow: color-mix(in srgb, var(--cat-tint) 28%, transparent);
   display: flex;
   flex-direction: column;
   gap: var(--tree-gap);
@@ -81,6 +125,8 @@
   padding-left: 14px;
 }
 
+/* Активная категория — ствол на чистом --accent (без --cat-tint), тот же
+   резон, что и для ярлыка: акцент "где я" не должен спорить с оттенком. */
 .nav-group--active .nav-group__items {
   --tree-line: color-mix(in srgb, var(--accent) 60%, var(--border));
   --tree-glow: color-mix(in srgb, var(--accent) 42%, transparent);
@@ -88,6 +134,18 @@
 
 .nav-subitem {
   position: relative;
+}
+
+/* Иконка пункта — тоже в оттенке своей категории (--cat-tint наследуется
+   от .nav-group[data-cat] выше по дереву DOM, кастомные свойства CSS
+   наследуются сами). Только НЕ активный пункт — активный лист красит
+   иконку currentColor через .nav-tab--active{color:var(--accent)} из
+   styles.css, эту логику не трогаем (см. также правило "не весь пункт"
+   в шапке файла: .nav-tab__label остаётся var(--text) отдельным правилом
+   выше, тут его не касаемся). */
+.nav-group__items .nav-tab:not(.nav-tab--active) .nav-tab__icon {
+  color: var(--cat-tint);
+  transition: color 0.18s ease-out;
 }
 
 /* Уголок-стрелка: тонкий изогнутый коннектор от общего ствола к иконке
