@@ -336,6 +336,57 @@ export const LogoutStepSchema = z.object({
   type: z.literal("logout"),
 });
 
+/**
+ * Произвольное JSON-значение (для `expectEquals` шага `eval_js`): примитив,
+ * массив или объект — рекурсивно. `undefined` не входит (это не JSON) —
+ * ровно то, что может вернуть `page.evaluate` после сериализации.
+ */
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
+/** Zod-схема, соответствующая {@link JsonValue} (рекурсия через `z.lazy`). */
+const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(JsonValueSchema),
+    z.record(JsonValueSchema),
+  ]),
+);
+
+/**
+ * Шаг `eval_js` — выполнить JS-выражение в КОНТЕКСТЕ СТРАНИЦЫ (как в консоли
+ * браузера, F12) через `page.evaluate` и захватить результат. `expression`
+ * должно возвращать JSON-сериализуемое значение (или ничего — тогда результат
+ * `undefined`). `label` — человекочитаемая подпись шага для отчёта.
+ *
+ * Без `expectTruthy`/`expectEquals` шаг — action/probe: исполняется, результат
+ * попадает в отчёт, и шаг проходит всегда (если сам JS не бросил исключение).
+ * `expectTruthy` и `expectEquals` независимы и проверяются ОБА, если заданы
+ * одновременно (см. исполнитель `packages/e2e/src/templates/registry.ts`).
+ *
+ * БЕЗОПАСНОСТЬ: это ЕДИНСТВЕННЫЙ шаг белого списка, исполняющий буквальный
+ * JS-код автора сценария (агента/QA), а не параметризованное действие —
+ * ответственность за содержимое `expression` на авторе. Результат может
+ * содержать чувствительные данные страницы, поэтому исполнитель кладёт в
+ * отчёт только усечённую (≤2000 симв.) строку — не предназначено для дампа
+ * секретов целиком.
+ */
+export const EvalJsStepSchema = z.object({
+  type: z.literal("eval_js"),
+  expression: nonEmpty,
+  label: nonEmpty.optional(),
+  expectTruthy: z.boolean().optional(),
+  expectEquals: JsonValueSchema.optional(),
+});
+
 /** Дискриминированное объединение допустимых шагов (без cross-field проверок). */
 const StepUnionSchema = z.discriminatedUnion("type", [
   OpenPageStepSchema,
@@ -368,6 +419,7 @@ const StepUnionSchema = z.discriminatedUnion("type", [
   UploadFileStepSchema,
   LoginEmailCodeStepSchema,
   LogoutStepSchema,
+  EvalJsStepSchema,
 ]);
 
 /**
@@ -918,6 +970,39 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
     description: "Выйти из аккаунта и убедиться, что сессия сброшена.",
     params: [],
   },
+  {
+    type: "eval_js",
+    description:
+      "Выполнить JS-выражение в консоли страницы (как в F12) и захватить результат; опционально проверить его.",
+    params: [
+      {
+        name: "expression",
+        type: "string",
+        required: true,
+        description:
+          "JS-выражение, исполняемое в контексте страницы (page.evaluate); должно возвращать JSON-сериализуемое значение или ничего.",
+      },
+      {
+        name: "label",
+        type: "string",
+        required: false,
+        description: "Человекочитаемая подпись шага для отчёта.",
+      },
+      {
+        name: "expectTruthy",
+        type: "boolean",
+        required: false,
+        description: "Шаг падает, если результат НЕ truthy.",
+      },
+      {
+        name: "expectEquals",
+        type: "json",
+        required: false,
+        description:
+          "Шаг падает, если результат НЕ равен (глубоко, deepEqual) этому JSON-значению.",
+      },
+    ],
+  },
 ];
 
 /**
@@ -988,6 +1073,8 @@ export function describeStep(step: Step): string {
       return `login_email_code: ${step.email ?? "тест-аккаунт"}`;
     case "logout":
       return "logout: выйти из аккаунта";
+    case "eval_js":
+      return `eval_js: ${step.label ?? step.expression.slice(0, 40)}`;
     default: {
       // Исчерпывающая проверка: при добавлении шага TS подсветит недостающий case.
       const exhaustive: never = step;

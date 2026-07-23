@@ -22,6 +22,7 @@ import { AttachmentPicker } from "../pages/components/AttachmentPicker";
 import { retrieveVerificationCode } from "../auth/codeRetriever";
 import { auth, env, timeouts, urls } from "../config";
 import { postVisualCheck, resolveVisualCheckEnv } from "./visualCheck";
+import { assertEvalResult, describeEvalResult, withTimeout } from "./evalJs";
 
 /**
  * Контекст исполнения одного сценария: собирает ошибки консоли/pageerror для
@@ -557,6 +558,44 @@ export async function executeStep(
       await expect(
         page.getByRole("button", { name: "Войти" }).first(),
       ).toBeVisible({ timeout: timeouts.element });
+      return;
+    }
+    case "eval_js": {
+      // page.evaluate() принимает выражение СТРОКОЙ и исполняет его в контексте
+      // страницы — тот же принцип, что консоль браузера (F12): доступны window,
+      // document и весь runtime приложения. Playwright сам оборачивает строку
+      // так, что она может быть как единственным выражением («document.title»),
+      // так и последовательностью операторов (возвращается значение последнего),
+      // ровно как в консоли. НЕ используем new Function/eval вручную — строковый
+      // evaluate уже штатный API Playwright для этого случая.
+      // Контракт шага (см. @qa/catalog/steps) намеренно НЕ содержит своего
+      // timeoutMs — бюджет фиксирован конфигурацией окружения (QA_TIMEOUT_EVAL).
+      const budgetMs = timeouts.eval;
+      const labelPrefix = step.label ? `«${step.label}»: ` : "";
+      let result: unknown;
+      try {
+        result = await withTimeout(
+          page.evaluate<unknown>(step.expression),
+          budgetMs,
+          `не уложился в таймаут ${budgetMs}мс`,
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        // Бросок/реджект внутри expression (синтаксис, исключение) или таймаут —
+        // шаг падает с понятным сообщением, включающим текст ошибки JS.
+        expect(
+          false,
+          `eval_js: ${labelPrefix}ошибка выполнения JS на странице — ${message}`,
+        ).toBeTruthy();
+        return;
+      }
+      // Захватываем результат в лог шага — усечённый JSON (см. describeEvalResult):
+      // безопасность — не дампим объект целиком, страница может вернуть что угодно.
+      console.log(
+        `[eval_js] ${labelPrefix}результат: ${describeEvalResult(result)}`,
+      );
+      const assertion = assertEvalResult(step, result);
+      expect(assertion.ok, assertion.message).toBeTruthy();
       return;
     }
   }

@@ -172,6 +172,75 @@ test("StepSchema: expect_not_frozen ограничен 10 секундами, se
   );
 });
 
+test("StepSchema: eval_js требует непустой expression", () => {
+  assert.equal(
+    StepSchema.safeParse({ type: "eval_js", expression: "1 + 1" }).success,
+    true,
+  );
+  assert.equal(
+    StepSchema.safeParse({ type: "eval_js", expression: "" }).success,
+    false,
+  );
+  assert.equal(StepSchema.safeParse({ type: "eval_js" }).success, false);
+});
+
+test("StepSchema: eval_js принимает label/expectTruthy/expectEquals (любой JSON)", () => {
+  assert.equal(
+    StepSchema.safeParse({
+      type: "eval_js",
+      expression: "document.title",
+      label: "Заголовок вкладки",
+      expectTruthy: true,
+    }).success,
+    true,
+  );
+  assert.equal(
+    StepSchema.safeParse({
+      type: "eval_js",
+      expression: "1 + 1",
+      expectEquals: 2,
+    }).success,
+    true,
+  );
+  assert.equal(
+    StepSchema.safeParse({
+      type: "eval_js",
+      expression: "({ a: [1, 2], b: null })",
+      expectEquals: { a: [1, 2], b: null },
+    }).success,
+    true,
+  );
+  // expectEquals допускает и явный null (отличается от отсутствия поля).
+  assert.equal(
+    StepSchema.safeParse({
+      type: "eval_js",
+      expression: "null",
+      expectEquals: null,
+    }).success,
+    true,
+  );
+});
+
+test("StepSchema: eval_js отклоняет невалидные типы expectTruthy/expectEquals", () => {
+  assert.equal(
+    StepSchema.safeParse({
+      type: "eval_js",
+      expression: "1",
+      expectTruthy: "yes",
+    }).success,
+    false,
+  );
+  assert.equal(
+    StepSchema.safeParse({
+      type: "eval_js",
+      expression: "1",
+      // Функция — не JSON-значение, expectEquals её не принимает.
+      expectEquals: () => 1,
+    }).success,
+    false,
+  );
+});
+
 test("STEP_TEMPLATES: покрывают все type из StepSchema", () => {
   const templateTypes = new Set(STEP_TEMPLATES.map((t) => t.type));
   const knownTypes = [
@@ -205,6 +274,7 @@ test("STEP_TEMPLATES: покрывают все type из StepSchema", () => {
     "upload_file",
     "login_email_code",
     "logout",
+    "eval_js",
   ];
   for (const t of knownTypes) assert.equal(templateTypes.has(t as never), true);
   assert.equal(templateTypes.size, knownTypes.length);
@@ -235,6 +305,18 @@ test("describeStep: даёт человекочитаемое описание",
   assert.match(
     describeStep({ type: "expect_not_frozen" }),
     /expect_not_frozen: 2s/,
+  );
+  assert.match(
+    describeStep({ type: "eval_js", expression: "document.title" }),
+    /eval_js: document\.title/,
+  );
+  assert.match(
+    describeStep({
+      type: "eval_js",
+      expression: "document.title",
+      label: "Заголовок вкладки",
+    }),
+    /eval_js: Заголовок вкладки/,
   );
 });
 

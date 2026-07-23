@@ -157,7 +157,11 @@ export const localStack = {
  *   - `chatReply`  (`QA_TIMEOUT_CHAT_REPLY`=60000) ожидание ответа/стрима ассистента;
  *   - `download`   (`QA_TIMEOUT_DOWNLOAD`=20000)   ожидание события скачивания
  *                                                  (а также OTP-шага/редиректа
- *                                                  входа — тот же 20с-бюджет).
+ *                                                  входа — тот же 20с-бюджет);
+ *   - `eval`       (`QA_TIMEOUT_EVAL`=15000)       бюджет шага `eval_js`
+ *                                                  (`page.evaluate` не имеет
+ *                                                  собственного timeout, в
+ *                                                  отличие от локаторов).
  * Шаблонные шаги DSL могут точечно переопределить свой таймаут полем `timeoutMs`
  * (см. `@qa/catalog`); при пустом override берётся дефолт отсюда.
  */
@@ -169,6 +173,7 @@ export const timeouts = {
   element: timeoutEnv("QA_TIMEOUT_ELEMENT", 15_000),
   chatReply: timeoutEnv("QA_TIMEOUT_CHAT_REPLY", 60_000),
   download: timeoutEnv("QA_TIMEOUT_DOWNLOAD", 20_000),
+  eval: timeoutEnv("QA_TIMEOUT_EVAL", 15_000),
 } as const;
 
 export const flags = {
