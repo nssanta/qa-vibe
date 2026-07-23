@@ -21,8 +21,25 @@ import type { Page } from "@playwright/test";
  *  - `QA_BROWSER_USER_AGENT` → CDP `Network.setUserAgentOverride` (тот же
  *    приём, что `../fixtures/screencast.ts` использует для стрима кадров) —
  *    работает ТОЛЬКО в Chromium, в Firefox/WebKit тихо пропускается (в CDP
- *    протоколе нет).
+ *    протоколе нет);
+ *  - `QA_BROWSER_NETWORK` → CDP `Network.emulateNetworkConditions` (троттлинг
+ *    сети). Значения: пресеты `offline`/`slow-3g`/`fast-3g` (повторяют DevTools)
+ *    либо JSON `{"downloadKbps":..,"uploadKbps":..,"latencyMs":..}` (кастом).
+ *    Тоже только Chromium; в других движках тихо пропускается. Не задано —
+ *    без троттла (поведение прогона не меняется).
  */
+
+/**
+ * Условия эмуляции сети для CDP `Network.emulateNetworkConditions`.
+ * `downloadThroughput`/`uploadThroughput` — байты/с (`0` при offline);
+ * `latency` — мс.
+ */
+export interface NetworkConditions {
+  offline: boolean;
+  latency: number;
+  downloadThroughput: number;
+  uploadThroughput: number;
+}
 
 /** Разобранная конфигурация состояния браузера (см. `resolveBrowserStateEnv`). */
 export interface BrowserStateEnv {
@@ -38,6 +55,62 @@ export interface BrowserStateEnv {
   viewport: { width: number; height: number } | null;
   /** `true`, если `QA_BROWSER_VIEWPORT` задан, но не распознан форматом `WIDTHxHEIGHT`. */
   viewportInvalid: boolean;
+  /** `QA_BROWSER_NETWORK` — условия троттлинга сети (`null` — без троттла). */
+  network: NetworkConditions | null;
+  /** `true`, если `QA_BROWSER_NETWORK` задан, но не распознан. */
+  networkInvalid: boolean;
+}
+
+/**
+ * Разбирает значение `QA_BROWSER_NETWORK` в условия CDP-троттлинга.
+ *
+ * Пресеты повторяют предопределённые профили DevTools/Puppeteer (Slow/Fast 3G).
+ * Кастом — JSON `{downloadKbps,uploadKbps,latencyMs}` (килобиты/с и мс);
+ * скорости переводятся в байты/с. Нераспознанное значение → `null` (вызывающий
+ * ставит `networkInvalid`).
+ *
+ * @param raw Значение env (уже без окружающих пробелов).
+ * @returns Условия сети или `null`, если значение пустое/невалидное.
+ */
+export function parseNetworkProfile(raw: string): NetworkConditions | null {
+  if (raw === "") return null;
+  if (raw === "offline") {
+    return { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 };
+  }
+  if (raw === "slow-3g") {
+    // Puppeteer PredefinedNetworkConditions «Slow 3G».
+    const kb = Math.round(((500 * 1000) / 8) * 0.8);
+    return { offline: false, latency: 2000, downloadThroughput: kb, uploadThroughput: kb };
+  }
+  if (raw === "fast-3g") {
+    // Puppeteer PredefinedNetworkConditions «Fast 3G».
+    return {
+      offline: false,
+      latency: Math.round(150 * 3.75),
+      downloadThroughput: Math.round(((1.6 * 1000 * 1000) / 8) * 0.9),
+      uploadThroughput: Math.round(((750 * 1000) / 8) * 0.9),
+    };
+  }
+  if (raw.startsWith("{")) {
+    try {
+      const o = JSON.parse(raw) as Record<string, unknown>;
+      const down = Number(o.downloadKbps);
+      const up = Number(o.uploadKbps);
+      const lat = Number(o.latencyMs);
+      if ([down, up, lat].every((n) => Number.isFinite(n) && n >= 0)) {
+        return {
+          offline: false,
+          latency: lat,
+          // Килобиты/с → байты/с.
+          downloadThroughput: Math.round((down * 1000) / 8),
+          uploadThroughput: Math.round((up * 1000) / 8),
+        };
+      }
+    } catch {
+      // Невалидный JSON → null ниже.
+    }
+  }
+  return null;
 }
 
 /**
@@ -51,6 +124,8 @@ export function resolveBrowserStateEnv(
 ): BrowserStateEnv {
   const rawViewport = (env.QA_BROWSER_VIEWPORT ?? "").trim();
   const match = /^(\d+)x(\d+)$/.exec(rawViewport);
+  const rawNetwork = (env.QA_BROWSER_NETWORK ?? "").trim();
+  const network = parseNetworkProfile(rawNetwork);
   return {
     clearCookies: (env.QA_BROWSER_CLEAR_COOKIES ?? "").trim() === "1",
     userAgent: (env.QA_BROWSER_USER_AGENT ?? "").trim(),
@@ -60,6 +135,8 @@ export function resolveBrowserStateEnv(
       ? { width: Number(match[1]), height: Number(match[2]) }
       : null,
     viewportInvalid: rawViewport !== "" && match === null,
+    network,
+    networkInvalid: rawNetwork !== "" && network === null,
   };
 }
 
@@ -110,6 +187,27 @@ export async function applyBrowserStateEnv(
     } else {
       notes.push(
         `QA_BROWSER_USER_AGENT задан, но CDP-оверрайд доступен только в chromium (сейчас: ${browserName})`,
+      );
+    }
+  }
+
+  if (env.networkInvalid) {
+    notes.push(
+      'QA_BROWSER_NETWORK не распознан — ожидались offline|slow-3g|fast-3g либо JSON {"downloadKbps":..,"uploadKbps":..,"latencyMs":..}',
+    );
+  } else if (env.network) {
+    if (browserName === "chromium") {
+      try {
+        const client = await page.context().newCDPSession(page);
+        await client.send("Network.emulateNetworkConditions", env.network);
+        // Сессию НЕ отсоединяем — оверрайд Network-домена живёт вместе с ней
+        // (тот же нюанс CDP, что и у UA-оверрайда выше / screencast.ts).
+      } catch {
+        // Страница/контекст уже недоступны — не роняем тест из-за настройки среды.
+      }
+    } else {
+      notes.push(
+        `QA_BROWSER_NETWORK задан, но эмуляция сети доступна только в chromium (сейчас: ${browserName})`,
       );
     }
   }

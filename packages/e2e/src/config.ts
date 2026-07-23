@@ -15,6 +15,18 @@ function env(name: string, fallback: string): string {
   return v === undefined || v === "" ? fallback : v;
 }
 
+/**
+ * Числовой таймаут из env с нижней границей 1мс. Пусто/невалид/непозитив →
+ * `fallback` (защита от опечатки, обнуляющей бюджет). Мс.
+ *
+ * @param name Имя env-переменной (например `QA_TIMEOUT_TEST`).
+ * @param fallback Дефолт — историческое значение из тестов (поведение не меняем).
+ * @returns Таймаут в миллисекундах (≥ 1).
+ */
+function timeoutEnv(name: string, fallback: number): number {
+  return Math.max(1, Number(env(name, String(fallback))) || fallback);
+}
+
 // Активный профиль окружения: встроенный (по QA_ENV, default prod) + env-оверрайды.
 // Публичные экспорты ниже (urls, sessionCookieDomain, ...) собираются из профиля,
 // поэтому прежние импорты в tests/ и src/ продолжают работать без правок.
@@ -123,6 +135,36 @@ export const localStack = {
   folderTestEmail: env("E2E_FOLDER_TEST_EMAIL", "foldertest@maracuya.ru"),
   searchEmailA: env("E2E_SEARCH_TEST_EMAIL_A", "searchtest_a@maracuya.ru"),
   searchEmailB: env("E2E_SEARCH_TEST_EMAIL_B", "searchtest_b@maracuya.ru"),
+} as const;
+
+/**
+ * Именованные таймауты Playwright и шаблонных шагов. ДЕФОЛТЫ = историческим
+ * значениям, ранее захардкоженным в `playwright.config.ts` и
+ * `src/templates/registry.ts` — поведение по умолчанию НЕ меняется, лишь
+ * становится настраиваемым через env. Все значения — миллисекунды.
+ *   - `test`       (`QA_TIMEOUT_TEST`=90000)       глобальный бюджет одного теста;
+ *   - `action`     (`QA_TIMEOUT_ACTION`=15000)     `use.actionTimeout`;
+ *   - `navigation` (`QA_TIMEOUT_NAV`=30000)        `use.navigationTimeout`;
+ *   - `expect`     (`QA_TIMEOUT_EXPECT`=10000)     `expect.timeout` + короткие
+ *                                                  подтверждения (тосты, скрытие
+ *                                                  диалога, появление композера);
+ *   - `element`    (`QA_TIMEOUT_ELEMENT`=15000)    видимость/текст/скрытие/URL/
+ *                                                  количество элемента;
+ *   - `chatReply`  (`QA_TIMEOUT_CHAT_REPLY`=60000) ожидание ответа/стрима ассистента;
+ *   - `download`   (`QA_TIMEOUT_DOWNLOAD`=20000)   ожидание события скачивания
+ *                                                  (а также OTP-шага/редиректа
+ *                                                  входа — тот же 20с-бюджет).
+ * Шаблонные шаги DSL могут точечно переопределить свой таймаут полем `timeoutMs`
+ * (см. `@qa/catalog`); при пустом override берётся дефолт отсюда.
+ */
+export const timeouts = {
+  test: timeoutEnv("QA_TIMEOUT_TEST", 90_000),
+  action: timeoutEnv("QA_TIMEOUT_ACTION", 15_000),
+  navigation: timeoutEnv("QA_TIMEOUT_NAV", 30_000),
+  expect: timeoutEnv("QA_TIMEOUT_EXPECT", 10_000),
+  element: timeoutEnv("QA_TIMEOUT_ELEMENT", 15_000),
+  chatReply: timeoutEnv("QA_TIMEOUT_CHAT_REPLY", 60_000),
+  download: timeoutEnv("QA_TIMEOUT_DOWNLOAD", 20_000),
 } as const;
 
 export const flags = {

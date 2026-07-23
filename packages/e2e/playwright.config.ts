@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { defineConfig, devices, type Project } from "@playwright/test";
-import { urls, storageState, flags } from "./src/config";
+import { urls, storageState, flags, timeouts } from "./src/config";
 
 /**
  * Спеки, которые НЕ должны исполняться в гостевых web-проектах:
@@ -250,10 +250,12 @@ export default defineConfig({
   forbidOnly: flags.ci,
   retries: flags.ci ? 2 : 0,
   workers: flags.ci ? 2 : undefined,
-  // 90с: тесты с реальной отправкой в LLM (dev-стенд) не укладываются в 45с;
-  // waitForAskResponse ждёт до 60с — глобальный бюджет должен быть больше.
-  timeout: 90_000,
-  expect: { timeout: 10_000 },
+  // 90с (дефолт): тесты с реальной отправкой в LLM (dev-стенд) не укладываются
+  // в 45с; waitForAskResponse ждёт до 60с — глобальный бюджет должен быть
+  // больше. Значения вынесены в config.timeouts (env QA_TIMEOUT_*), дефолты
+  // равны прежним литералам — поведение по умолчанию не меняется.
+  timeout: timeouts.test,
+  expect: { timeout: timeouts.expect },
   reporter: flags.ci
     ? [["github"], ["html", { open: "never" }], ["list"]]
     : [["list"], ["html", { open: "never" }]],
@@ -262,8 +264,8 @@ export default defineConfig({
     trace: "on-first-retry",
     screenshot: "only-on-failure",
     video: "on",
-    actionTimeout: 15_000,
-    navigationTimeout: 30_000,
+    actionTimeout: timeouts.action,
+    navigationTimeout: timeouts.navigation,
     locale: "ru-RU",
     timezoneId: "Europe/Moscow",
   },

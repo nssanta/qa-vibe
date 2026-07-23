@@ -20,7 +20,7 @@ import { LoginPage } from "../pages/LoginPage";
 import { AgentsPanel } from "../pages/components/AgentsPanel";
 import { AttachmentPicker } from "../pages/components/AttachmentPicker";
 import { retrieveVerificationCode } from "../auth/codeRetriever";
-import { auth, urls } from "../config";
+import { auth, timeouts, urls } from "../config";
 import { postVisualCheck, resolveVisualCheckEnv } from "./visualCheck";
 
 /**
@@ -59,9 +59,6 @@ export function createStepContext(page: Page): StepContext {
   page.on("download", (download) => downloads.push(download));
   return { errors, downloads };
 }
-
-/** Таймаут ожидания НОВОГО скачивания в шаге `expect_download` (см. ниже). */
-const DOWNLOAD_WAIT_TIMEOUT_MS = 20_000;
 
 /** Порог diff-ratio визуальной проверки по умолчанию (см. шаг `visual_check`). */
 const DEFAULT_VISUAL_MAX_DIFF_RATIO = 0.05;
@@ -144,7 +141,9 @@ export async function executeStep(
         : page
             .getByText(step.text!, { exact: false })
             .filter({ visible: true });
-      await expect(locator.first()).toBeVisible({ timeout: 15_000 });
+      await expect(locator.first()).toBeVisible({
+        timeout: step.timeoutMs ?? timeouts.element,
+      });
       return;
     }
     case "click": {
@@ -162,7 +161,9 @@ export async function executeStep(
       const scope = step.selector
         ? page.locator(step.selector).first()
         : page.locator("body");
-      await expect(scope).toContainText(step.contains, { timeout: 15_000 });
+      await expect(scope).toContainText(step.contains, {
+        timeout: step.timeoutMs ?? timeouts.element,
+      });
       return;
     }
     case "expect_no_errors": {
@@ -176,7 +177,7 @@ export async function executeStep(
       const chat = new ChatPage(page);
       await chat.composer.waitReady();
       // Ждём ответ chat-completion: подписываемся ДО отправки (иначе гонка).
-      const askResponse = chat.composer.waitForAskResponse(60_000);
+      const askResponse = chat.composer.waitForAskResponse(timeouts.chatReply);
       await chat.composer.send(step.message);
       const response = await askResponse;
       expect(
@@ -189,7 +190,7 @@ export async function executeStep(
       const chat = new ChatPage(page);
       // Композер возвращается в состояние send после окончания стриминга.
       await expect(page.locator('[data-state="send"]')).toBeVisible({
-        timeout: 60_000,
+        timeout: step.timeoutMs ?? timeouts.chatReply,
       });
       const reply = (await chat.messages.last().innerText()).trim();
       expect(
@@ -238,7 +239,7 @@ export async function executeStep(
       if (!download) {
         download = await page
           .waitForEvent("download", {
-            timeout: DOWNLOAD_WAIT_TIMEOUT_MS,
+            timeout: step.timeoutMs ?? timeouts.download,
             predicate: matches,
           })
           .catch(() => undefined);
@@ -311,13 +312,13 @@ export async function executeStep(
         // (client-side роутинг) — поллинг url() надёжнее, чем toHaveURL.
         await expect
           .poll(() => page.url(), {
-            timeout: 15_000,
+            timeout: step.timeoutMs ?? timeouts.element,
             message: `URL должен содержать «${step.contains}»`,
           })
           .toContain(step.contains);
       } else {
         await expect(page).toHaveURL(new RegExp(step.pattern!), {
-          timeout: 15_000,
+          timeout: step.timeoutMs ?? timeouts.element,
         });
       }
       return;
@@ -332,7 +333,9 @@ export async function executeStep(
         : page
             .getByText(step.text!, { exact: false })
             .filter({ visible: true });
-      await expect(locator.first()).toBeHidden({ timeout: 15_000 });
+      await expect(locator.first()).toBeHidden({
+        timeout: step.timeoutMs ?? timeouts.element,
+      });
       return;
     }
     case "expect_count": {
@@ -384,9 +387,9 @@ export async function executeStep(
       await chat.sidebar.renameActiveChat(step.title);
       await expect(
         page.getByText("Чат переименован", { exact: true }),
-      ).toBeVisible({ timeout: 10_000 });
+      ).toBeVisible({ timeout: timeouts.expect });
       await expect(chat.sidebar.chatRow(step.title)).toBeVisible({
-        timeout: 10_000,
+        timeout: timeouts.expect,
       });
       return;
     }
@@ -394,7 +397,7 @@ export async function executeStep(
       const chat = new ChatPage(page);
       await chat.sidebar.deleteActiveChat();
       await expect(page.getByText("Удалено", { exact: true })).toBeVisible({
-        timeout: 10_000,
+        timeout: timeouts.expect,
       });
       return;
     }
@@ -408,9 +411,9 @@ export async function executeStep(
         "Перегенерировать",
         page.locator("body"),
       );
-      await expect(regenerateButton).toBeVisible({ timeout: 15_000 });
+      await expect(regenerateButton).toBeVisible({ timeout: timeouts.element });
       const messageCountBefore = await chat.messages.containers().count();
-      const regenerateAsk = chat.composer.waitForAskResponse(60_000);
+      const regenerateAsk = chat.composer.waitForAskResponse(timeouts.chatReply);
       await regenerateButton.click();
       const response = await regenerateAsk;
       expect(
@@ -419,7 +422,7 @@ export async function executeStep(
       ).toBeTruthy();
       // Композер возвращается в состояние send после окончания стриминга.
       await expect(page.locator('[data-state="send"]')).toBeVisible({
-        timeout: 60_000,
+        timeout: timeouts.chatReply,
       });
       // Регенерация заменяет ответ на месте — число сообщений не растёт.
       await expect(chat.messages.containers()).toHaveCount(messageCountBefore);
@@ -432,8 +435,10 @@ export async function executeStep(
       await chat.messages.moreMenuItem("Ответить").click();
       // Цитата подставляется в композер асинхронно — дожидаемся её появления
       // перед отправкой, иначе можно отправить сообщение без цитаты (гонка).
-      await expect(chat.composer.shell()).toBeVisible({ timeout: 10_000 });
-      const replyAsk = chat.composer.waitForAskResponse(60_000);
+      await expect(chat.composer.shell()).toBeVisible({
+        timeout: timeouts.expect,
+      });
+      const replyAsk = chat.composer.waitForAskResponse(timeouts.chatReply);
       await chat.composer.send(step.message);
       const response = await replyAsk;
       expect(
@@ -452,7 +457,7 @@ export async function executeStep(
       await chat.messages.deleteConfirmButton().click();
       await expect(chat.messages.containers()).toHaveCount(
         messageCountBefore - 1,
-        { timeout: 15_000 },
+        { timeout: timeouts.element },
       );
       return;
     }
@@ -471,12 +476,14 @@ export async function executeStep(
       await expect(
         agents.saveSuccessToast(),
         "после «Сохранить» должен появиться тост об успехе",
-      ).toBeVisible({ timeout: 15_000 });
+      ).toBeVisible({ timeout: timeouts.element });
       // «Сохранить» не закрывает диалог сам (см. докстринг AgentsPanel) —
       // закрываем явно.
       await agents.closeDialog();
-      await expect(agents.dialog()).toBeHidden({ timeout: 10_000 });
-      await expect(agents.row(step.name)).toBeVisible({ timeout: 15_000 });
+      await expect(agents.dialog()).toBeHidden({ timeout: timeouts.expect });
+      await expect(agents.row(step.name)).toBeVisible({
+        timeout: timeouts.element,
+      });
       return;
     }
     case "delete_agent": {
@@ -484,7 +491,9 @@ export async function executeStep(
       await agents.open();
       await agents.search(step.name);
       await agents.deleteAgent(step.name);
-      await expect(agents.row(step.name)).toHaveCount(0, { timeout: 15_000 });
+      await expect(agents.row(step.name)).toHaveCount(0, {
+        timeout: timeouts.element,
+      });
       return;
     }
     case "upload_file": {
@@ -515,7 +524,9 @@ export async function executeStep(
       await login.identifierInput().fill(email);
       // Сабмит формы отправляет реальный код на почту и переводит на OTP-шаг.
       await login.submitButton().click();
-      await expect(login.otpStep()).toBeVisible({ timeout: 20_000 });
+      // 20с-бюджет входа переиспользует QA_TIMEOUT_DOWNLOAD (тот же дефолт 20000,
+      // см. config.timeouts.download) — отдельного QA_TIMEOUT_LOGIN пока нет.
+      await expect(login.otpStep()).toBeVisible({ timeout: timeouts.download });
       const code = await retrieveVerificationCode(email);
       expect(
         code,
@@ -532,8 +543,8 @@ export async function executeStep(
           await inputs.nth(i).fill(digits[i]!);
         }
       }
-      // Успешный вход уводит с /auth/login на /chat.
-      await expect(page).toHaveURL(/\/chat/, { timeout: 20_000 });
+      // Успешный вход уводит с /auth/login на /chat (тот же 20с-бюджет входа).
+      await expect(page).toHaveURL(/\/chat/, { timeout: timeouts.download });
       return;
     }
     case "logout": {
@@ -544,7 +555,7 @@ export async function executeStep(
       await page.goto("/chat", { waitUntil: "domcontentloaded" });
       await expect(
         page.getByRole("button", { name: "Войти" }).first(),
-      ).toBeVisible({ timeout: 15_000 });
+      ).toBeVisible({ timeout: timeouts.element });
       return;
     }
   }

@@ -62,9 +62,23 @@ export interface RunProgress {
 }
 
 /**
+ * Профиль эмуляции сети прогона. Пресеты (`offline`/`slow-3g`/`fast-3g`)
+ * повторяют троттлинг DevTools; кастом — явные скорости (килобиты/с) и
+ * латентность (мс). Применяется в e2e через CDP `Network.emulateNetworkConditions`
+ * (только Chromium; для прочих движков — тихо пропускается). Отсутствие поля ⇒
+ * без троттлинга (поведение прогона не меняется).
+ */
+export type RunNetworkProfile =
+  | "offline"
+  | "slow-3g"
+  | "fast-3g"
+  | { downloadKbps: number; uploadKbps: number; latencyMs: number };
+
+/**
  * Состояние браузера, с которым запускается прогон (сброс кук/кэша, подмена
- * user-agent/локали/таймзоны/viewport). Пустые поля — использовать дефолт
- * профиля e2e. `viewport` в формате `"<ширина>x<высота>"` (напр. `"1280x800"`).
+ * user-agent/локали/таймзоны/viewport, эмуляция сети). Пустые поля —
+ * использовать дефолт профиля e2e. `viewport` в формате `"<ширина>x<высота>"`
+ * (напр. `"1280x800"`).
  */
 export interface RunBrowserState {
   clearCookies?: boolean;
@@ -74,6 +88,8 @@ export interface RunBrowserState {
   timezone?: string;
   /** Формат `"<ширина>x<высота>"`, напр. `"1280x800"`. */
   viewport?: string;
+  /** Профиль эмуляции сети (см. `RunNetworkProfile`); отсутствует — без троттла. */
+  network?: RunNetworkProfile;
 }
 
 /** Документ прогона в qa_db.runs. */

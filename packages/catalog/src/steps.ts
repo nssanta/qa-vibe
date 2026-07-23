@@ -17,6 +17,15 @@ import { z } from "zod";
 const nonEmpty = z.string().trim().min(1);
 
 /**
+ * Опциональный per-step таймаут в миллисекундах. Если задан — исполнитель
+ * (`packages/e2e/src/templates/registry.ts`) использует его ВМЕСТО дефолта из
+ * `config.timeouts`; если не задан — берётся дефолт окружения (историческое
+ * значение). Верхняя граница 600000мс (10 мин) — защита от абсурдных бюджетов.
+ * Per-scenario дефолты — следующий слой (пока не реализован).
+ */
+const timeoutMs = z.number().int().positive().max(600_000).optional();
+
+/**
  * Шаг `open_page` — открыть страницу относительно baseURL целевого окружения.
  * `path` — путь вида `/chat` (ведущий слэш желателен, но не обязателен).
  */
@@ -35,6 +44,7 @@ export const ElementVisibleStepSchema = z.object({
   selector: nonEmpty.optional(),
   text: nonEmpty.optional(),
   name: nonEmpty,
+  timeoutMs,
 });
 
 /**
@@ -64,6 +74,7 @@ export const ExpectTextStepSchema = z.object({
   type: z.literal("expect_text"),
   selector: nonEmpty.optional(),
   contains: nonEmpty,
+  timeoutMs,
 });
 
 /**
@@ -89,6 +100,7 @@ export const ChatExpectReplyStepSchema = z.object({
   type: z.literal("chat_expect_reply"),
   containsAny: z.array(nonEmpty).min(1).optional(),
   minLength: z.number().int().positive().max(100_000).optional(),
+  timeoutMs,
 });
 
 /** Шаг `wait` — пауза в секундах (не больше 10, чтобы не растягивать прогон). */
@@ -119,6 +131,7 @@ export const ExpectDownloadStepSchema = z.object({
   type: z.literal("expect_download"),
   extension: nonEmpty,
   minSize: z.number().int().nonnegative().optional(),
+  timeoutMs,
 });
 
 /**
@@ -187,6 +200,7 @@ export const ExpectUrlStepSchema = z.object({
   type: z.literal("expect_url"),
   contains: nonEmpty.optional(),
   pattern: nonEmpty.optional(),
+  timeoutMs,
 });
 
 /**
@@ -198,6 +212,7 @@ export const ExpectHiddenStepSchema = z.object({
   selector: nonEmpty.optional(),
   text: nonEmpty.optional(),
   name: nonEmpty,
+  timeoutMs,
 });
 
 /**
@@ -423,6 +438,18 @@ export interface StepTemplateDoc {
  *   - веб-панелью (конструктор сценариев без кода);
  *   - промптом LLM-черновика (описание допустимых шагов и их параметров).
  */
+/**
+ * Общий параметр `timeoutMs` для шаблонов шагов с ожиданием: если задан —
+ * переопределяет дефолтный таймаут окружения (config.timeouts) для этого шага.
+ */
+const TIMEOUT_MS_PARAM: StepParamDoc = {
+  name: "timeoutMs",
+  type: "number",
+  required: false,
+  description:
+    "Таймаут ожидания в миллисекундах; по умолчанию — из конфигурации окружения.",
+};
+
 export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
   {
     type: "open_page",
@@ -458,6 +485,7 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
         required: true,
         description: "Человекочитаемое имя проверки (для отчёта).",
       },
+      TIMEOUT_MS_PARAM,
     ],
   },
   {
@@ -527,6 +555,7 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
         required: true,
         description: "Подстрока, которая должна присутствовать.",
       },
+      TIMEOUT_MS_PARAM,
     ],
   },
   {
@@ -563,6 +592,7 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
         required: false,
         description: "Минимальная длина ответа в символах.",
       },
+      TIMEOUT_MS_PARAM,
     ],
   },
   {
@@ -607,6 +637,7 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
         required: false,
         description: "Минимальный размер файла в байтах (по умолчанию > 0).",
       },
+      TIMEOUT_MS_PARAM,
     ],
   },
   {
@@ -685,6 +716,7 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
         description:
           "Регулярное выражение для URL (взаимоисключающе с contains).",
       },
+      TIMEOUT_MS_PARAM,
     ],
   },
   {
@@ -709,6 +741,7 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
         required: true,
         description: "Человекочитаемое имя проверки (для отчёта).",
       },
+      TIMEOUT_MS_PARAM,
     ],
   },
   {
