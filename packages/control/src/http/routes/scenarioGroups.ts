@@ -14,6 +14,26 @@ import {
   activeProjectStamp,
 } from "../../store/projects.js";
 
+/**
+ * Фильтр «набор `name` в СКОУПЕ активного проекта» — используется дуп-чеком
+ * create и резолвом PUT/DELETE/overrides/run (см. код-ревью FIX4): раньше эти
+ * ручки искали набор по одному `name` без скоупа, что при глобально-уникальном
+ * индексе было безопасно, но с переходом на compound-уникальность
+ * `(name, projectId)` могло бы резолвить/задеть ЧУЖОЙ набор с тем же именем
+ * из другого проекта. Скоуп — тот же, что и у `GET /groups`
+ * ({@link activeProjectListFilter}): доки без `projectId` (старые данные)
+ * видны/редактируемы под ДЕФОЛТНЫМ проектом (обратная совместимость).
+ *
+ * @param store Store.
+ * @param name  Слаг набора (`ScenarioGroupDoc.name`).
+ */
+async function scopedGroupFilter(
+  store: Store,
+  name: string,
+): Promise<Record<string, unknown>> {
+  return { name, ...(await activeProjectListFilter(store)) };
+}
+
 /** Слаг набора: латиница/цифры/дефис. */
 const SLUG_RE = /^[a-z0-9-]+$/;
 
@@ -237,8 +257,11 @@ export interface RunFanOutDefaults {
 /**
  * Эффективный (per-сценарий) конфиг запуска — то, что определяет, можно ли
  * два сценария поставить в ОДИН Playwright-прогон (один storageState/одна
- * эмуляция сети на процесс). `timeouts` из override сюда сознательно НЕ
- * попадает (см. {@link OverrideConfig.timeouts}) — не участвует в группировке.
+ * эмуляция сети/один процесс с одним набором QA_TIMEOUT_* на процесс). `timeouts`
+ * УЧАСТВУЕТ в группировке (см. код-ревью #32 — таймауты читаются e2e из
+ * process-level env, поэтому разные таймауты физически не смешать в одном
+ * прогоне): сценарии с различающимся `timeouts` разносятся fan-out'ом по
+ * разным прогонам, как и `env`/`accountId`/`role`/`sessionName`/`network`.
  */
 export interface EffectiveScenarioConfig {
   env: string;
@@ -247,6 +270,7 @@ export interface EffectiveScenarioConfig {
   role?: VaultRole;
   sessionName?: string;
   network?: RunBrowserState["network"];
+  timeouts?: OverrideConfig["timeouts"];
 }
 
 /**
@@ -271,7 +295,22 @@ function effectiveScenarioConfig(
     role: ov?.role ?? defaults.role,
     sessionName: ov?.sessionName ?? defaults.sessionName,
     network: ov?.network ?? defaults.browserState?.network,
+    // Дефолтов запуска для timeouts нет (нет соответствующего поля тела
+    // запроса) — только per-сценарий override; не задан ⇒ undefined ⇒ ниже
+    // в timeoutsKey/timeoutsEnv не даёт QA_TIMEOUT_* (прежнее поведение).
+    timeouts: ov?.timeouts,
   };
+}
+
+/**
+ * Каноническая сериализация `timeouts` в СТАБИЛЬНОМ порядке ключей (см.
+ * {@link TIMEOUT_KEYS}) — не зависит от порядка ключей во входном объекте,
+ * иначе конфиги, равные по смыслу (те же значения, другой порядок ключей в
+ * JSON тела запроса), считались бы разными для fan-out группировки.
+ */
+function timeoutsKey(t: OverrideConfig["timeouts"] | undefined): string {
+  if (!t) return "";
+  return TIMEOUT_KEYS.map((k) => `${k}=${t[k] ?? ""}`).join(",");
 }
 
 /** Ключ группировки fan-out — стабильная сериализация эффективного конфига. */
@@ -283,6 +322,7 @@ function configKey(c: EffectiveScenarioConfig): string {
     c.role ?? "",
     c.sessionName ?? "",
     c.network ?? null,
+    timeoutsKey(c.timeouts),
   ]);
 }
 
@@ -382,7 +422,14 @@ export function scenarioGroupsRouter(deps: {
       res.status(400).json({ error: idsError });
       return;
     }
-    if (await deps.store.scenarioGroups.findOne({ name: trimmedName })) {
+    // Дуп-чек — В СКОУПЕ активного проекта (см. код-ревью FIX4): имя уникально
+    // теперь ТОЛЬКО в рамках проекта (compound-индекс name+projectId, см.
+    // mongo.ts), поэтому набор с тем же name в ДРУГОМ проекте — не конфликт.
+    if (
+      await deps.store.scenarioGroups.findOne(
+        await scopedGroupFilter(deps.store, trimmedName),
+      )
+    ) {
       res.status(409).json({ error: "набор с таким name уже существует" });
       return;
     }
@@ -401,9 +448,11 @@ export function scenarioGroupsRouter(deps: {
   });
 
   r.put("/groups/:name", async (req, res) => {
-    const existing = await deps.store.scenarioGroups.findOne({
-      name: req.params.name,
-    });
+    // Резолв набора — В СКОУПЕ активного проекта (см. код-ревью FIX4): имя
+    // больше не глобально-уникально, поэтому нельзя резолвить/апдейтить набор
+    // по одному только name — можно задеть одноимённый набор ЧУЖОГО проекта.
+    const scoped = await scopedGroupFilter(deps.store, req.params.name);
+    const existing = await deps.store.scenarioGroups.findOne(scoped);
     if (!existing) {
       res.status(404).json({ error: "group not found" });
       return;
@@ -423,26 +472,22 @@ export function scenarioGroupsRouter(deps: {
       res.status(400).json({ error: idsError });
       return;
     }
-    await deps.store.scenarioGroups.updateOne(
-      { name: req.params.name },
-      {
-        $set: {
-          title: trimmedTitle,
-          scenarioIds: scenarioIds as string[],
-          updatedAt: new Date(),
-        },
+    await deps.store.scenarioGroups.updateOne(scoped, {
+      $set: {
+        title: trimmedTitle,
+        scenarioIds: scenarioIds as string[],
+        updatedAt: new Date(),
       },
-    );
-    const updated = await deps.store.scenarioGroups.findOne({
-      name: req.params.name,
     });
+    const updated = await deps.store.scenarioGroups.findOne(scoped);
     res.json({ group: updated });
   });
 
   r.delete("/groups/:name", async (req, res) => {
-    const result = await deps.store.scenarioGroups.deleteOne({
-      name: req.params.name,
-    });
+    // Удаление — В СКОУПЕ активного проекта (см. код-ревью FIX4): иначе
+    // DELETE мог бы задеть одноимённый набор ЧУЖОГО проекта.
+    const scoped = await scopedGroupFilter(deps.store, req.params.name);
+    const result = await deps.store.scenarioGroups.deleteOne(scoped);
     res
       .status(result.deletedCount > 0 ? 200 : 404)
       .json({ ok: result.deletedCount > 0 });
@@ -453,9 +498,9 @@ export function scenarioGroupsRouter(deps: {
   // title/scenarioIds и правка overrides были независимыми операциями и не
   // рисковали задеть уже отлаженный основной PUT.
   r.put("/groups/:name/overrides", async (req, res) => {
-    const existing = await deps.store.scenarioGroups.findOne({
-      name: req.params.name,
-    });
+    // Резолв — В СКОУПЕ активного проекта (см. код-ревью FIX4), см. PUT /groups/:name.
+    const scoped = await scopedGroupFilter(deps.store, req.params.name);
+    const existing = await deps.store.scenarioGroups.findOne(scoped);
     if (!existing) {
       res.status(404).json({ error: "group not found" });
       return;
@@ -472,31 +517,27 @@ export function scenarioGroupsRouter(deps: {
       res.status(400).json({ error: err });
       return;
     }
-    await deps.store.scenarioGroups.updateOne(
-      { name: req.params.name },
-      {
-        $set: {
-          overrides: overrides as Record<string, OverrideConfig>,
-          updatedAt: new Date(),
-        },
+    await deps.store.scenarioGroups.updateOne(scoped, {
+      $set: {
+        overrides: overrides as Record<string, OverrideConfig>,
+        updatedAt: new Date(),
       },
-    );
-    const updated = await deps.store.scenarioGroups.findOne({
-      name: req.params.name,
     });
+    const updated = await deps.store.scenarioGroups.findOne(scoped);
     res.json({ group: updated });
   });
 
   // ── Fan-out запуск набора ───────────────────────────────────────────────────
   // Группирует сценарии набора по эффективному конфигу (env+accountId+role+
-  // sessionName+network — см. buildFanOutPlan) и ставит ОДИН прогон на каждую
-  // различную группу. Overrides нет вовсе ⇒ одна группа со всеми сценариями,
-  // т.е. ровно текущее простое поведение — POST /runs со всем набором НЕ ломаем
-  // и НЕ трогаем, это отдельная точка входа.
+  // sessionName+network+timeouts — см. buildFanOutPlan) и ставит ОДИН прогон
+  // на каждую различную группу. Overrides нет вовсе ⇒ одна группа со всеми
+  // сценариями, т.е. ровно текущее простое поведение — POST /runs со всем
+  // набором НЕ ломаем и НЕ трогаем, это отдельная точка входа.
   r.post("/groups/:name/run", async (req, res) => {
-    const group = await deps.store.scenarioGroups.findOne({
-      name: req.params.name,
-    });
+    // Резолв — В СКОУПЕ активного проекта (см. код-ревью FIX4), см. PUT /groups/:name.
+    const group = await deps.store.scenarioGroups.findOne(
+      await scopedGroupFilter(deps.store, req.params.name),
+    );
     if (!group) {
       res.status(404).json({ error: "group not found" });
       return;
@@ -557,6 +598,7 @@ export function scenarioGroupsRouter(deps: {
           ? { sessionName: g.config.sessionName }
           : {}),
         ...(groupBrowserState ? { browserState: groupBrowserState } : {}),
+        ...(g.config.timeouts ? { timeouts: g.config.timeouts } : {}),
         ...(typeof live === "boolean" ? { live } : {}),
         trigger: { type: "api", actor },
       });

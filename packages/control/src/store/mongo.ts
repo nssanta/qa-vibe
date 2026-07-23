@@ -84,7 +84,30 @@ export class Store {
       { unique: true },
     );
     await this.catalogGroups.createIndex({ name: 1 }, { unique: true });
-    await this.scenarioGroups.createIndex({ name: 1 }, { unique: true });
+    // scenario_groups («Мои наборы», см. код-ревью FIX4): раньше был ГЛОБАЛЬНЫЙ
+    // уникальный индекс {name:1} — а PUT/DELETE/overrides/run искали набор по
+    // name БЕЗ скоупа проекта (см. http/routes/scenarioGroups.ts). Итог: два
+    // РАЗНЫХ проекта не могли завести набор с одинаковым слагом (ложный 409),
+    // хотя по факту это разные наборы. Меняем уникальность на compound
+    // (name, projectId) — тот же паттерн drop-old-then-create, что и у
+    // isDefault_1 выше (см. FIX1): СНАЧАЛА дропаем старый индекс `name_1`,
+    // если он остался от БД, поднятой до этого фикса — иначе он продолжил бы
+    // блокировать одинаковые имена в разных проектах ДАЖЕ после появления
+    // нового compound-индекса (Mongo допускает оба индекса одновременно, у
+    // них разные ключи → разные автоимена, конфликта имён индексов нет, но
+    // старая уникальность осталась бы в силе). Старые доки без projectId
+    // (индексируются как null) УЖЕ уникальны по name между собой — это
+    // гарантировал старый индекс, так что миграция не упадёт на E11000.
+    // Идемпотентно: на повторных стартах `name_1` уже нет (задропан прошлым
+    // стартом) — проверка просто пропускает drop, createIndex — no-op.
+    const scenarioGroupIndexes = await this.scenarioGroups.indexes();
+    if (scenarioGroupIndexes.some((i) => i.name === "name_1")) {
+      await this.scenarioGroups.dropIndex("name_1");
+    }
+    await this.scenarioGroups.createIndex(
+      { name: 1, projectId: 1 },
+      { unique: true },
+    );
     await this.accountGroups.createIndex({ name: 1 }, { unique: true });
     // Полный журнал шагов прогона: постраничная выборка по (seq, _id) —
     // «после этого id» плюс отбор по конкретному прогону.

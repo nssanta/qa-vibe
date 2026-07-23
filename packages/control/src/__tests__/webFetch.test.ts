@@ -119,6 +119,68 @@ test("fetchPage: сетевая ошибка на ОБЕИХ попытках �
   assert.match(result.error ?? "", /сетевая ошибка/);
 });
 
+// ── SSRF-гвард (код-ревью FIX7): валидация URL ДО пересылки ────────────────
+
+/** URL, которые SSRF-гвард обязан отклонить (см. llm/webFetch.ts assertSafeUrl). */
+const BLOCKED_URLS = [
+  "ftp://example.com/file", // недопустимая схема
+  "file:///etc/passwd", // недопустимая схема
+  "http://localhost/", // localhost по имени
+  "http://127.0.0.1/", // loopback IPv4
+  "http://127.0.0.1:8080/admin",
+  "http://0.0.0.0/", // unspecified
+  "http://10.0.0.5/", // частная сеть 10/8
+  "http://172.16.0.1/", // частная сеть 172.16/12
+  "http://172.31.255.255/", // верхняя граница 172.16/12
+  "http://192.168.1.1/", // частная сеть 192.168/16
+  "http://169.254.169.254/latest/meta-data/", // метаданные облака (link-local)
+  "http://metadata/computeMetadata/v1/", // метаданные облака по имени хоста
+  "http://metadata.google.internal/computeMetadata/v1/",
+  "http://[::1]/", // loopback IPv6
+  "http://[fc00::1]/", // ULA IPv6
+  "http://[fe80::1]/", // link-local IPv6
+];
+
+/** URL, которые SSRF-гвард обязан пропустить (публичные адреса/схемы). */
+const ALLOWED_URLS = [
+  "https://example.com/page",
+  "http://example.com/page",
+  "https://8.8.8.8/",
+  "https://171.16.0.1/", // похоже на 172.16/12, но НЕ входит (171 ≠ 172)
+  "https://192.169.1.1/", // похоже на 192.168/16, но НЕ входит (169 ≠ 168)
+];
+
+for (const url of BLOCKED_URLS) {
+  test(`fetchPage: SSRF-гвард отклоняет запрещённый URL "${url}" (без сетевого вызова)`, async () => {
+    let called = false;
+    const client = new HttpWebFetchClient(
+      { baseUrl: "http://x", token: "" },
+      (async () => {
+        called = true;
+        return new Response(JSON.stringify({ markdown: "ok" }), { status: 200 });
+      }) as unknown as typeof fetch,
+    );
+    await assert.rejects(() => client.fetchPage(url));
+    assert.equal(called, false, "запрос не должен был уйти в web-search-engine");
+  });
+}
+
+for (const url of ALLOWED_URLS) {
+  test(`fetchPage: SSRF-гвард пропускает разрешённый URL "${url}"`, async () => {
+    let called = false;
+    const client = new HttpWebFetchClient(
+      { baseUrl: "http://x", token: "" },
+      (async () => {
+        called = true;
+        return new Response(JSON.stringify({ markdown: "ok" }), { status: 200 });
+      }) as unknown as typeof fetch,
+    );
+    const result = await client.fetchPage(url);
+    assert.equal(called, true, "запрос должен был уйти в web-search-engine");
+    assert.equal(result.markdown, "ok");
+  });
+}
+
 test("fetchPage: таймаут (AbortError) трактуется как сетевая ошибка (ретраится)", async () => {
   let calls = 0;
   const client = new HttpWebFetchClient(

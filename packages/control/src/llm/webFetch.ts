@@ -7,6 +7,7 @@
  * agentLoop подменяли его fake-ом без сети.
  */
 
+import { isIP } from "node:net";
 import type { WebFetchConfig } from "../config.js";
 
 /** Результат обращения к web-search-engine за содержимым страницы. */
@@ -19,12 +20,106 @@ export interface WebFetchResult {
   error?: string;
 }
 
-/** Узкий интерфейс клиента «зрения» (для подмены fake-ом в тестах). */
+/**
+ * Узкий интерфейс клиента «зрения» (для подмены fake-ом в тестах).
+ *
+ * `fetchPage` НЕ бросает исключений на сетевых/HTTP-ошибках (они возвращаются
+ * как `{error}`) — ИСКЛЮЧЕНИЕ: SSRF-гвард (см. {@link assertSafeUrl}, код-ревью
+ * FIX7) бросает Error ДО пересылки запроса, если URL запрещён (приватная
+ * сеть/loopback/метаданные облака) или использует недопустимую схему. Это
+ * ловит вызывающий `agentLoop.executeTool` (общий try/catch вокруг вызова
+ * тула) и отдаёт модели как текст ошибки инструмента — не 500.
+ */
 export interface WebFetchClient {
-  /** Возвращает markdown/text страницы или текст ошибки. Не бросает исключений. */
+  /** Возвращает markdown/text страницы или текст ошибки; см. докстринг интерфейса про SSRF-гвард. */
   fetchPage(url: string): Promise<WebFetchResult>;
   /** true, если web-search-engine сконфигурирован (иначе тул недоступен). */
   isConfigured(): boolean;
+}
+
+/**
+ * Хосты, которые считаем локальными/метаданными облака (без резолва DNS —
+ * только буквальное имя хоста; резолв добавил бы задержку/сетевую
+ * зависимость и не покрывает случай, когда снаружи скормили уже IP).
+ */
+const BLOCKED_HOSTNAMES = new Set(["localhost", "metadata", "metadata.google.internal"]);
+
+/**
+ * IPv4-адрес указывает на приватную/служебную/loopback-сеть (SSRF-гвард, см.
+ * код-ревью FIX7): `127.0.0.0/8` и явный `0.0.0.0` (loopback/unspecified),
+ * `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` (частные сети RFC 1918),
+ * `169.254.0.0/16` (link-local — сюда же попадают метаданные облака,
+ * `169.254.169.254`).
+ *
+ * @param ip IPv4-адрес (уже проверен `net.isIP` === 4).
+ */
+function isBlockedIPv4(ip: string): boolean {
+  const octets = ip.split(".").map(Number);
+  const [a, b] = octets as [number, number, number, number];
+  if (a === 127) return true;
+  if (a === 0 && b === 0) return true;
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
+}
+
+/**
+ * IPv6-адрес указывает на loopback/link-local/ULA-сеть (SSRF-гвард): `::1`
+ * (loopback), `fc00::/7` (Unique Local Address — приватные сети), `fe80::/10`
+ * (link-local, тот же смысл, что и IPv4 169.254.0.0/16).
+ *
+ * @param ip IPv6-адрес (уже проверен `net.isIP` === 6).
+ */
+function isBlockedIPv6(ip: string): boolean {
+  const norm = ip.toLowerCase();
+  if (norm === "::1") return true;
+  if (norm.startsWith("fc") || norm.startsWith("fd")) return true;
+  if (norm.startsWith("fe80")) return true;
+  return false;
+}
+
+/**
+ * SSRF-гвард (код-ревью FIX7): проверяет URL ПЕРЕД пересылкой в
+ * web-search-engine — разрешены только схемы `http`/`https`, запрещены
+ * localhost/приватные/loopback/link-local хосты и адреса метаданных облака.
+ * web-search-engine — внутренний сервис, способный ходить в приватную сеть
+ * платформы; без этой проверки `web_fetch` был бы поверхностью SSRF (агент
+ * мог бы попросить его дёрнуть внутренний адрес).
+ *
+ * @param rawUrl Сырой URL из аргумента tool-вызова агента.
+ * @throws Error с понятным текстом, если URL невалиден или запрещён.
+ */
+function assertSafeUrl(rawUrl: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`web_fetch: невалидный URL "${rawUrl}"`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `web_fetch: недопустимая схема "${parsed.protocol}" — разрешены только http/https`,
+    );
+  }
+  // URL.hostname для IPv6 отдаёт хост в квадратных скобках ("[::1]") — снимаем
+  // их перед проверкой имени/IP.
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (BLOCKED_HOSTNAMES.has(hostname)) {
+    throw new Error(
+      `web_fetch: хост "${hostname}" запрещён (локальный адрес/метаданные облака)`,
+    );
+  }
+  const ipVersion = isIP(hostname);
+  const blocked =
+    (ipVersion === 4 && isBlockedIPv4(hostname)) ||
+    (ipVersion === 6 && isBlockedIPv6(hostname));
+  if (blocked) {
+    throw new Error(
+      `web_fetch: адрес "${hostname}" запрещён (приватная/служебная сеть)`,
+    );
+  }
 }
 
 /** Максимальная длина markdown/text в результате (бюджет промпта LLM). */
@@ -69,6 +164,9 @@ export class HttpWebFetchClient implements WebFetchClient {
           "web_fetch недоступен: QA_WEB_FETCH_URL не сконфигурирован на этом стенде",
       };
     }
+    // SSRF-гвард ДО пересылки в web-search-engine (см. код-ревью FIX7) — бросает
+    // Error (не возвращает {error}), см. докстринг WebFetchClient/assertSafeUrl.
+    assertSafeUrl(url);
     const endpoint = `${this.cfg.baseUrl.replace(/\/+$/, "")}/api/v1/web/fetch`;
     let lastError = "";
     for (let attempt = 0; attempt <= NETWORK_RETRIES; attempt++) {
