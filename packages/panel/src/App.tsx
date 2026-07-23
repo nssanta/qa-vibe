@@ -17,6 +17,7 @@ import { HelpSection } from "./sections/HelpSection";
 import { AccountsSection } from "./sections/AccountsSection";
 import { AnalyticsSection } from "./sections/AnalyticsSection";
 import { SchedulesSection } from "./sections/SchedulesSection";
+import { ProjectsSection } from "./sections/ProjectsSection";
 import { TemplateGallerySection } from "./sections/TemplateGallerySection";
 
 /** Флаг «онбординг-тур уже показывали» — чтобы не открывать его при каждом входе. */
@@ -115,6 +116,7 @@ export function App(): JSX.Element {
           {route.name === "accounts" && <AccountsSection />}
           {route.name === "analytics" && <AnalyticsSection />}
           {route.name === "schedules" && <SchedulesSection />}
+          {route.name === "projects" && <ProjectsSection />}
         </main>
       </div>
       <Tour open={tourOpen} onClose={closeTour} />
