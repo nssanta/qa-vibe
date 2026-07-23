@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
+import { ApiError } from "../api";
 import { listAccounts } from "../api/accounts";
+import { getBrowserProfiles } from "../api/browserProfiles";
 import {
   runGroupFanout,
   setGroupOverrides,
@@ -146,6 +148,23 @@ export function ScenarioGroupConfigPanel({
     [],
   );
 
+  // Профиль браузера (задача #31) — необязательный, только для «Запуск набора
+  // (по конфигу)» (fan-out): резолвится ОДИН раз и передаётся в КАЖДЫЙ прогон
+  // fan-out'а как база browserState (см. api/scenarioGroups.ts runGroupFanout).
+  // Модуль может быть не примонтирован (404/501) — тогда просто прячем селект.
+  const browserProfilesFetch = useFetch((signal) => getBrowserProfiles(signal), { intervalMs: 30000 });
+  const browserProfilesNotReady =
+    browserProfilesFetch.error instanceof ApiError &&
+    (browserProfilesFetch.error.status === 404 || browserProfilesFetch.error.status === 501);
+  const browserProfileOptions: SelectOption[] = useMemo(
+    () => [
+      { value: "", label: "(как в запуске)" },
+      ...(browserProfilesFetch.data?.profiles ?? []).map((p) => ({ value: p.name, label: p.title })),
+    ],
+    [browserProfilesFetch.data],
+  );
+  const [browserProfileName, setBrowserProfileName] = useState("");
+
   /** Слить патч в оверрайд сценария; поля со значением undefined убираем, пустой оверрайд — удаляем совсем. */
   const updateRow = (id: string, patch: Partial<OverrideConfig>): void => {
     setDraft((prev) => {
@@ -249,6 +268,7 @@ export function ScenarioGroupConfigPanel({
         env,
         actor: "panel",
         ...(accountId !== undefined ? { accountId, role } : {}),
+        ...(browserProfileName !== "" ? { browserProfile: browserProfileName } : {}),
       });
       setFanoutResult(res.runs);
       const first = res.runs[0];
@@ -389,6 +409,17 @@ export function ScenarioGroupConfigPanel({
           отменить правки
         </button>
         <span className="group-config-actions__spacer" />
+        {!browserProfilesNotReady && (
+          <label className="group-config-actions__browser-profile">
+            <span className="hint">профиль браузера</span>
+            <Select
+              value={browserProfileName}
+              onChange={setBrowserProfileName}
+              options={browserProfileOptions}
+              ariaLabel="Профиль браузера для запуска по конфигу"
+            />
+          </label>
+        )}
         <button
           type="button"
           className="btn-sm"

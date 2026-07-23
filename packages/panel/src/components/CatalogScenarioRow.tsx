@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { KindBadge } from "./Chip";
 import { effectiveOverride, type OverridesPatch } from "./CatalogScenarioCard";
-import { IconCopy, IconEdit, IconMoveFolder, IconPlay, IconTestDoc, IconTrash } from "./icons";
+import { CopyToProjectMenu } from "./CopyToProjectMenu";
+import { IconCopy, IconCopyToProject, IconEdit, IconMoveFolder, IconPlay, IconTestDoc, IconTrash } from "./icons";
 import type { SelectOption } from "./Select";
 import type { CatalogDensity } from "../hooks";
 import type { ScenarioMeta } from "../types";
@@ -110,6 +111,9 @@ export function CatalogScenarioRow({
   onArchive,
   copying,
   onCopy,
+  copyProjectOptions,
+  copyingToProject,
+  onCopyToProject,
   moving,
   groupOptions,
   currentGroupValue,
@@ -130,6 +134,10 @@ export function CatalogScenarioRow({
   onArchive: () => void;
   copying: boolean;
   onCopy: () => void;
+  /** Опции целевых проектов (кроме активного) — задача #33 copy-to-project. */
+  copyProjectOptions: SelectOption[];
+  copyingToProject: boolean;
+  onCopyToProject: (toProjectId: string) => void;
   moving: boolean;
   /** Опции меню «Переместить» (первая — «Без папки», см. CatalogSection.groupOptions). */
   groupOptions: SelectOption[];
@@ -222,6 +230,16 @@ export function CatalogScenarioRow({
         >
           <IconCopy size={14} />
         </button>
+        <CopyToProjectMenu
+          projects={copyProjectOptions}
+          busy={copyingToProject}
+          disabled={copyProjectOptions.length === 0}
+          triggerClassName="catalog-row__action-btn"
+          icon={<IconCopyToProject size={14} />}
+          ariaLabel={`Скопировать «${scenario.title}» в другой проект`}
+          title="Скопировать в другой проект"
+          onCopy={onCopyToProject}
+        />
         <MoveMenu
           scenarioTitle={scenario.title}
           options={groupOptions}

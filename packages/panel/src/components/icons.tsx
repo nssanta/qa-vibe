@@ -271,6 +271,17 @@ export function IconTrash({ size = 14 }: IconProps): JSX.Element {
   );
 }
 
+/** Документ со стрелкой вправо — «Скопировать в другой проект» (задача #18/#33). */
+export function IconCopyToProject({ size = 14 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <rect x="3" y="4" width="10" height="14" rx="1.4" />
+      <path d="M6 8.3h4M6 11.6h4" />
+      <path d="M14.5 8.5l4 3-4 3M18.3 11.5h-5.8" />
+    </svg>
+  );
+}
+
 /** Мини-иконка «тест/чек-лист» перед заголовком строки (декоративная). */
 export function IconTestDoc({ size = 14 }: IconProps): JSX.Element {
   return (

@@ -12,6 +12,7 @@ import {
   type TargetProfile,
 } from "../api/projects";
 import { ApiErrorBanner } from "../components/Banner";
+import { BrowserProfilesPanel } from "../components/BrowserProfilesPanel";
 import { confirmDialog } from "../components/ConfirmModal";
 import { LiveDot } from "../components/LiveDot";
 import { ProjectModal } from "../components/ProjectModal";
@@ -372,6 +373,8 @@ export function ProjectsSection(): JSX.Element {
           onSaved={() => refreshLocal()}
         />
       )}
+
+      <BrowserProfilesPanel />
     </div>
   );
 }

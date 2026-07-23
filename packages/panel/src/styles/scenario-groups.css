@@ -171,6 +171,16 @@
   flex: 1;
 }
 
+/* Профиль браузера (задача #31) для «Запустить набор (по конфигу)» — компактно,
+   в один ряд с остальными действиями (не тянется на всю ширину, как поля в
+   .mission-form__controls). */
+.group-config-actions__browser-profile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 160px;
+}
+
 .group-config-fanout-result {
   display: flex;
   align-items: center;

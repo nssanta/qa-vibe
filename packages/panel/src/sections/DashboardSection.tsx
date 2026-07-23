@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
 import { ApiError, createRun, getCatalog, getRuns, parseAccountKeyForRun } from "../api";
+import { getBrowserProfiles } from "../api/browserProfiles";
 import { listScenarioGroups } from "../api/scenarioGroups";
 import { getActiveProject, type ProjectDoc, type TargetProfile } from "../api/projects";
 import { AccountPicker } from "../components/AccountPicker";
@@ -13,7 +14,7 @@ import { LiveDot } from "../components/LiveDot";
 import { PassRateDonut } from "../components/PassRateDonut";
 import { PassRateTrend } from "../components/PassRateTrend";
 import { PlatformChips } from "../components/PlatformChips";
-import { Select } from "../components/Select";
+import { Select, type SelectOption } from "../components/Select";
 import { SkeletonRows, SkeletonStatCards } from "../components/Skeleton";
 import { StatCard } from "../components/StatCard";
 import { StatusBadge } from "../components/StatusBadge";
@@ -115,6 +116,21 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  // ── Профиль браузера (задача #31): именованный пресет «Состояния браузера» —
+  // необязательный, рядом со «Состоянием браузера» вручную. Не выбран (значение
+  // "") ⇒ прогон идёт БЕЗ профиля, поведение как раньше. Модуль может быть ещё
+  // не примонтирован бэкенд-агентом (404/501) — тогда просто прячем селект.
+  const browserProfilesFetch = useFetch((signal) => getBrowserProfiles(signal), { intervalMs: 30000 });
+  const browserProfilesNotReady =
+    browserProfilesFetch.error instanceof ApiError &&
+    (browserProfilesFetch.error.status === 404 || browserProfilesFetch.error.status === 501);
+  const browserProfiles = browserProfilesFetch.data?.profiles ?? [];
+  const [browserProfileName, setBrowserProfileName] = useState("");
+  const browserProfileOptions: SelectOption[] = [
+    { value: "", label: "— (по умолчанию)" },
+    ...browserProfiles.map((p) => ({ value: p.name, label: p.title })),
+  ];
+
   // ── Мои наборы: именованные списки сценариев для быстрого запуска — см.
   // packages/panel/src/api/scenarioGroups.ts. /groups может ещё не быть
   // примонтирован бэкенд-агентом — 404/501 трактуем как «модуль скоро появится».
@@ -213,6 +229,7 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
           ? { accountId: parsedAccount.accountId, role: parsedAccount.role }
           : {}),
         ...(hasBrowserState ? { browserState } : {}),
+        ...(browserProfileName !== "" ? { browserProfile: browserProfileName } : {}),
       });
       pushSuccessToast(`Прогон #${res.seq} поставлен в очередь — открыть →`, () =>
         navigate({ name: "run-detail", seq: res.seq }),
@@ -449,6 +466,20 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
               </span>
               <Switch checked={live} onChange={setLive} label="👁 Смотреть вживую" />
             </div>
+            {!browserProfilesNotReady && (
+              <label>
+                <span className="field-label-row">
+                  Профиль браузера
+                  <InfoTip text="Готовый именованный пресет «Состояния браузера» (движок/viewport/сеть/очистка) — управляется в разделе «Проекты». Не выбран — прогон идёт как обычно, без профиля." />
+                </span>
+                <Select
+                  value={browserProfileName}
+                  onChange={setBrowserProfileName}
+                  options={browserProfileOptions}
+                  ariaLabel="Профиль браузера"
+                />
+              </label>
+            )}
           </div>
 
           <BrowserStateControls value={browserState} onChange={setBrowserState} />

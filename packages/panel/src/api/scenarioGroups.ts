@@ -149,6 +149,12 @@ export interface RunGroupFanoutBody {
   role?: string;
   sessionName?: string;
   browserState?: RunBrowserStateInput;
+  /**
+   * Имя именованного профиля браузера (задача #31, см. api/browserProfiles.ts
+   * BrowserProfile.name) — резолвится ОДИН РАЗ и передаётся в КАЖДЫЙ прогон
+   * fan-out'а как база browserState (см. http/routes/scenarioGroups.ts).
+   */
+  browserProfile?: string;
   live?: boolean;
   actor?: string;
 }

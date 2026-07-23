@@ -1,0 +1,31 @@
+/* ── «Скопировать в проект →» (CopyToProjectMenu) — попап выбора цели ────────
+   Переиспользуется в Аккаунтах (vault) и в «Моих папках» каталога (свои
+   тесты) — см. components/CopyToProjectMenu.tsx. */
+
+.copy-to-project {
+  position: relative;
+  display: inline-flex;
+}
+
+.copy-to-project__popup {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 220px;
+  max-width: 280px;
+  padding: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  box-shadow: var(--shadow);
+}
+
+/* Внутри плотной строки CatalogScenarioRow попап не должен растягивать саму
+   строку — позиционируется относительно кнопки, но ширина фиксирована выше. */
+.catalog-row__actions .copy-to-project {
+  display: inline-flex;
+}
