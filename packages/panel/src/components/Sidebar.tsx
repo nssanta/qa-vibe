@@ -187,6 +187,9 @@ export function Sidebar({
             <div
               className={`nav-group ${hasActive ? "nav-group--active" : ""}`}
               key={group.id}
+              /* Категория несёт свой лёгкий цветовой оттенок (--cat-tint,
+                 см. карту в sidebar-nav.css) — читается по data-cat. */
+              data-cat={group.id}
             >
               <div className="nav-group__header">
                 <span className="nav-group__label">{group.label}</span>

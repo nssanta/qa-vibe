@@ -1,5 +1,15 @@
 import type { ReactNode } from "react";
 import { TARGET_HOST } from "../constants";
+import {
+  IconAccounts,
+  IconCatalog,
+  IconCopy,
+  IconDashboard,
+  IconGallery,
+  IconPalette,
+  IconSun,
+  IconTrends,
+} from "../components/icons";
 
 /* Справка-«комикс»: минимум слов, максимум наглядности. Все иллюстрации —
    инлайновый SVG (панель самодостаточна, CSP строгий: внешних файлов нет).
@@ -207,6 +217,74 @@ function Term({ icon, term, children }: { icon: ReactNode; term: string; childre
   );
 }
 
+/* ── Витрина «Скоро» (issue #35) ──────────────────────────────────────────
+   Данные — просто массив, добавить/убрать пункт = одна строка. Иконки — те
+   же, что уже есть в components/icons.tsx (переиспользуем под новый смысл,
+   без внешних либ и эмодзи). */
+type SoonItem = {
+  icon: (p: { size?: number }) => JSX.Element;
+  title: string;
+  text: string;
+};
+
+const SOON_ITEMS: SoonItem[] = [
+  {
+    icon: IconAccounts,
+    title: "Red/Blue team режимы",
+    text: "Атакующий и защищающийся сценарии в одном прогоне — проверка со встречных сторон.",
+  },
+  {
+    icon: IconTrends,
+    title: "Нагрузочные тесты",
+    text: "Профиль нагрузки поверх сценариев — как продукт держит параллельных пользователей.",
+  },
+  {
+    icon: IconGallery,
+    title: "Проверка макетов",
+    text: "Сверка вёрстки с дизайн-макетом: визуальные диффы и отклонения раскладки.",
+  },
+  {
+    icon: IconCatalog,
+    title: "Мульти-актёрные сценарии",
+    text: "Несколько ролей в одном сценарии — переписка, координация, гонки состояний.",
+  },
+  {
+    icon: IconDashboard,
+    title: "Проекты",
+    text: "Отдельные рабочие окружения: свои наборы, доступы и настройки под проект.",
+  },
+  {
+    icon: IconPalette,
+    title: "Профили браузера",
+    text: "Готовые профили (cookies, локаль, устройство) — переиспользуемые между прогонами.",
+  },
+  {
+    icon: IconCopy,
+    title: "Гибкий per-test конфиг",
+    text: "Переопределение параметров прогона на уровне отдельного теста.",
+  },
+  {
+    icon: IconSun,
+    title: "Ambient-статус",
+    text: "Фоновый индикатор здоровья стенда — виден без захода в панель.",
+  },
+];
+
+/** Одна карточка витрины «Скоро»: иконка + название + строка + бейдж. */
+function SoonCard({ icon, title, text }: SoonItem): JSX.Element {
+  const Icon = icon;
+  return (
+    <div className="help-step soon-card" data-augmented-ui="tl-clip br-clip border">
+      <span className="soon-card__badge">СКОРО</span>
+      <span className="soon-card__icon" aria-hidden="true">
+        <Icon size={22} />
+      </span>
+      <div className="help-step__title">{title}</div>
+      <p className="help-step__text">{text}</p>
+    </div>
+  );
+}
+
 /**
  * Раздел «Справка» — наглядный курс по столу автотестов: шаги-карточки с
  * рисованными SVG и визуальный словарь терминов. По-русски, в терминальном тоне.
@@ -282,6 +360,18 @@ export function HelpSection(): JSX.Element {
           <Term icon={<GlyphDiag />} term="🤖 Диагноз ИИ">
             у упавшего теста в деталке — LLM по-русски объяснит, почему упал и что чинить (повтор — из кэша).
           </Term>
+        </div>
+      </section>
+
+      <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
+        <div className="panel-block__header">
+          <h2>Что скоро</h2>
+          <span className="hint">в разработке · список пополняется</span>
+        </div>
+        <div className="soon-grid">
+          {SOON_ITEMS.map((item) => (
+            <SoonCard key={item.title} {...item} />
+          ))}
         </div>
       </section>
     </div>
