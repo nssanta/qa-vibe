@@ -1,6 +1,7 @@
 import cron from "node-cron";
 import { loadConfig } from "./config.js";
 import { Store } from "./store/mongo.js";
+import { ensureDefaultProject } from "./store/projects.js";
 import { Runner } from "./runner/runner.js";
 import { HitlBroker } from "./hitl/broker.js";
 import { Vault } from "./vault/vault.js";
@@ -35,6 +36,14 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const store = new Store(config.mongoUri, config.dbName);
   await store.connect();
+  // Сид дефолтного проекта ЗДЕСЬ, последовательно, ДО приёма запросов (см.
+  // код-ревью FIX1, HIGH): раньше сид был ленивым — на первом обращении
+  // какого-либо запроса (probe/каталог/т.п.), и параллельные первые запросы
+  // панели могли гонку check-then-act в ensureDefaultProject и создать 2+
+  // проекта с isDefault:true. Явный await здесь закрывает окно гонки —
+  // к моменту listen() дефолтный проект уже гарантированно ровно один
+  // (доп. страховка на уровне БД — partial-unique индекс, см. mongo.ts).
+  await ensureDefaultProject(store);
 
   const catalogPath = resolve(config.e2eDir, "..", "catalog", "catalog.json");
   // Реестр живых кадров (CDP screencast, вариант A): раннер публикует кадры
