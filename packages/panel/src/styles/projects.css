@@ -1,0 +1,214 @@
+/* Стили раздела «Проекты» (проекты + их цели: сайт/креды) и переключателя
+   проекта в HUD-полосе. ТОЛЬКО переменные тем (var(--...)), без хардкода
+   цветов — читаемо во всех 7 темах. */
+
+/* ── Переключатель проекта в HUD (рядом с ENV) ────────────────────────────── */
+.hud-bar__item--project {
+  min-width: 0;
+}
+
+/* Триггер выпадашки под характер HUD: как ENV-чип, но интерактивный. Собственный
+   фон/паддинги (перебивают дефолтный .ui-select__trigger — он крупнее для форм).
+   Двойной класс — чтобы перебить .ui-select__trigger независимо от порядка
+   подключения стилей в бандле. */
+.ui-select__trigger.project-switcher__trigger {
+  padding: 2px 8px;
+  min-width: 0;
+  max-width: 220px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.ui-select__trigger.project-switcher__trigger:hover {
+  border-color: var(--border-strong);
+}
+
+/* ── Список проектов ──────────────────────────────────────────────────────── */
+.projects-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.project-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+}
+
+.project-card--active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.project-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.project-card__title {
+  font-size: 15px;
+  color: var(--text);
+}
+
+.project-card__count {
+  margin-left: auto;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.project-card__note {
+  margin: 0;
+}
+
+.project-card__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ── Цели проекта ─────────────────────────────────────────────────────────── */
+.project-targets {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.project-targets__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.project-targets__title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.target-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
+
+.target-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-elevated);
+}
+
+.target-card--active {
+  border-color: color-mix(in srgb, var(--c-ok) 55%, var(--border));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-ok) 30%, transparent);
+}
+
+.target-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.target-card__name {
+  color: var(--text);
+}
+
+.target-card__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.target-card__meta-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.target-card__meta-k {
+  flex: 0 0 82px;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+}
+
+.target-card__meta-v {
+  color: var(--text);
+  font-family: var(--font-mono);
+  word-break: break-all;
+  min-width: 0;
+}
+
+.target-card__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+/* ── Модалки проекта/цели ─────────────────────────────────────────────────── */
+.project-modal__fields {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0;
+}
+
+.project-modal__fields label,
+.target-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Форма цели — две колонки на широком, одна на узком. Длинные URL-поля тянутся
+   на всю ширину (grid-column: 1 / -1). */
+.target-modal__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 8px 0;
+}
+
+.target-modal__field input {
+  min-width: 0;
+  width: 100%;
+}
+
+.target-modal__field--wide {
+  grid-column: 1 / -1;
+}
+
+/* Модалка цели шире дефолтной — под URL-поля в две колонки. Двойной класс —
+   чтобы перебить width базового .modal независимо от порядка стилей в бандле. */
+.modal.modal--wide {
+  max-width: 620px;
+  width: min(620px, calc(100vw - 32px));
+}
+
+@media (max-width: 560px) {
+  .target-modal__fields {
+    grid-template-columns: 1fr;
+  }
+}

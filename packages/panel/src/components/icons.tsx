@@ -75,6 +75,16 @@ export function IconAccounts({ size = 18 }: IconProps): JSX.Element {
   );
 }
 
+export function IconProjects({ size = 18 }: IconProps): JSX.Element {
+  return (
+    <svg width={size} height={size} {...base}>
+      <path d="M12 3l8 4.5-8 4.5-8-4.5z" />
+      <path d="M4 12l8 4.5 8-4.5" />
+      <path d="M4 16.5l8 4.5 8-4.5" />
+    </svg>
+  );
+}
+
 export function IconAnalytics({ size = 18 }: IconProps): JSX.Element {
   return (
     <svg width={size} height={size} {...base}>

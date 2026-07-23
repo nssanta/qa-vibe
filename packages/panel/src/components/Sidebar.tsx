@@ -19,6 +19,7 @@ import {
   IconHitl,
   IconPalette,
   IconPlus,
+  IconProjects,
   IconRedTeam,
   IconSchedule,
   IconTrends,
@@ -84,6 +85,12 @@ const NAV_ITEMS: NavItem[] = [
     icon: IconAccounts,
     hotkey: "g a",
   },
+  {
+    route: { name: "projects" },
+    label: "Проекты",
+    icon: IconProjects,
+    hotkey: "g p",
+  },
   { route: { name: "hitl" }, label: "HITL", icon: IconHitl, hotkey: "g h" },
   { route: { name: "help" }, label: "Справка", icon: IconHelp, hotkey: "?" },
 ];
@@ -108,7 +115,11 @@ const NAV_GROUPS: { id: string; label: string; routeNames: Route["name"][] }[] =
       routeNames: ["analytics", "trends"],
     },
     { id: "automation", label: "Автоматизация", routeNames: ["schedules"] },
-    { id: "access", label: "Доступ", routeNames: ["accounts", "hitl"] },
+    {
+      id: "access",
+      label: "Доступ",
+      routeNames: ["accounts", "projects", "hitl"],
+    },
   ];
 
 /** Пункты вне дерева категорий — плоский блок под ним (сейчас только «Справка»). */
@@ -307,7 +318,7 @@ export function Sidebar({
       <div className="sidebar__footer">
         <div className="sidebar__hotkeys hint">
           <div>r — обновить</div>
-          <div>g d/n/g/c/y/t/s/a/h — переходы</div>
+          <div>g d/n/g/c/y/t/s/a/p/h — переходы</div>
           <div>? — справка</div>
         </div>
 

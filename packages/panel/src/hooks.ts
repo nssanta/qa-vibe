@@ -118,6 +118,8 @@ export type Route =
   | { name: "accounts" }
   | { name: "analytics" }
   | { name: "schedules" }
+  /** Управление проектами и их целями (сайт + креды). */
+  | { name: "projects" }
   /** Галерея готовых тест-заготовок («взять как свой»). */
   | { name: "gallery" }
   /** Мастер создания теста с ИИ. `editId` задан — режим правки custom-сценария. */
@@ -203,6 +205,7 @@ function parseHash(hash: string): Route {
   if (parts[0] === "accounts") return { name: "accounts" };
   if (parts[0] === "analytics") return { name: "analytics" };
   if (parts[0] === "schedules") return { name: "schedules" };
+  if (parts[0] === "projects") return { name: "projects" };
   if (parts[0] === "gallery") return { name: "gallery" };
   if (parts[0] === "create") {
     return parts[1] !== undefined
@@ -233,6 +236,8 @@ export function routeToHash(route: Route): string {
       return "#/analytics";
     case "schedules":
       return "#/schedules";
+    case "projects":
+      return "#/projects";
     case "gallery":
       return "#/gallery";
     case "create":
@@ -418,6 +423,7 @@ function isTypingTarget(el: EventTarget | null): boolean {
  *  - `g` + `t` — перейти в тренды;
  *  - `g` + `s` — перейти в расписания;
  *  - `g` + `a` — перейти в аккаунты;
+ *  - `g` + `p` — перейти в проекты;
  *  - `g` + `h` — перейти в HITL.
  *
  * @param navigate Функция навигации (из useHashRoute).
@@ -459,6 +465,9 @@ export function useHotkeys(navigate: (route: Route) => void): void {
             break;
           case "a":
             navigate({ name: "accounts" });
+            break;
+          case "p":
+            navigate({ name: "projects" });
             break;
           case "h":
             navigate({ name: "hitl" });

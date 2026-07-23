@@ -1,5 +1,6 @@
 import { isPhosphorTheme, useSecondsSince, useSelectedEnv, type Theme } from "../hooks";
 import type { RunsHealth } from "../runStats";
+import { ProjectSwitcher } from "./ProjectSwitcher";
 
 /** Тултип/aria-подпись ambient-индикатора здоровья прогонов (см. HudHealthDot ниже). */
 function healthLabel(health: RunsHealth | null): string {
@@ -69,6 +70,7 @@ export function HudBar({
       <div className="hud-bar__spacer" />
 
       <div className="hud-bar__cluster">
+        <ProjectSwitcher />
         <span className="hud-bar__item">
           <span className="hud-bar__k">ENV</span>
           <span className={`hud-bar__env hud-bar__env--${env}`}>{env}</span>
