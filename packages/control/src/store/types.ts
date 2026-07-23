@@ -385,16 +385,38 @@ export interface CustomScenarioDoc {
 
 /**
  * Кэш LLM-диагноза упавшего теста (qa_db.ai_diagnoses). Ключ — (runSeq, testId):
- * повторный запрос отдаётся из кэша без обращения к LLM.
+ * повторный запрос отдаётся из кэша без обращения к LLM. Наполняется и
+ * авто-триггером на failed-прогонах (см. llm/autoDiagnose.ts), и ручным
+ * `POST /ai/diagnose`.
+ *
+ * Структурные поля (cause/failedStep/suggestion/confidence/likelyKnownIssue) —
+ * «ИИ-диагноз v2» (см. llm/diagnose.ts). Они ОПЦИОНАЛЬНЫ ради обратной
+ * совместимости со старыми документами (там их нет — только `diagnosis`,
+ * текстовое summary, как в v1).
  */
 export interface AiDiagnosisDoc {
   _id?: ObjectId;
   runSeq: number;
   /** testId теста (scenarioId либо `title::project`). */
   testId: string;
+  /**
+   * Текстовое summary диагноза. Для структурного диагноза v2 — собрано из
+   * cause+failedStep+suggestion; при фолбэке (модель не вернула валидный
+   * JSON даже после ретрая) — сырой текст ответа LLM целиком.
+   */
   diagnosis: string;
   model: string;
   createdAt: Date;
+  /** Вероятная причина падения (v2). */
+  cause?: string;
+  /** Какой именно шаг/действие упало (v2). */
+  failedStep?: string;
+  /** Что проверить в первую очередь (v2). */
+  suggestion?: string;
+  /** Уверенность модели в диагнозе (v2). */
+  confidence?: "low" | "medium" | "high";
+  /** Похоже ли на уже известную проблему (v2). */
+  likelyKnownIssue?: boolean;
 }
 
 // ── Расписания и вебхуки ───────────────────────────────────────────────────────

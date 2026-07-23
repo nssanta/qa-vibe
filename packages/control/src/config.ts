@@ -31,6 +31,12 @@ export interface Config {
   maxConcurrentRuns: number;
   /** LLM для QA-фич (черновик сценария, диагноз падений). */
   llm: LlmConfig;
+  /**
+   * Авто-диагноз LLM упавших тестов при завершении прогона со статусом failed
+   * (см. llm/autoDiagnose.ts) — фоновый, без нажатия кнопки. Default true;
+   * выключить — `QA_AUTO_DIAGNOSE=0` (напр. если LLM дорогой/шумит логами).
+   */
+  autoDiagnose: boolean;
   /** «Зрение» ИИ-агента сборки сценариев — клиент web-search-engine. */
   webFetch: WebFetchConfig;
   /**
@@ -73,6 +79,16 @@ function str(env: NodeJS.ProcessEnv, name: string, fallback: string): string {
 }
 
 /**
+ * Прочитать булево значение с дефолтом. Ложь: "0"/"false"/"no"/"off"
+ * (регистр не важен); всё остальное непустое трактуется как истина.
+ */
+function bool(env: NodeJS.ProcessEnv, name: string, fallback: boolean): boolean {
+  const v = env[name];
+  if (v === undefined || v.trim() === "") return fallback;
+  return !["0", "false", "no", "off"].includes(v.trim().toLowerCase());
+}
+
+/**
  * Загружает конфигурацию из env с валидацией.
  *
  * @param env Словарь окружения (по умолчанию process.env).
@@ -106,6 +122,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       proApiKey: str(env, "QA_LLM_PRO_API_KEY", ""),
       proModel: str(env, "QA_LLM_PRO_MODEL", ""),
     },
+    autoDiagnose: bool(env, "QA_AUTO_DIAGNOSE", true),
     webFetch: {
       baseUrl: str(env, "QA_WEB_FETCH_URL", ""),
       token: str(env, "QA_WEB_FETCH_TOKEN", ""),

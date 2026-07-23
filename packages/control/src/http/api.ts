@@ -7,6 +7,7 @@ import type { Runner } from "../runner/runner.js";
 import type { HitlBroker } from "../hitl/broker.js";
 import type { Vault } from "../vault/vault.js";
 import type {
+  AiDiagnosisDoc,
   CustomScenarioDoc,
   HitlKind,
   KnownIssueDoc,
@@ -27,6 +28,7 @@ import { applyRunEvents, parseRunEvents } from "../runner/events.js";
 import { diffRuns } from "../analytics/diff.js";
 import { computeFlaky } from "../analytics/flaky.js";
 import { testKey } from "../analytics/key.js";
+import { COMPLETED_STATUSES, findPrevRun } from "../analytics/prevRun.js";
 import type { LiveHub } from "../live/hub.js";
 import { parseLiveFrame, parseLiveInput } from "../live/hub.js";
 import { log } from "../log.js";
@@ -39,6 +41,7 @@ import type { LlmClient } from "../llm/client.js";
 import { LlmError } from "../llm/client.js";
 import { DraftError, draftScenario, editScenario } from "../llm/draft.js";
 import { diagnoseTest } from "../llm/diagnose.js";
+import { buildDiagnoseContext } from "../llm/diagnoseContext.js";
 import type { WebFetchClient } from "../llm/webFetch.js";
 import { UNCONFIGURED_WEB_FETCH } from "../llm/webFetch.js";
 import { schedulesRouter } from "./routes/schedules.js";
@@ -67,33 +70,6 @@ const VAULT_ROLES: readonly VaultRole[] = ["user", "admin"];
 /** Пауза (для внутреннего цикла лонг-полла). */
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
-}
-
-/** Статусы прогона, у которых есть осмысленный итоговый perTest. */
-const COMPLETED_STATUSES = ["passed", "failed"] as const;
-
-/**
- * Ищет предыдущий completed-прогон той же suite+env (меньший seq, ближайший).
- *
- * Берём небольшой батч кандидатов по seq desc и фильтруем по seq в коде —
- * так проще (не нужен $lt по числовому полю ни в реальном Mongo-запросе,
- * ни в тестовом in-memory сторе).
- *
- * @param store Store.
- * @param run   Прогон, для которого ищем предшественника.
- * @returns Предыдущий прогон или null, если это первый прогон suite+env.
- */
-async function findPrevRun(store: Store, run: RunDoc): Promise<RunDoc | null> {
-  const candidates = await store.runs
-    .find({
-      suite: run.suite,
-      env: run.env,
-      status: { $in: COMPLETED_STATUSES },
-    })
-    .sort({ seq: -1 })
-    .limit(20)
-    .toArray();
-  return candidates.find((r) => r.seq < run.seq) ?? null;
 }
 
 /**
@@ -1183,6 +1159,34 @@ export function apiRouter(deps: {
     }
   });
 
+  // Ответ /ai/diagnose: старое поле diagnosis (для обратной совместимости) +
+  // структурные поля v2, если они есть в документе (старые кэшированные
+  // записи без них просто их не отдают — панель на это не полагается пока).
+  function diagnosisDocToResponse(doc: AiDiagnosisDoc): {
+    diagnosis: string;
+    cause?: string;
+    failedStep?: string;
+    suggestion?: string;
+    confidence?: "low" | "medium" | "high";
+    likelyKnownIssue?: boolean;
+  } {
+    return {
+      diagnosis: doc.diagnosis,
+      ...(doc.cause !== undefined ? { cause: doc.cause } : {}),
+      ...(doc.failedStep !== undefined ? { failedStep: doc.failedStep } : {}),
+      ...(doc.suggestion !== undefined
+        ? { suggestion: doc.suggestion }
+        : {}),
+      ...(doc.confidence !== undefined ? { confidence: doc.confidence } : {}),
+      ...(doc.likelyKnownIssue !== undefined
+        ? { likelyKnownIssue: doc.likelyKnownIssue }
+        : {}),
+    };
+  }
+
+  // Ручной/принудительный ре-диагноз. Обычно панель читает уже готовое из
+  // кэша (наполненного авто-триггером на failed-прогонах, см. llm/autoDiagnose.ts) —
+  // эта ручка нужна для незакэшированных случаев и для ?force (пересчёт).
   r.post("/ai/diagnose", async (req, res) => {
     if (!deps.llm) {
       res.status(503).json({ error: "LLM не сконфигурирован" });
@@ -1199,10 +1203,12 @@ export function apiRouter(deps: {
         .json({ error: "runSeq (number) и testId (string) обязательны" });
       return;
     }
-    // Кэш по (runSeq, testId): повторный запрос — без обращения к LLM.
+    const force = req.query.force === "1" || req.query.force === "true";
+    // Кэш по (runSeq, testId): повторный запрос — без обращения к LLM, кроме
+    // ?force (принудительный пересчёт — перезаписывает кэш).
     const cached = await deps.store.aiDiagnoses.findOne({ runSeq, testId });
-    if (cached) {
-      res.json({ diagnosis: cached.diagnosis, cached: true });
+    if (cached && !force) {
+      res.json({ ...diagnosisDocToResponse(cached), cached: true });
       return;
     }
     const run = await deps.store.runs.findOne({ seq: runSeq });
@@ -1216,18 +1222,30 @@ export function apiRouter(deps: {
       return;
     }
     try {
-      const diagnosis = await diagnoseTest(deps.llm, {
-        test: target,
-        env: run.env,
-      });
-      await deps.store.aiDiagnoses.insertOne({
+      const ctx = await buildDiagnoseContext(deps.store, run, target);
+      const result = await diagnoseTest(deps.llm, ctx, { pro: pro === true });
+      const doc: AiDiagnosisDoc = {
         runSeq,
         testId,
-        diagnosis,
+        diagnosis: result.summary,
         model: deps.llm.modelName(pro === true),
         createdAt: new Date(),
-      });
-      res.json({ diagnosis, cached: false });
+        cause: result.cause,
+        failedStep: result.failedStep,
+        suggestion: result.suggestion,
+        confidence: result.confidence,
+        likelyKnownIssue: result.likelyKnownIssue,
+      };
+      if (force) {
+        await deps.store.aiDiagnoses.updateOne(
+          { runSeq, testId },
+          { $set: doc },
+          { upsert: true },
+        );
+      } else {
+        await deps.store.aiDiagnoses.insertOne(doc);
+      }
+      res.json({ ...diagnosisDocToResponse(doc), cached: false });
     } catch (err) {
       if (err instanceof LlmError) {
         res.status(422).json({ error: err.message });
