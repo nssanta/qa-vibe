@@ -84,6 +84,13 @@ export const OAUTH_PROVIDER_OPTIONS: {
 
 /** Аккаунт vault с замаскированным секретом (ответ GET /vault/accounts). */
 export interface VaultAccount {
+  /**
+   * Mongo _id аккаунта (строкой) — см. MaskedAccount.id на бэке. Нужен ТОЛЬКО
+   * для copy-в-проект (POST /vault/accounts/:id/copy, задача #18) — обычный
+   * CRUD (PUT/DELETE /vault/accounts) по-прежнему адресуется составным ключом
+   * env+role+email, id не трогает.
+   */
+  id: string;
   env: string;
   role: VaultRole;
   email: string;
@@ -197,6 +204,33 @@ export function deleteAccount(body: {
     method: "DELETE",
     body: JSON.stringify(body),
   });
+}
+
+/** Результат POST /vault/accounts/:id/copy (задача #18 copy-to-project). */
+export interface CopyAccountResult {
+  /** Mongo _id новой копии аккаунта в целевом проекте. */
+  accountId: string;
+  /** Сколько сохранённых сессий аккаунта скопировано вместе с ним. */
+  copiedSessions: number;
+}
+
+/**
+ * POST /vault/accounts/:id/copy — скопировать аккаунт (+ ВСЕ его сессии) в
+ * ДРУГОЙ проект («поделиться без общего пула», задача #18). `id` — Mongo _id
+ * аккаунта (см. VaultAccount.id выше), НЕ составной accountKey.
+ *
+ * @throws ApiError(404) — аккаунт-источник или целевой проект не найдены;
+ *   ApiError(409) — аккаунт с тем же env+role+email уже существует в целевом
+ *   проекте (не перезаписываем молча).
+ */
+export function copyAccountToProject(
+  id: string,
+  toProjectId: string,
+): Promise<CopyAccountResult> {
+  return apiFetch<CopyAccountResult>(
+    `/vault/accounts/${encodeURIComponent(id)}/copy`,
+    { method: "POST", body: JSON.stringify({ toProjectId }) },
+  );
 }
 
 // ── Папки-группы аккаунтов ─────────────────────────────────────────────────────

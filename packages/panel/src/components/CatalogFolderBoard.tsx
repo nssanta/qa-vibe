@@ -102,6 +102,9 @@ export function CatalogFolderBoard({
   onArchive,
   copyingIds,
   onCopy,
+  copyProjectOptions,
+  copyingProjectIds,
+  onCopyToProject,
   movingIds,
   onMoveToGroup,
   navigate,
@@ -130,6 +133,11 @@ export function CatalogFolderBoard({
   /** Id сценариев, для которых сейчас летит copyCustomScenario. */
   copyingIds: ReadonlySet<string>;
   onCopy: (scenario: ScenarioMeta) => void;
+  /** Опции целевых проектов (кроме активного) — задача #33 copy-to-project. */
+  copyProjectOptions: SelectOption[];
+  /** Id сценариев, для которых сейчас летит copyTestToProject. */
+  copyingProjectIds: ReadonlySet<string>;
+  onCopyToProject: (scenario: ScenarioMeta, toProjectId: string) => void;
   /** Id сценариев, для которых сейчас летит moveScenario (блокируем повторное перемещение). */
   movingIds: ReadonlySet<string>;
   onMoveToGroup: (scenario: ScenarioMeta, groupId: string | null) => void;
@@ -528,6 +536,9 @@ export function CatalogFolderBoard({
                             onArchive={() => onArchive(s)}
                             copying={copyingIds.has(s.id)}
                             onCopy={() => onCopy(s)}
+                            copyProjectOptions={copyProjectOptions}
+                            copyingToProject={copyingProjectIds.has(s.id)}
+                            onCopyToProject={(toProjectId) => onCopyToProject(s, toProjectId)}
                             moving={movingIds.has(s.id)}
                             groupOptions={groupOptions}
                             currentGroupValue={id === NONE_ID ? "" : id}

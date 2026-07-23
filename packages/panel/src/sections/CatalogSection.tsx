@@ -1,11 +1,20 @@
 import { useMemo, useState } from "react";
-import { ApiError, createRun, deleteCustomScenario, getCatalog, parseAccountKeyForRun, putCatalogOverride } from "../api";
+import {
+  ApiError,
+  copyTestToProject,
+  createRun,
+  deleteCustomScenario,
+  getCatalog,
+  parseAccountKeyForRun,
+  putCatalogOverride,
+} from "../api";
 import {
   copyBuiltinScenario,
   copyCustomScenario,
   listCatalogGroups,
   moveScenario,
 } from "../api/catalogGroups";
+import { getActiveProject, listProjects } from "../api/projects";
 import { suiteAccentStyle } from "../catalogAccent";
 import { listScenarioGroups, type ScenarioGroup } from "../api/scenarioGroups";
 import { AccountPicker } from "../components/AccountPicker";
@@ -70,6 +79,17 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
   const [bulkMoving, setBulkMoving] = useState(false);
   const [bulkCopying, setBulkCopying] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+
+  // ── Копирование СВОЕГО теста в другой проект (задача #33 copy-to-project) —
+  // список целей: все проекты, кроме активного (тот же источник, что у
+  // ProjectSwitcher: GET /projects).
+  const projectsFetch = useFetch((signal) => listProjects(signal), { intervalMs: 30000 });
+  const activeProjectFetch = useFetch((signal) => getActiveProject(signal), { intervalMs: 30000 });
+  const activeProjectId = activeProjectFetch.data?.project?._id ?? "";
+  const copyProjectOptions: SelectOption[] = (projectsFetch.data?.projects ?? [])
+    .filter((p) => p._id !== activeProjectId)
+    .map((p) => ({ value: p._id, label: p.name }));
+  const [copyingProjectIds, setCopyingProjectIds] = useState<Set<string>>(new Set());
 
   // ── Мои наборы: именованные запускаемые списки сценариев поверх выбранных
   // чекбоксами id (см. ScenarioGroupsBoard/ScenarioGroupModal). /groups может
@@ -277,6 +297,33 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
       pushErrorToast(`Не удалось скопировать «${scenario.title}»: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setCopyingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(scenario.id);
+        return next;
+      });
+    }
+  };
+
+  /**
+   * Скопировать СВОЙ тест в ДРУГОЙ проект (задача #33 copy-to-project) — в
+   * отличие от copyScenario выше, это ДОПОЛНИТЕЛЬНОЕ действие: копия появляется
+   * в целевом проекте, исходный тест остаётся на месте (не убираем и не
+   * перемещаем). Работает только для custom.* сценариев (см. CatalogFolderBoard
+   * — туда попадают только они).
+   */
+  const copyTestToOtherProject = async (scenario: ScenarioMeta, toProjectId: string): Promise<void> => {
+    setCopyingProjectIds((prev) => new Set(prev).add(scenario.id));
+    try {
+      const res = await copyTestToProject(scenario.id, toProjectId);
+      pushSuccessToast(`«${scenario.title}» скопирован в проект как «${res.scenario.title}»`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        pushErrorToast("Тест или целевой проект не найден");
+      } else {
+        pushErrorToast(`Не удалось скопировать «${scenario.title}»: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    } finally {
+      setCopyingProjectIds((prev) => {
         const next = new Set(prev);
         next.delete(scenario.id);
         return next;
@@ -558,6 +605,9 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
         onArchive={(s) => void archiveCustom(s)}
         copyingIds={copyingIds}
         onCopy={(s) => void copyScenario(s)}
+        copyProjectOptions={copyProjectOptions}
+        copyingProjectIds={copyingProjectIds}
+        onCopyToProject={(s, toProjectId) => void copyTestToOtherProject(s, toProjectId)}
         movingIds={movingIds}
         onMoveToGroup={(s, groupId) => void moveScenarioToGroup(s, groupId)}
         navigate={navigate}

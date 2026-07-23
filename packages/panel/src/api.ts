@@ -186,6 +186,13 @@ export function createRun(body: {
   sessionName?: string;
   /** Состояние браузера (см. RunBrowserStateInput выше). Не задано — дефолт профиля e2e. */
   browserState?: RunBrowserStateInput;
+  /**
+   * Имя именованного профиля браузера (задача #31, см. api/browserProfiles.ts
+   * BrowserProfile.name) — резолвится и мержится с browserState на бэке
+   * (профиль — база, явный browserState побеждает поле-в-поле). Не задано —
+   * прогон идёт без профиля (прежнее поведение).
+   */
+  browserProfile?: string;
 }): Promise<CreateRunResponse> {
   return apiFetch<CreateRunResponse>("/runs", {
     method: "POST",
@@ -532,6 +539,27 @@ export function deleteCustomScenario(
   return apiFetch<{ ok: boolean; archived: boolean }>(
     `/custom-scenarios/${encodeURIComponent(id)}`,
     { method: "DELETE" },
+  );
+}
+
+/**
+ * POST /custom-scenarios/:id/copy — скопировать кастомный тест в ДРУГОЙ
+ * проект (задача #33/copy-to-project, «поделиться без общего пула»). Копия
+ * заводится под НОВЫМ id (версия сбрасывается на 1, история версий исходника
+ * не переносится) — см. control/src/http/api.ts. Работает только для custom.*
+ * сценариев (встроенные код-сценарии сначала копируются «как свой» через
+ * copyBuiltinScenario, потом уже этой ручкой).
+ *
+ * @throws ApiError(400) — невалидный/отсутствующий toProjectId; ApiError(404) —
+ *   сценарий-источник или целевой проект не найдены.
+ */
+export function copyTestToProject(
+  scenarioId: string,
+  toProjectId: string,
+): Promise<CustomScenarioResponse> {
+  return apiFetch<CustomScenarioResponse>(
+    `/custom-scenarios/${encodeURIComponent(scenarioId)}/copy`,
+    { method: "POST", body: JSON.stringify({ toProjectId }) },
   );
 }
 

@@ -7,6 +7,7 @@ import {
   PLAN_OPTIONS,
   ROLE_OPTIONS,
   accountKey,
+  copyAccountToProject,
   deleteAccount,
   deleteSession,
   invalidateSession,
@@ -25,10 +26,12 @@ import {
   type VaultRole,
   type VaultSession,
 } from "../api/accounts";
+import { getActiveProject, listProjects } from "../api/projects";
 import { AccountFolderBoard } from "../components/AccountFolderBoard";
 import { AddSessionWizard } from "../components/AddSessionWizard";
 import { ApiErrorBanner } from "../components/Banner";
 import { confirmDialog } from "../components/ConfirmModal";
+import { CopyToProjectMenu } from "../components/CopyToProjectMenu";
 import { LiveDot } from "../components/LiveDot";
 import { Select, type SelectOption } from "../components/Select";
 import { SkeletonRows } from "../components/Skeleton";
@@ -313,12 +316,19 @@ function AccountMiniCard({
   onEdit,
   onAddSession,
   onDelete,
+  copyProjectOptions,
+  copyBusy,
+  onCopyToProject,
 }: {
   account: VaultAccount;
   busy: boolean;
   onEdit: () => void;
   onAddSession: () => void;
   onDelete: () => void;
+  /** Опции целевых проектов (кроме активного) — задача #18 copy-to-project. */
+  copyProjectOptions: SelectOption[];
+  copyBusy: boolean;
+  onCopyToProject: (toProjectId: string) => void;
 }): JSX.Element {
   const hasLabel = account.label !== undefined && account.label !== "";
   return (
@@ -348,6 +358,13 @@ function AccountMiniCard({
         <button type="button" className="btn-sm" disabled={busy} onClick={onAddSession}>
           + Сессия
         </button>
+        <CopyToProjectMenu
+          projects={copyProjectOptions}
+          busy={copyBusy}
+          disabled={busy || copyProjectOptions.length === 0}
+          title="Скопировать аккаунт (+ сессии) в другой проект"
+          onCopy={onCopyToProject}
+        />
         <button type="button" className="btn-sm btn-sm--danger" disabled={busy} onClick={onDelete}>
           {busy ? "…" : "Удалить"}
         </button>
@@ -367,6 +384,7 @@ function AccountsBlock(): JSX.Element {
   const [formTarget, setFormTarget] = useState<"new" | VaultAccount | null>(null);
   const [deletingKeys, setDeletingKeys] = useState<Set<string>>(new Set());
   const [movingKeys, setMovingKeys] = useState<Set<string>>(new Set());
+  const [copyingKeys, setCopyingKeys] = useState<Set<string>>(new Set());
   const [wizardTarget, setWizardTarget] = useState<VaultAccount | null>(null);
 
   const accounts = accountsQuery.data?.accounts ?? [];
@@ -379,6 +397,15 @@ function AccountsBlock(): JSX.Element {
   const groups = groupsQuery.data?.groups ?? [];
   const groupsOtherError = groupsNotReady ? null : groupsQuery.error;
   const groupNameById = new Map(groups.map((g) => [g._id, g.name]));
+
+  // ── Копирование в другой проект (задача #18) — список целей: все проекты,
+  // кроме активного (см. ProjectSwitcher — тот же источник GET /projects).
+  const projectsQuery = useFetch((signal) => listProjects(signal), { intervalMs: 30000 });
+  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), { intervalMs: 30000 });
+  const activeProjectId = activeProjectQuery.data?.project?._id ?? "";
+  const copyProjectOptions: SelectOption[] = (projectsQuery.data?.projects ?? [])
+    .filter((p) => p._id !== activeProjectId)
+    .map((p) => ({ value: p._id, label: p.name }));
 
   const onSaved = (): void => {
     setFormTarget(null);
@@ -432,6 +459,32 @@ function AccountsBlock(): JSX.Element {
       }
     } finally {
       setMovingKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
+
+  /** Скопировать аккаунт (+ его сессии) в другой проект (задача #18 copy-to-project). */
+  const onCopyAccount = async (a: VaultAccount, toProjectId: string): Promise<void> => {
+    const key = accountKey(a);
+    setCopyingKeys((prev) => new Set(prev).add(key));
+    try {
+      const res = await copyAccountToProject(a.id, toProjectId);
+      pushSuccessToast(
+        `«${a.email}» скопирован в проект${res.copiedSessions > 0 ? ` (сессий: ${res.copiedSessions})` : ""}`,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        pushErrorToast(`«${a.email}» уже есть в этом проекте`);
+      } else if (err instanceof ApiError && err.status === 404) {
+        pushErrorToast("Аккаунт или целевой проект не найден");
+      } else {
+        pushErrorToast(`Не удалось скопировать: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    } finally {
+      setCopyingKeys((prev) => {
         const next = new Set(prev);
         next.delete(key);
         return next;
@@ -539,6 +592,13 @@ function AccountsBlock(): JSX.Element {
                         >
                           + Сессия
                         </button>
+                        <CopyToProjectMenu
+                          projects={copyProjectOptions}
+                          busy={copyingKeys.has(key)}
+                          disabled={busy || copyProjectOptions.length === 0}
+                          title="Скопировать аккаунт (+ сессии) в другой проект"
+                          onCopy={(toProjectId) => void onCopyAccount(a, toProjectId)}
+                        />
                         <button
                           type="button"
                           className="btn-sm btn-sm--danger"
@@ -574,6 +634,9 @@ function AccountsBlock(): JSX.Element {
               onEdit={() => setFormTarget(a)}
               onAddSession={() => setWizardTarget(a)}
               onDelete={() => void onDelete(a)}
+              copyProjectOptions={copyProjectOptions}
+              copyBusy={copyingKeys.has(accountKey(a))}
+              onCopyToProject={(toProjectId) => void onCopyAccount(a, toProjectId)}
             />
           )}
         />
