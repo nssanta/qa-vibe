@@ -3504,6 +3504,7 @@ body::after {
   .page > *,
   .panel-block,
   .panel-block--focus,
+  .doc-card--focus,
   .stat-card,
   body::after,
   .mission-console::before,
@@ -4454,6 +4455,205 @@ body::after {
   }
   100% {
     box-shadow: var(--elev);
+  }
+}
+
+/* ── Справка → ДОКУМЕНТАЦИЯ (issue #24) ─────────────────────────────────────
+   Оглавление (doc-toc), карточки разделов (doc-card) с лёгким уровнем (brief) +
+   полным в <details> (doc-details). Всё на токенах тем → живёт во всех 7 темах;
+   augmented-ui-фаски как у прочих блоков панели. */
+
+/* Отступ якоря под липкую HUD-полосу — чтобы блок не прятался под неё при скролле. */
+.doc-scroll,
+.doc-card {
+  scroll-margin-top: calc(var(--hud-h) + 16px);
+}
+
+/* Оглавление — обёртка чипов-ссылок. */
+.doc-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.doc-toc__link {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 5px 10px;
+  cursor: pointer;
+  transition:
+    color 0.14s ease-out,
+    border-color 0.14s ease-out;
+}
+
+.doc-toc__link:hover {
+  color: var(--accent);
+  border-color: var(--border-strong);
+}
+
+:root[data-theme^="phosphor"] .doc-toc__link:hover {
+  text-shadow: var(--ts-accent);
+}
+
+/* Список карточек-разделов. */
+.doc-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.doc-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background-color: var(--bg-elevated);
+  background-image: var(--panel-grad);
+  transition: border-color 0.16s ease-out;
+}
+
+.doc-card[data-augmented-ui] {
+  border: none;
+  border-radius: 0;
+  --aug-tl: 10px;
+  --aug-br: 10px;
+  --aug-border-bg: var(--border);
+}
+
+.doc-card:hover {
+  --aug-border-bg: var(--border-strong);
+  border-color: var(--border-strong);
+}
+
+.doc-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.doc-card__icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+}
+
+:root[data-theme^="phosphor"] .doc-card__icon {
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 42%, transparent));
+}
+
+.doc-card__title {
+  margin: 0;
+  margin-right: auto; /* прижимает мету (ссылку + дату) к правому краю */
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+:root[data-theme^="phosphor"] .doc-card__title {
+  text-shadow: var(--ts-accent);
+}
+
+.doc-card__open {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.doc-card__open:hover {
+  text-decoration: underline;
+}
+
+.doc-card__updated {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  opacity: 0.8;
+  white-space: nowrap;
+}
+
+.doc-card__brief {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.doc-card__brief strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Полный уровень — разворачиваемое «Как пользоваться». */
+.doc-details {
+  border-top: 1px dashed var(--rule);
+  padding-top: 9px;
+}
+
+.doc-details__summary {
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent);
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  user-select: none;
+}
+
+.doc-details__summary::-webkit-details-marker {
+  display: none;
+}
+
+.doc-details__summary::before {
+  content: "▸";
+  display: inline-block;
+  transition: transform 0.15s ease-out;
+}
+
+.doc-details[open] .doc-details__summary::before {
+  transform: rotate(90deg);
+}
+
+.doc-details__summary:hover {
+  text-decoration: underline;
+}
+
+.doc-details__list {
+  margin-top: 10px;
+}
+
+/* Кратковременная подсветка карточки-раздела при переходе из оглавления —
+   тот же жест, что panel-block--focus, но садится на «нет тени» (у карточки
+   базовой --elev нет). Гасится под reduced-motion (централизованный блок). */
+.doc-card--focus {
+  animation: doc-focus 1.6s ease-out 1;
+}
+
+@keyframes doc-focus {
+  0% {
+    box-shadow: none;
+  }
+  22% {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent),
+      0 0 14px -2px color-mix(in srgb, var(--accent) 42%, transparent);
+  }
+  100% {
+    box-shadow: none;
   }
 }
 
