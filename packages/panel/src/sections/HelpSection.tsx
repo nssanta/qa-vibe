@@ -1,22 +1,40 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TARGET_HOST } from "../constants";
-import { takeHelpSoonIntent } from "../hooks";
+import { routeToHash, takeHelpSoonIntent, type Route } from "../hooks";
 import {
   IconAccounts,
   IconAgent,
+  IconAnalytics,
   IconBlueTeam,
+  IconCatalog,
   IconCopy,
   IconDashboard,
   IconGallery,
+  IconHitl,
   IconPalette,
+  IconPlus,
   IconRedTeam,
+  IconSchedule,
   IconSun,
   IconTrends,
 } from "../components/icons";
 
-/* Справка-«комикс»: минимум слов, максимум наглядности. Все иллюстрации —
-   инлайновый SVG (панель самодостаточна, CSP строгий: внешних файлов нет).
-   Штрих — currentColor, поэтому картинки живут во всех 7 темах. */
+/* Справка = ДОКУМЕНТАЦИЯ панели: «и лёгкая, и полная».
+   — Лёгкий уровень: короткий онбординг «Быстрый старт» + краткое «что это» у
+     каждого раздела (всегда на виду).
+   — Полный уровень: у каждого раздела разворачиваемое «Как пользоваться»
+     (<details>), словарь терминов и дорожная карта.
+   Навигация — оглавление вверху (мягкий скролл к разделу, с подсветкой).
+   Контент держим ДАННЫМИ (DOC_SECTIONS / SOON_ITEMS) — дополнять фичи = одна
+   строка. Все иллюстрации — инлайновый SVG (CSP строгий, внешних файлов нет);
+   штрих — currentColor, поэтому картинки живут во всех 7 темах.
+
+   Дата описания разделов: 2026-07-23. Реальных скриншотов тут нет намеренно
+   (агент их вставить не может) — их место занимают иконки/рисованные SVG; вставка
+   скриншотов — отдельный follow-up. */
+
+/** Единая дата последнего обновления описаний (показывается у каждого раздела). */
+const DOC_UPDATED = "2026-07-23";
 
 const svgBase = {
   fill: "none",
@@ -220,7 +238,325 @@ function Term({ icon, term, children }: { icon: ReactNode; term: string; childre
   );
 }
 
-/* ── Витрина «Скоро» (issue #35) ──────────────────────────────────────────
+/* ── Документация по разделам платформы (issue #24) ─────────────────────────
+   Данные, а не разметка: добавить/поправить раздел = один объект в массиве.
+   Иконки — те же, что в сайдбаре (components/icons.tsx), чтобы описание
+   визуально совпадало с реальным пунктом навигации. `brief` — лёгкий уровень
+   (всегда на виду), `usage` — полный (в разворачиваемом <details>). `to` —
+   опциональный маршрут для ссылки «Открыть раздел →» (деталка прогона своего
+   прямого пункта в навигации не имеет — открывается из Дашборда). */
+type DocSection = {
+  /** Якорь для оглавления (id элемента в DOM). */
+  id: string;
+  /** Иконка раздела — та же, что в сайдбаре. */
+  icon: (p: { size?: number }) => JSX.Element;
+  /** Заголовок раздела (как в навигации). */
+  title: string;
+  /** Короткая подпись для оглавления. */
+  nav: string;
+  /** Лёгкий уровень: «что это» одной-двумя фразами. */
+  brief: ReactNode;
+  /** Полный уровень: «как пользоваться» — пункты в <details>. */
+  usage: ReactNode[];
+  /** Маршрут для перехода в сам раздел (если у него есть пункт навигации). */
+  to?: Route;
+};
+
+const DOC_SECTIONS: DocSection[] = [
+  {
+    id: "doc-dashboard",
+    icon: IconDashboard,
+    title: "Дашборд",
+    nav: "Дашборд",
+    to: { name: "dashboard" },
+    brief: (
+      <>
+        Пульт и главная. Сводка здоровья (кольцо pass-rate, тренд, разбивка по наборам), форма запуска прогона, блок{" "}
+        <strong>«Сейчас»</strong> (живые running/queued) и <strong>«Журнал»</strong> последних прогонов.
+      </>
+    ),
+    usage: [
+      <>
+        <strong>Сводка</strong> сверху: кольцо pass-rate по последним завершённым прогонам, спарклайн-тренд и разбивка по
+        наборам — быстрый ответ «всё ли зелёное».
+      </>,
+      <>
+        <strong>Запуск прогона</strong>: выбери набор (daily / smoke / regression либо по зоне web / admin / telegram),
+        окружение (dev / prod / local), при необходимости — доп. платформы и аккаунт под входом, жми{" "}
+        <strong>«Запустить»</strong>. Запуск по проду просит подтверждение (боевой режим).
+      </>,
+      <>
+        <strong>«Мои наборы»</strong> — именованные списки сценариев запускаются одним кликом (окружение берётся из формы
+        выше).
+      </>,
+      <>
+        <strong>«Сейчас»</strong> — что идёт и что ждёт очереди прямо в эту минуту; <strong>«Журнал»</strong> — лента
+        последних прогонов, клик по строке открывает деталку прогона.
+      </>,
+    ],
+  },
+  {
+    id: "doc-create",
+    icon: IconPlus,
+    title: "Новый тест",
+    nav: "Новый тест",
+    to: { name: "create" },
+    brief: (
+      <>
+        Конструктор сценариев с <strong>ИИ-ассистентом</strong>: опиши проверку обычными словами — ИИ разложит её на шаги
+        из белого списка; шаги можно править вручную и сохранить в Каталог.
+      </>
+    ),
+    usage: [
+      <>
+        <strong>Шаг 1 · Опиши</strong>: напиши по-русски, что открыть, что проверить, что спросить у бота. Рядом —
+        галерея готовых примеров и список того, что ИИ умеет разложить.
+      </>,
+      <>
+        <strong>«🤖 Собрать шаги с ИИ»</strong> превращает описание в шаги (открыть страницу, кликнуть/ввести, проверить
+        текст или элемент, спросить бота, подождать). Если LLM на стенде не настроена — шаги можно собрать вручную.
+      </>,
+      <>
+        <strong>Шаг 2 · Шаги</strong>: правь каждый шаг руками либо попроси ИИ изменить набор словами («добавь проверку
+        заголовка», «убери шаг 3»).
+      </>,
+      <>
+        <strong>Шаг 3 · Сохрани</strong>: тест уходит в Каталог как custom-сценарий — оттуда его можно запускать и класть
+        в наборы.
+      </>,
+    ],
+  },
+  {
+    id: "doc-gallery",
+    icon: IconGallery,
+    title: "Галерея",
+    nav: "Галерея",
+    to: { name: "gallery" },
+    brief: (
+      <>
+        Готовые <strong>целые</strong> сценарии, сгруппированные по категориям — стартовый набор проверок «из коробки».
+      </>
+    ),
+    usage: [
+      <>Фильтр по названию / описанию / категории — поле поиска сверху.</>,
+      <>
+        <strong>«Взять как свой»</strong> создаёт редактируемую копию заготовки и открывает её в конструкторе «Новый
+        тест».
+      </>,
+    ],
+  },
+  {
+    id: "doc-catalog",
+    icon: IconCatalog,
+    title: "Каталог",
+    nav: "Каталог",
+    to: { name: "catalog" },
+    brief: (
+      <>
+        Хранилище всех сценариев: аккордеоны по наборам, <strong>умный поиск</strong>, инлайн-настройки (override),{" "}
+        <strong>«Мои папки»</strong> и <strong>«Мои наборы»</strong>, точечный и массовый запуск.
+      </>
+    ),
+    usage: [
+      <>
+        <strong>Умный поиск</strong> — опечатко-устойчивый, по id / заголовку / описанию / наборам / тегам / типам шагов /
+        текстам проверок, с подсветкой совпадений; считается целиком на клиенте.
+      </>,
+      <>
+        <strong>Запуск</strong>: ▶ на карточке — точечно; отметь чекбоксами несколько сценариев — появится плавающая
+        панель массового запуска (окружение, платформы).
+      </>,
+      <>
+        <strong>«Мои папки»</strong> — свои папки для custom-сценариев с drag&drop и копированием; <strong>«Мои
+        наборы»</strong> — именованные запускаемые списки поверх отмеченных сценариев.
+      </>,
+      <>
+        Инлайн-<strong>override</strong> на карточке — временно переопределить параметры сценария; <strong>карантин</strong>{" "}
+        — исключить нестабильный сценарий из прогонов, оставив в каталоге.
+      </>,
+    ],
+  },
+  {
+    id: "doc-analytics",
+    icon: IconAnalytics,
+    title: "Аналитика",
+    nav: "Аналитика",
+    to: { name: "analytics" },
+    brief: (
+      <>
+        Разбор результатов: обзор по всем прогонам, отчёт одного прогона, <strong>дифф</strong> против базы (что
+        сломалось / что починили), радар <strong>флаки</strong>-тестов и известные проблемы.
+      </>
+    ),
+    usage: [
+      <>
+        Выбери <strong>прогон для анализа</strong> — соберутся его отчёт и сравнение с базой (предыдущий прогон / эталон
+        golden / конкретный прогон).
+      </>,
+      <>
+        <strong>Радар флаки</strong> и <strong>известные проблемы</strong> считаются независимо от выбора — по всей
+        истории.
+      </>,
+      <>
+        Каждый блок сам переживает отсутствие своего эндпоинта (модуль ещё не подключён на бэке) — раздел не падает
+        целиком.
+      </>,
+    ],
+  },
+  {
+    id: "doc-trends",
+    icon: IconTrends,
+    title: "Тренды",
+    nav: "Тренды",
+    to: { name: "trends" },
+    brief: (
+      <>
+        Динамика по сценариям: pass-rate и средняя длительность за историю прогонов + <strong>спарклайн</strong> исходов
+        каждого сценария.
+      </>
+    ),
+    usage: [
+      <>
+        <strong>Сортировка</strong>: «умная» (проблемные и часто гоняемые — вверх), по pass-rate или по средней
+        длительности.
+      </>,
+      <>Спарклайн — цепочка последних исходов сценария (passed / failed / …), собирается из деталок последних прогонов.</>,
+    ],
+  },
+  {
+    id: "doc-schedules",
+    icon: IconSchedule,
+    title: "Расписания",
+    nav: "Расписания",
+    to: { name: "schedules" },
+    brief: <>Автопрогоны по cron-таймеру: набор + окружение запускаются сами по расписанию.</>,
+    usage: [
+      <>
+        Создай расписание формой (набор, окружение, cron). Человекочитаемое описание расписания и время следующего
+        запуска показываются в таблице.
+      </>,
+      <>Тумблер вкл/выкл — прямо в строке таблицы, без открытия формы правки.</>,
+    ],
+  },
+  {
+    id: "doc-accounts",
+    icon: IconAccounts,
+    title: "Аккаунты",
+    nav: "Аккаунты",
+    to: { name: "accounts" },
+    brief: (
+      <>
+        Vault тестовых аккаунтов и сохранённых <strong>сессий</strong>: прогоны входят под нужной ролью, переиспользуя
+        живую сессию вместо повторного логина.
+      </>
+    ),
+    usage: [
+      <>
+        <strong>Аккаунт</strong> = окружение + роль + email; пароль хранится в vault зашифрованным. Аккаунты
+        раскладываются по папкам.
+      </>,
+      <>
+        <strong>Сессии</strong> — сохранённые Playwright-сессии со статусом «жива / протухла»; <strong>«Проверить»</strong>{" "}
+        (probe) проверяет живость прямо сейчас, есть инвалидация и удаление.
+      </>,
+      <>
+        <strong>Мастер «Добавить сессию»</strong> — с конкретного аккаунта (окружение / роль / email уже известны) или
+        отдельной кнопкой; для ручного захвата входа есть e2e-команда захвата.
+      </>,
+    ],
+  },
+  {
+    id: "doc-hitl",
+    icon: IconHitl,
+    title: "HITL",
+    nav: "HITL",
+    to: { name: "hitl" },
+    brief: (
+      <>
+        Human-in-the-loop: когда тесту нужен живой человек (код из СМС / почты, подтверждение действия) — запросы копятся
+        здесь.
+      </>
+    ),
+    usage: [
+      <>
+        Открытые запросы показывают вид, прогон, время создания и истечения; отвечаешь текстом (код / подтверждение /
+        значение).
+      </>,
+      <>
+        Пустой экран — это норма: запросы появляются сами, когда возникают. Бейдж на пункте «HITL» в сайдбаре считает
+        ожидающие.
+      </>,
+    ],
+  },
+  {
+    id: "doc-run",
+    icon: IconAgent,
+    title: "Деталка прогона",
+    nav: "Деталка прогона",
+    brief: (
+      <>
+        Полная картина одного прогона: статистика, список тестов, живой прогресс, артефакты падений и{" "}
+        <strong>«🤖 Диагноз ИИ»</strong>. Открывается кликом по прогону в «Журнале» или «Сейчас».
+      </>
+    ),
+    usage: [
+      <>
+        Два вида: <strong>«Обзор»</strong> (тесты с фильтром failed / skipped; раскрытие строки — ошибка, скрин / видео /
+        трейс) и <strong>«Живой лог»</strong> (журнал событий прогона в реальном времени).
+      </>,
+      <>
+        <strong>Артефакты</strong>: скриншот — превью (клик = новая вкладка), видео — инлайн-плеер, трейс — Playwright
+        Trace Viewer; плюс ссылки «HTML-отчёт» и «Артефакты».
+      </>,
+      <>
+        <strong>«🤖 Диагноз ИИ»</strong> по-русски объясняет причину падения (повтор — из кэша). <strong>«↻ Повторить
+        прогон»</strong> — та же конфигурация; упавшие тесты можно перезапустить точечно.
+      </>,
+      <>
+        Пока прогон живой — доступны <strong>«Остановить»</strong> и ввод для HITL прямо из лога; «Открыть в Каталоге →»
+        ведёт к сценарию теста.
+      </>,
+    ],
+  },
+];
+
+/** Одна карточка документации раздела: лёгкий уровень (brief) + полный (details). */
+function DocCard({ section, focused }: { section: DocSection; focused: boolean }): JSX.Element {
+  const Icon = section.icon;
+  return (
+    <div
+      id={section.id}
+      className={`doc-card ${focused ? "doc-card--focus" : ""}`}
+      data-augmented-ui="tl-clip br-clip border"
+    >
+      <div className="doc-card__head">
+        <span className="doc-card__icon" aria-hidden="true">
+          <Icon size={20} />
+        </span>
+        <h3 className="doc-card__title">{section.title}</h3>
+        {section.to !== undefined && (
+          <a className="doc-card__open" href={routeToHash(section.to)}>
+            Открыть раздел →
+          </a>
+        )}
+        <span className="doc-card__updated" title="Дата последнего обновления описания">
+          обн. {DOC_UPDATED}
+        </span>
+      </div>
+      <p className="doc-card__brief">{section.brief}</p>
+      <details className="doc-details">
+        <summary className="doc-details__summary">Как пользоваться</summary>
+        <ul className="help-list doc-details__list">
+          {section.usage.map((u, i) => (
+            <li key={i}>{u}</li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
+/* ── Витрина «Скоро» = дорожная карта (issue #35) ──────────────────────────
    Данные — просто массив, добавить/убрать пункт = одна строка. Иконки — те
    же, что уже есть в components/icons.tsx (переиспользуем под новый смысл,
    без внешних либ и эмодзи). */
@@ -298,16 +634,45 @@ function SoonCard({ icon, title, text }: SoonItem): JSX.Element {
   );
 }
 
+/* ── Оглавление ────────────────────────────────────────────────────────────
+   Единый список якорей: быстрый старт → разделы платформы → словарь → дорожная
+   карта. Клик = мягкий скролл к блоку + кратковременная подсветка (глушится под
+   reduced-motion). Якоря НЕ кладём в location.hash — hash занят роутером панели
+   (#/help), поэтому переход к разделу делаем скроллом по id. */
+type TocEntry = { id: string; label: string };
+
+const TOC_HEAD: TocEntry[] = [{ id: "doc-start", label: "Быстрый старт" }];
+const TOC_TAIL: TocEntry[] = [
+  { id: "doc-glossary", label: "Словарь" },
+  { id: "doc-roadmap", label: "Дорожная карта" },
+];
+
 /**
- * Раздел «Справка» — наглядный курс по столу автотестов: шаги-карточки с
- * рисованными SVG и визуальный словарь терминов. По-русски, в терминальном тоне.
+ * Раздел «Справка» — документация панели QA.CONTROL: онбординг «Быстрый старт»,
+ * оглавление, документация по разделам (лёгкий + полный уровень), словарь и
+ * дорожная карта. По-русски, в терминальном тоне.
  */
 export function HelpSection(): JSX.Element {
-  // Витрина «Что скоро» — цель перехода из сайдбара (пункты «В разработке»).
+  // Витрина «Дорожная карта» — цель перехода из сайдбара (пункты «В разработке»).
   // При наличии намерения (или события, если мы уже на Справке) прокручиваем к
   // блоку и кратко подсвечиваем его. Прокрутку глушим под reduced-motion.
   const soonRef = useRef<HTMLElement>(null);
   const [soonFocus, setSoonFocus] = useState(false);
+
+  // Подсветка блока при переходе по оглавлению (id последнего выбранного якоря).
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const focusTimer = useRef<number | undefined>(undefined);
+
+  /** Мягкий скролл к блоку по id + кратковременная подсветка. */
+  const goTo = (id: string): void => {
+    const el = document.getElementById(id);
+    if (el === null) return;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    setFocusId(id);
+    if (focusTimer.current !== undefined) window.clearTimeout(focusTimer.current);
+    focusTimer.current = window.setTimeout(() => setFocusId(null), 1600);
+  };
 
   useEffect(() => {
     const reduce =
@@ -326,22 +691,47 @@ export function HelpSection(): JSX.Element {
     window.addEventListener("qa:help-soon", focusSoon);
     return () => {
       if (t !== undefined) window.clearTimeout(t);
+      if (focusTimer.current !== undefined) window.clearTimeout(focusTimer.current);
       window.removeEventListener("qa:help-soon", focusSoon);
     };
   }, []);
 
+  const toc: TocEntry[] = [
+    ...TOC_HEAD,
+    ...DOC_SECTIONS.map((s) => ({ id: s.id, label: s.nav })),
+    ...TOC_TAIL,
+  ];
+
   return (
     <div className="page">
-      <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
+      {/* Интро + оглавление */}
+      <section className="panel-block doc-scroll" id="doc-top" data-augmented-ui="tl-clip br-clip border">
         <div className="panel-block__header">
-          <h2>Справка · как это работает</h2>
-          <span className="hint">наглядно · 2 минуты</span>
+          <h2>Документация · QA.CONTROL</h2>
+          <span className="hint">и лёгкая, и полная · обновлено {DOC_UPDATED}</span>
         </div>
         <p className="help-lead">
-          QA.CONTROL — стол автотестов maracuya: запускаем проверки продукта (веб, админка, Telegram) и разбираем
-          результаты. Весь путь — шесть шагов ниже. Пошаговый тур с подсветкой можно перезапустить в сайдбаре:
-          <strong> ▸ обучение</strong>.
+          Стол автотестов maracuya: запускаем проверки продукта (веб, админка, Telegram) и разбираем результаты. Новичку
+          хватит <strong>«Быстрого старта»</strong> ниже; за деталями по каждому разделу — разворачивай{" "}
+          <strong>«Как пользоваться»</strong>. Пошаговый тур с подсветкой можно перезапустить в сайдбаре:{" "}
+          <strong>▸ обучение</strong>.
         </p>
+        <nav className="doc-toc" aria-label="Оглавление справки">
+          {toc.map((e) => (
+            <button key={e.id} type="button" className="doc-toc__link" onClick={() => goTo(e.id)}>
+              {e.label}
+            </button>
+          ))}
+        </nav>
+      </section>
+
+      {/* Быстрый старт (онбординг-«комикс») */}
+      <section className="panel-block doc-scroll" id="doc-start" data-augmented-ui="tl-clip br-clip border">
+        <div className="panel-block__header">
+          <h2>Быстрый старт</h2>
+          <span className="hint">с чего начать · 2 минуты</span>
+        </div>
+        <p className="help-lead">Весь путь — шесть шагов. Дальше по документации — подробности по каждому разделу.</p>
 
         <div className="help-steps-grid">
           <StepCard n={1} art={<ArtStand />} title="Открыть стенд">
@@ -365,7 +755,25 @@ export function HelpSection(): JSX.Element {
         </div>
       </section>
 
+      {/* Документация по разделам платформы */}
       <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
+        <div className="panel-block__header">
+          <h2>Разделы платформы</h2>
+          <span className="hint">что где живёт · как пользоваться</span>
+        </div>
+        <p className="help-lead">
+          Каждый раздел панели — карточка ниже: коротко «что это» + разворачиваемое «как пользоваться». Скриншотов пока
+          нет (их место — иконки и рисованные схемы); живые скриншоты добавим отдельно.
+        </p>
+        <div className="doc-cards">
+          {DOC_SECTIONS.map((s) => (
+            <DocCard key={s.id} section={s} focused={focusId === s.id} />
+          ))}
+        </div>
+      </section>
+
+      {/* Словарь */}
+      <section className="panel-block doc-scroll" id="doc-glossary" data-augmented-ui="tl-clip br-clip border">
         <div className="panel-block__header">
           <h2>Словарь</h2>
           <span className="hint">термин — одна строка</span>
@@ -403,13 +811,15 @@ export function HelpSection(): JSX.Element {
         </div>
       </section>
 
+      {/* Дорожная карта (витрина «Что скоро») */}
       <section
         ref={soonRef}
-        className={`panel-block ${soonFocus ? "panel-block--focus" : ""}`}
+        id="doc-roadmap"
+        className={`panel-block doc-scroll ${soonFocus || focusId === "doc-roadmap" ? "panel-block--focus" : ""}`}
         data-augmented-ui="tl-clip br-clip border"
       >
         <div className="panel-block__header">
-          <h2>Что скоро</h2>
+          <h2>Дорожная карта · что скоро</h2>
           <span className="hint">в разработке · список пополняется</span>
         </div>
         <div className="soon-grid">
