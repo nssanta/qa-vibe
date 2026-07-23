@@ -21,8 +21,10 @@ import { SkeletonRows } from "../components/Skeleton";
 import { IconChevron } from "../components/icons";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { takeCatalogSearchIntent, useFetch, useSelectedAccount, useSelectedEnv, type Route } from "../hooks";
+import { findSimilarScenarios, searchScenarios, type ScenarioSearchMatch } from "../search";
 import type { CatalogOverride, ScenarioMeta } from "../types";
 import "../styles/catalog-extra.css";
+import "../styles/catalog-search.css";
 import "../styles/scenario-groups.css";
 
 /**
@@ -104,21 +106,29 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
     return cid === CATALOG_NO_GROUP_ID ? "" : cid;
   };
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    let list = scenarios;
-    if (customOnly) list = list.filter((s) => s.kind === "custom");
-    if (q === "") return list;
-    return list.filter((s) => {
-      return (
-        s.id.toLowerCase().includes(q) ||
-        s.title.toLowerCase().includes(q) ||
-        (s.description ?? "").toLowerCase().includes(q) ||
-        (s.tags ?? []).some((t) => t.toLowerCase().includes(q)) ||
-        s.checks.some((c) => c.text.toLowerCase().includes(q))
-      );
-    });
-  }, [scenarios, search, customOnly]);
+  const searchQuery = search.trim();
+
+  const baseScenarios = useMemo(
+    () => (customOnly ? scenarios.filter((s) => s.kind === "custom") : scenarios),
+    [scenarios, customOnly],
+  );
+
+  // Умный поиск: непустой запрос — ранжированные fuzzy-совпадения по нескольким
+  // полям с подсветкой (см. ../search). Пустой запрос — ведём себя как раньше,
+  // просто список без ранжирования (папки/наборы ниже не зависят от поиска).
+  const searchMatches = useMemo(
+    () => (searchQuery === "" ? null : searchScenarios(baseScenarios, searchQuery)),
+    [baseScenarios, searchQuery],
+  );
+
+  const filtered = searchMatches !== null ? searchMatches.map((m) => m.scenario) : baseScenarios;
+
+  /** Карта id → совпадение умного поиска (для подсветки/«совпало по» в карточке). */
+  const matchById = useMemo(() => {
+    const map = new Map<string, ScenarioSearchMatch>();
+    if (searchMatches !== null) for (const m of searchMatches) map.set(m.scenario.id, m);
+    return map;
+  }, [searchMatches]);
 
   const bySuite = useMemo(() => {
     const map = new Map<string, ScenarioMeta[]>();
@@ -131,6 +141,21 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
     }
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [filtered]);
+
+  /**
+   * Похожие тесты (лексически) для карточки — сравниваем с ПОЛНЫМ каталогом
+   * (не с отфильтрованным), чтобы «похожее» не пряталось из-за поиска/фильтра
+   * «только свои». Сама функция — чистый search.ts, здесь только замыкание.
+   */
+  const getSimilarFor = (s: ScenarioMeta) => findSimilarScenarios(s, scenarios, 5);
+
+  /** Клик по «похожему» — переводим поиск на его id; снимаем «только свои», если он спрятал бы результат. */
+  const selectSimilar = (id: string): void => {
+    const target = scenarios.find((s) => s.id === id);
+    if (target === undefined) return;
+    if (customOnly && target.kind !== "custom") setCustomOnly(false);
+    setSearch(target.id);
+  };
 
   const quarantinedCount = scenarios.filter((s) => effectiveOverride(s, patch).quarantined === true).length;
 
@@ -346,6 +371,9 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
       onCopy={() => void copyScenario(s)}
       onMoveToGroup={(groupId) => void moveScenarioToGroup(s, groupId)}
       dragHandle={dragHandle}
+      searchMatch={matchById.get(s.id)}
+      getSimilar={getSimilarFor}
+      onSelectSimilar={selectSimilar}
     />
   );
 
@@ -405,7 +433,7 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
 
         {error !== null && <ApiErrorBanner error={error} />}
         {loading && data === null && <SkeletonRows rows={8} cols={1} />}
-        {data !== null && bySuite.length === 0 && (
+        {data !== null && (searchMatches !== null ? searchMatches.length === 0 : bySuite.length === 0) && (
           <div className="empty-state">
             <div className="empty-state__title">
               {scenarios.length === 0
@@ -425,30 +453,42 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
                   </button>
                 </>
               ) : (
-                `По запросу «${search.trim()}» совпадений нет. Очисти поиск, чтобы увидеть все наборы.`
+                `По запросу «${searchQuery}» совпадений нет (даже с учётом опечаток) — попробуй короче или по-другому. Очисти поиск, чтобы увидеть все наборы.`
               )}
             </div>
           </div>
         )}
 
-        <div className="suite-accordions">
-          {bySuite.map(([suite, list]) => {
-            const isOpen = openSuites.has(suite) || search.trim() !== "";
-            const quarantinedInSuite = list.filter((s) => effectiveOverride(s, patch).quarantined === true).length;
-            return (
-              <div className="suite-accordion" key={suite}>
-                <button className="suite-accordion__header" onClick={() => toggleSuite(suite)}>
-                  <IconChevron open={isOpen} />
-                  <strong>{suite}</strong>
-                  <span className="hint">
-                    {list.length} сценариев{quarantinedInSuite > 0 ? `, ${quarantinedInSuite} в карантине` : ""}
-                  </span>
-                </button>
-                {isOpen && <div className="scenario-list">{list.map((s) => renderScenarioCard(s))}</div>}
-              </div>
-            );
-          })}
-        </div>
+        {/* Умный поиск активен — плоский список по релевантности (вместо папок по suite),
+            см. searchScenarios в ../search. Пустой запрос — обычные аккордеоны, как раньше. */}
+        {searchMatches !== null ? (
+          <div className="search-results">
+            <div className="search-results__hint hint">
+              Умный поиск: опечатко-устойчиво, по id/заголовку/описанию/suite/тегам/шагам/проверкам — от самого
+              релевантного.
+            </div>
+            {searchMatches.map((m) => renderScenarioCard(m.scenario))}
+          </div>
+        ) : (
+          <div className="suite-accordions">
+            {bySuite.map(([suite, list]) => {
+              const isOpen = openSuites.has(suite);
+              const quarantinedInSuite = list.filter((s) => effectiveOverride(s, patch).quarantined === true).length;
+              return (
+                <div className="suite-accordion" key={suite}>
+                  <button className="suite-accordion__header" onClick={() => toggleSuite(suite)}>
+                    <IconChevron open={isOpen} />
+                    <strong>{suite}</strong>
+                    <span className="hint">
+                      {list.length} сценариев{quarantinedInSuite > 0 ? `, ${quarantinedInSuite} в карантине` : ""}
+                    </span>
+                  </button>
+                  {isOpen && <div className="scenario-list">{list.map((s) => renderScenarioCard(s))}</div>}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       <CatalogFolderBoard
