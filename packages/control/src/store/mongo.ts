@@ -1,6 +1,8 @@
 import { MongoClient, type Collection, type Db } from "mongodb";
 import type {
   AccountGroupDoc,
+  AiAgentEventDoc,
+  AiAgentSessionDoc,
   AiDiagnosisDoc,
   CatalogGroupDoc,
   CatalogOverrideDoc,
@@ -84,6 +86,13 @@ export class Store {
     // Полный журнал шагов прогона: постраничная выборка по (seq, _id) —
     // «после этого id» плюс отбор по конкретному прогону.
     await this.runEvents.createIndex({ seq: 1, _id: 1 });
+    // ИИ-агент сборки сценариев: одна сессия — один документ (уникальный
+    // sessionId), события сессии — постраничная выборка по (sessionId, seq).
+    await this.aiAgentSessions.createIndex(
+      { sessionId: 1 },
+      { unique: true },
+    );
+    await this.aiAgentEvents.createIndex({ sessionId: 1, seq: 1 });
     log.info("mongo connected", { db: this.dbName });
   }
 
@@ -155,6 +164,16 @@ export class Store {
   /** Полный журнал шагов прогонов (qa_db.run_events). */
   get runEvents(): Collection<RunEventLogDoc> {
     return this.db.collection<RunEventLogDoc>("run_events");
+  }
+
+  /** Сессии ИИ-агента сборки сценариев (qa_db.ai_agent_sessions). */
+  get aiAgentSessions(): Collection<AiAgentSessionDoc> {
+    return this.db.collection<AiAgentSessionDoc>("ai_agent_sessions");
+  }
+
+  /** Живой лог событий сессий ИИ-агента (qa_db.ai_agent_events). */
+  get aiAgentEvents(): Collection<AiAgentEventDoc> {
+    return this.db.collection<AiAgentEventDoc>("ai_agent_events");
   }
 
   /**

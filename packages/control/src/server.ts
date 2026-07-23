@@ -5,6 +5,7 @@ import { Runner } from "./runner/runner.js";
 import { HitlBroker } from "./hitl/broker.js";
 import { Vault } from "./vault/vault.js";
 import { HttpLlmClient } from "./llm/client.js";
+import { HttpWebFetchClient } from "./llm/webFetch.js";
 import { LiveHub } from "./live/hub.js";
 import { ScheduleManager } from "./schedules/manager.js";
 import { WebhookSender } from "./webhooks/sender.js";
@@ -86,6 +87,16 @@ async function main(): Promise<void> {
     log.info("llm not configured — ai/* ручки вернут 503");
   }
 
+  // «Зрение» ИИ-агента сборки сценариев (web-search-engine) — конфигурируется
+  // независимо от llm: web_fetch может быть выключен даже при рабочем LLM
+  // (агент тогда опирается на inspect/dry_run, см. llm/agentLoop.ts).
+  const webFetch = new HttpWebFetchClient(config.webFetch);
+  if (webFetch.isConfigured()) {
+    log.info("ai agent web_fetch configured", { baseUrl: config.webFetch.baseUrl });
+  } else {
+    log.info("ai agent web_fetch not configured — tool web_fetch будет недоступен");
+  }
+
   const app = createApp({
     config,
     store,
@@ -95,6 +106,8 @@ async function main(): Promise<void> {
     vault,
     live: liveHub,
     scheduleManager,
+    webFetch,
+    agentDryRunTimeoutMs: config.agentDryRunTimeoutMs,
     ...(llm ? { llm } : {}),
   });
   const server = app.listen(config.port, () => {

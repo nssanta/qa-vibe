@@ -6,6 +6,7 @@ import type { Runner } from "./runner/runner.js";
 import type { HitlBroker } from "./hitl/broker.js";
 import type { Vault } from "./vault/vault.js";
 import type { LlmClient } from "./llm/client.js";
+import type { WebFetchClient } from "./llm/webFetch.js";
 import type { LiveHub } from "./live/hub.js";
 import type { ScheduleManager } from "./schedules/manager.js";
 import { apiRouter } from "./http/api.js";
@@ -26,6 +27,10 @@ export function createApp(deps: {
   live: LiveHub;
   /** LLM-клиент для ai/* ручек (undefined = LLM-фичи выключены). */
   llm?: LlmClient;
+  /** «Зрение» ИИ-агента сборки сценариев; undefined = тул web_fetch недоступен. */
+  webFetch?: WebFetchClient;
+  /** Таймаут поллинга dry_run-прогона ИИ-агента, мс. */
+  agentDryRunTimeoutMs?: number;
   /** Менеджер cron-расписаний (для перерегистрации при CRUD /schedules). */
   scheduleManager?: ScheduleManager;
 }): Express {
@@ -56,6 +61,10 @@ export function createApp(deps: {
       vault: deps.vault,
       live: deps.live,
       ...(deps.llm ? { llm: deps.llm } : {}),
+      ...(deps.webFetch ? { webFetch: deps.webFetch } : {}),
+      ...(deps.agentDryRunTimeoutMs
+        ? { agentDryRunTimeoutMs: deps.agentDryRunTimeoutMs }
+        : {}),
       ...(deps.scheduleManager
         ? { scheduleManager: deps.scheduleManager }
         : {}),
