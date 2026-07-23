@@ -1,17 +1,36 @@
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Chip, KindBadge } from "./Chip";
 import { IconChevron } from "./icons";
 import { Select, type SelectOption } from "./Select";
 import { Switch } from "./Switch";
+import type { HighlightSegment, ScenarioSearchMatch, SimilarScenario } from "../search";
 import { describeDraftStep, stepGlyph } from "../steps";
 import type { CatalogOverride, ScenarioMeta } from "../types";
+import "../styles/catalog-search.css";
 
 /**
  * Карточка сценария каталога (вынесена из CatalogSection, раньше называлась
  * ScenarioRow) — переиспользуется и в аккордеонах по suite, и в «Моих папках»
  * (CatalogFolderBoard), поэтому вынесена в отдельный файл.
  */
+
+/** Отрендерить сегменты подсветки (см. ../search) как <mark> поверх совпавших кусков. */
+function Highlighted({ segments }: { segments: HighlightSegment[] }): JSX.Element {
+  return (
+    <>
+      {segments.map((seg, i) =>
+        seg.matched ? (
+          <mark key={i} className="search-mark">
+            {seg.text}
+          </mark>
+        ) : (
+          <span key={i}>{seg.text}</span>
+        ),
+      )}
+    </>
+  );
+}
 
 /** Локальные оптимистичные правки override поверх последних данных с сервера. */
 export type OverridesPatch = Record<string, Partial<CatalogOverride>>;
@@ -115,6 +134,9 @@ export function CatalogScenarioCard({
   onCopy,
   onMoveToGroup,
   dragHandle,
+  searchMatch,
+  getSimilar,
+  onSelectSimilar,
 }: {
   scenario: ScenarioMeta;
   patch: OverridesPatch;
@@ -143,8 +165,21 @@ export function CatalogScenarioCard({
   onMoveToGroup: (groupId: string | null) => void;
   /** Задано только при рендере внутри CatalogFolderBoard — рисуем ручку drag'а. */
   dragHandle?: CatalogDragHandle;
+  /** Задано только при рендере в результатах умного поиска (см. ../search) — подсветка + «совпало по». */
+  searchMatch?: ScenarioSearchMatch;
+  /** Достать топ-N похожих (лексически) на этот сценарий — см. findSimilarScenarios в ../search. */
+  getSimilar?: (scenario: ScenarioMeta) => SimilarScenario[];
+  /** Клик по похожему тесту в списке — обычно переводит поиск на его id. */
+  onSelectSimilar?: (id: string) => void;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
+  const [showSimilar, setShowSimilar] = useState(false);
+  // Считаем «похожие» лениво — только когда список правда раскрыт (недёшево гонять
+  // для каждой карточки каталога на каждый рендер).
+  const similar = useMemo(
+    () => (showSimilar && getSimilar !== undefined ? getSimilar(scenario) : []),
+    [showSimilar, getSimilar, scenario],
+  );
   const eff = effectiveOverride(scenario, patch);
   const isCustom = scenario.kind === "custom";
   const steps = scenario.steps ?? [];
@@ -199,8 +234,10 @@ export function CatalogScenarioCard({
             <IconChevron open={open} />
           </span>
           <span className="scenario-card__title-text">
-            <strong>{scenario.title}</strong>
-            <span className="hint scenario-card__id">{scenario.id}</span>
+            <strong>{searchMatch !== undefined ? <Highlighted segments={searchMatch.titleSegments} /> : scenario.title}</strong>
+            <span className="hint scenario-card__id">
+              {searchMatch !== undefined ? <Highlighted segments={searchMatch.idSegments} /> : scenario.id}
+            </span>
           </span>
         </div>
         <div className="scenario-card__tags">
@@ -222,10 +259,29 @@ export function CatalogScenarioCard({
         </div>
       </div>
 
+      {/* Почему нашлось (умный поиск) — видно и без разворота карточки, только когда
+          совпадение пришло не из title/description (иначе и так видно по подсветке). */}
+      {searchMatch !== undefined && searchMatch.via.length > 0 && (
+        <div className="scenario-card__via hint">
+          совпало по:
+          {searchMatch.via.map((v, i) => (
+            <span key={i} className="scenario-card__via-item">
+              {v.field}: {v.value}
+            </span>
+          ))}
+        </div>
+      )}
+
       {open && (
         <div className="scenario-card__body">
           {scenario.description !== undefined && scenario.description !== "" && (
-            <p className="scenario-card__desc">{scenario.description}</p>
+            <p className="scenario-card__desc">
+              {searchMatch !== undefined ? (
+                <Highlighted segments={searchMatch.descriptionSegments} />
+              ) : (
+                scenario.description
+              )}
+            </p>
           )}
 
           {/* Досье: для custom — его шаги человекочитаемо (как в мастере),
@@ -255,6 +311,46 @@ export function CatalogScenarioCard({
                 </ul>
               </>
             )
+          )}
+
+          {/* «Похожие тесты» — лексическая близость (общие suite/теги/типы шагов/слова
+              заголовка), см. findSimilarScenarios в ../search. Раскрывается по клику,
+              список не считаем, пока не попросили (см. useMemo выше). */}
+          {getSimilar !== undefined && (
+            <div className="similar-block" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="link-button similar-block__toggle"
+                onClick={() => setShowSimilar((v) => !v)}
+              >
+                {showSimilar ? "▾ Скрыть похожие тесты" : "▸ Похожие тесты"}
+              </button>
+              {showSimilar && (
+                <div className="similar-list">
+                  {similar.length === 0 ? (
+                    <p className="hint similar-list__empty">
+                      Похожих не нашлось (по общим suite/тегам/типам шагов/словам заголовка).
+                    </p>
+                  ) : (
+                    <ul>
+                      {similar.map((sim) => (
+                        <li key={sim.scenario.id} className="similar-list__item">
+                          <button
+                            type="button"
+                            className="link-button similar-list__link"
+                            title={sim.reasons.join(" · ")}
+                            onClick={() => onSelectSimilar?.(sim.scenario.id)}
+                          >
+                            {sim.scenario.title}
+                          </button>
+                          <span className="hint similar-list__reasons">{sim.reasons.join(" · ")}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
           {(hasPlatforms || hasRequires) && (
