@@ -5,6 +5,7 @@ import type {
   AiAgentEventDoc,
   AiAgentSessionDoc,
   AiDiagnosisDoc,
+  BrowserProfileDoc,
   CatalogGroupDoc,
   CatalogOverrideDoc,
   CustomScenarioDoc,
@@ -109,6 +110,14 @@ export class Store {
       { unique: true },
     );
     await this.accountGroups.createIndex({ name: 1 }, { unique: true });
+    // Именованные профили браузера (задача #31): compound-уникальность
+    // (name, projectId) СРАЗУ (та же модель, что у scenario_groups после
+    // FIX4) — коллекция новая, старого глобально-уникального индекса нет,
+    // поэтому drop-old-then-create не нужен, просто createIndex.
+    await this.browserProfiles.createIndex(
+      { name: 1, projectId: 1 },
+      { unique: true },
+    );
     // Полный журнал шагов прогона: постраничная выборка по (seq, _id) —
     // «после этого id» плюс отбор по конкретному прогону.
     await this.runEvents.createIndex({ seq: 1, _id: 1 });
@@ -206,6 +215,11 @@ export class Store {
   /** Именованные запускаемые наборы сценариев («Мои наборы», qa_db.scenario_groups). */
   get scenarioGroups(): Collection<ScenarioGroupDoc> {
     return this.db.collection<ScenarioGroupDoc>("scenario_groups");
+  }
+
+  /** Именованные профили браузера (задача #31, qa_db.browser_profiles). */
+  get browserProfiles(): Collection<BrowserProfileDoc> {
+    return this.db.collection<BrowserProfileDoc>("browser_profiles");
   }
 
   get counters(): Collection<SeqCounterDoc> {

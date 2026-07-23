@@ -108,10 +108,14 @@ function validateScenarioIds(
  * из {@link NETWORK_PRESETS} либо объект `{downloadKbps,uploadKbps,latencyMs}`
  * с положительными числами.
  *
+ * Экспортируется: тот же валидатор переиспользует
+ * `http/routes/browserProfiles.ts` (задача #31, поле `network` профиля
+ * браузера — та же форма `RunNetworkProfile`), чтобы не дублировать правило.
+ *
  * @param value Сырое значение `network` из тела запроса.
  * @returns Текст ошибки или null, если валидно.
  */
-function validateNetwork(value: unknown): string | null {
+export function validateNetwork(value: unknown): string | null {
   if (typeof value === "string") {
     if (!(NETWORK_PRESETS as readonly string[]).includes(value)) {
       return `network должен быть одним из ${NETWORK_PRESETS.join(", ")} либо объектом {downloadKbps,uploadKbps,latencyMs}`;
@@ -542,18 +546,35 @@ export function scenarioGroupsRouter(deps: {
       res.status(404).json({ error: "group not found" });
       return;
     }
-    const { env, platforms, accountId, role, sessionName, browserState, live, actor } =
-      req.body as {
-        env?: string;
-        platforms?: string;
-        accountId?: string;
-        /** Роль дефолтного аккаунта (маппится как accountRole в enqueue). */
-        role?: string;
-        sessionName?: string;
-        browserState?: RunBrowserState;
-        live?: boolean;
-        actor?: string;
-      };
+    const {
+      env,
+      platforms,
+      accountId,
+      role,
+      sessionName,
+      browserState,
+      browserProfile,
+      live,
+      actor,
+    } = req.body as {
+      env?: string;
+      platforms?: string;
+      accountId?: string;
+      /** Роль дефолтного аккаунта (маппится как accountRole в enqueue). */
+      role?: string;
+      sessionName?: string;
+      browserState?: RunBrowserState;
+      /**
+       * Имя именованного профиля браузера (задача #31, см.
+       * BrowserProfileDoc.name) — резолвится ОДИН РАЗ и передаётся В КАЖДЫЙ
+       * прогон fan-out'а как база `browserState`; per-группа `network`
+       * override (см. groupBrowserState ниже) — тот самый «явный
+       * browserState», который побеждает поле-в-поле в Runner.enqueue.
+       */
+      browserProfile?: string;
+      live?: boolean;
+      actor?: string;
+    };
     if (!env) {
       res.status(400).json({ error: "env обязателен" });
       return;
@@ -598,6 +619,7 @@ export function scenarioGroupsRouter(deps: {
           ? { sessionName: g.config.sessionName }
           : {}),
         ...(groupBrowserState ? { browserState: groupBrowserState } : {}),
+        ...(browserProfile ? { browserProfile } : {}),
         ...(g.config.timeouts ? { timeouts: g.config.timeouts } : {}),
         ...(typeof live === "boolean" ? { live } : {}),
         trigger: { type: "api", actor },
