@@ -20,6 +20,7 @@ test("resolveBrowserStateEnv: пустой env — все флаги выклю�
   const env = resolveBrowserStateEnv({});
   assert.deepEqual(env, {
     clearCookies: false,
+    clearCache: false,
     userAgent: "",
     locale: "",
     timezone: "",
@@ -41,6 +42,21 @@ test("resolveBrowserStateEnv: QA_BROWSER_CLEAR_COOKIES=1 включает clearC
   );
   assert.equal(
     resolveBrowserStateEnv({ QA_BROWSER_CLEAR_COOKIES: "true" }).clearCookies,
+    false,
+  );
+});
+
+test("resolveBrowserStateEnv: QA_BROWSER_CLEAR_CACHE=1 включает clearCache, другие значения — нет", () => {
+  assert.equal(
+    resolveBrowserStateEnv({ QA_BROWSER_CLEAR_CACHE: "1" }).clearCache,
+    true,
+  );
+  assert.equal(
+    resolveBrowserStateEnv({ QA_BROWSER_CLEAR_CACHE: "0" }).clearCache,
+    false,
+  );
+  assert.equal(
+    resolveBrowserStateEnv({ QA_BROWSER_CLEAR_CACHE: "true" }).clearCache,
     false,
   );
 });
@@ -184,6 +200,30 @@ test("applyBrowserStateEnv: clearCookies=true вызывает context.clearCook
     resolveBrowserStateEnv({ QA_BROWSER_CLEAR_COOKIES: "1" }),
   );
   assert.equal(fake.clearCookiesCalls, 1);
+});
+
+test("applyBrowserStateEnv: clearCache=true в chromium шлёт Network.clearBrowserCache через CDP", async () => {
+  const fake = fakePage();
+  await applyBrowserStateEnv(
+    fake.page,
+    "chromium",
+    resolveBrowserStateEnv({ QA_BROWSER_CLEAR_CACHE: "1" }),
+  );
+  assert.equal(fake.newCDPSessionCalls, 1);
+  assert.deepEqual(fake.sent, [
+    { method: "Network.clearBrowserCache", params: undefined },
+  ]);
+});
+
+test("applyBrowserStateEnv: clearCache вне chromium — CDP-сессия НЕ открывается (только предупреждение)", async () => {
+  const fake = fakePage();
+  await applyBrowserStateEnv(
+    fake.page,
+    "firefox",
+    resolveBrowserStateEnv({ QA_BROWSER_CLEAR_CACHE: "1" }),
+  );
+  assert.equal(fake.newCDPSessionCalls, 0);
+  assert.equal(fake.clearCookiesCalls, 0);
 });
 
 test("applyBrowserStateEnv: viewport применяется через page.setViewportSize()", async () => {

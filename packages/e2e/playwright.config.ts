@@ -93,15 +93,117 @@ function extraPlatforms(): Set<string> {
   );
 }
 
+/** Допустимые значения `QA_BROWSER_ENGINE` (движки, которые умеет Playwright). */
+const BROWSER_ENGINES = ["chromium", "firefox", "webkit"] as const;
+type BrowserEngineName = (typeof BROWSER_ENGINES)[number];
+
+/** Дескриптор устройства из реестра `devices` пакета `@playwright/test`. */
+type DeviceDescriptor = (typeof devices)[keyof typeof devices];
+
+/**
+ * Провалидировать и привести `QA_BROWSER_ENGINE`.
+ *
+ * @param raw Триммленное значение env (пусто — движок не переопределяется).
+ * @returns Имя движка либо `undefined`, если переменная не задана.
+ * @throws Error При значении вне `chromium|firefox|webkit`.
+ */
+function resolveBrowserEngine(raw: string): BrowserEngineName | undefined {
+  if (raw === "") return undefined;
+  if ((BROWSER_ENGINES as readonly string[]).includes(raw)) {
+    return raw as BrowserEngineName;
+  }
+  throw new Error(
+    `Неизвестный QA_BROWSER_ENGINE='${raw}'. Допустимые значения: ${BROWSER_ENGINES.join(", ")}.`,
+  );
+}
+
+/**
+ * Найти дескриптор устройства по имени в реестре `devices` (типы Playwright
+ * описывают его как объект с фиксированными литеральными ключами, без
+ * индекс-сигнатуры, — поэтому обращение по runtime-строке требует явного
+ * приведения; сам `devices` при этом не копируется и не мутируется).
+ *
+ * @param name Имя устройства (например "iPhone 15", "Pixel 7").
+ * @returns Дескриптор устройства либо `undefined`, если имя не найдено.
+ */
+function lookupDevice(name: string): DeviceDescriptor | undefined {
+  const registry = devices as unknown as Record<
+    string,
+    DeviceDescriptor | undefined
+  >;
+  return registry[name];
+}
+
+/**
+ * Базовый `use`-фрагмент браузера для "веб"-проектов матрицы (web-guest/
+ * web-auth/custom-auth/tiers/admin) — фундамент под движок/канал/устройство
+ * (issue #31, "engine foundation"). Ничего не задано в env → результат
+ * идентичен прежнему хардкоду `devices["Desktop Chrome"]` (поведение по
+ * умолчанию не меняется).
+ *
+ *  - `QA_BROWSER_ENGINE` (chromium|firefox|webkit, дефолт chromium) —
+ *    переопределяет `use.browserName`. Не задан — движок берётся из
+ *    `defaultBrowserType` дескриптора устройства (Desktop Chrome либо
+ *    QA_DEVICE), как и раньше — так `QA_DEVICE` без явного движка сохраняет
+ *    свой "родной" движок (напр. iPhone 15 → webkit).
+ *  - `QA_BROWSER_CHANNEL` — канал chromium (`chrome`/`msedge`/…) → `use.channel`,
+ *    когда задан. Имеет смысл только при движке chromium; за осмысленность
+ *    комбинации с другим движком отвечает вызывающий (см. TASK #31 в докстринге
+ *    вызова) — сама функция не валидирует пару engine/channel.
+ *  - `QA_DEVICE` — имя дескриптора из `devices` (@playwright/test), например
+ *    "iPhone 15"/"Pixel 7": подмешивает viewport/UA/touch/deviceScaleFactor
+ *    (и, если `QA_BROWSER_ENGINE` не задан явно, "родной" движок устройства).
+ *    Неизвестное имя — явный throw (fail fast), не тихий игнор.
+ *
+ * telegram-проект и extra-platform-проекты (QA_PLATFORMS, см. extraPlatforms())
+ * этот фрагмент НЕ используют — у них уже свой явный движок/устройство под
+ * конкретную задачу (мобильная эмуляция Telegram / кросс-браузерная матрица),
+ * см. buildProjects() ниже.
+ *
+ * @returns `use`-фрагмент, готовый к спреду в `Project.use`.
+ * @throws Error При невалидном `QA_BROWSER_ENGINE` либо неизвестном `QA_DEVICE`.
+ */
+function browserMatrixUse(): Project["use"] {
+  const engine = resolveBrowserEngine(
+    (process.env.QA_BROWSER_ENGINE ?? "").trim(),
+  );
+  const channel = (process.env.QA_BROWSER_CHANNEL ?? "").trim();
+  const deviceName = (process.env.QA_DEVICE ?? "").trim();
+
+  let device: DeviceDescriptor | undefined;
+  if (deviceName !== "") {
+    device = lookupDevice(deviceName);
+    if (device === undefined) {
+      throw new Error(
+        `Неизвестное устройство QA_DEVICE='${deviceName}'. Ожидается имя ` +
+          `дескриптора из 'devices' пакета @playwright/test (например ` +
+          `"iPhone 15", "Pixel 7").`,
+      );
+    }
+  }
+
+  return {
+    ...devices["Desktop Chrome"],
+    ...(device ?? {}),
+    ...(engine !== undefined ? { browserName: engine } : {}),
+    ...(channel !== "" ? { channel } : {}),
+  };
+}
+
 function buildProjects(): Project[] {
   const extras = extraPlatforms();
+  // Базовый `use`-фрагмент движка/канала/устройства (issue #31, фундамент) —
+  // общий для "веб"-проектов ниже (web-guest/web-auth/custom-auth/tiers/admin).
+  // Считаем один раз: он детерминирован (чистая функция env) и переиспользуется
+  // 8 проектами, а при невалидном значении падает сразу одной ошибкой, а не 8.
+  const baseUse = browserMatrixUse();
   const projects: Project[] = [
     {
       name: "web-guest",
       testDir: "./tests/web",
       testIgnore: WEB_TEST_IGNORE,
       use: {
-        ...devices["Desktop Chrome"],
+        ...baseUse,
         baseURL: urls.web,
         storageState: storageState.guest,
       },
@@ -110,7 +212,7 @@ function buildProjects(): Project[] {
       name: "web-auth",
       testDir: "./tests/web/auth",
       use: {
-        ...devices["Desktop Chrome"],
+        ...baseUse,
         baseURL: urls.web,
         storageState: authStorageState(),
       },
@@ -123,7 +225,7 @@ function buildProjects(): Project[] {
       name: "custom-auth",
       testDir: "./tests/web/custom",
       use: {
-        ...devices["Desktop Chrome"],
+        ...baseUse,
         baseURL: urls.web,
         storageState: customStorageState(),
       },
@@ -137,7 +239,7 @@ function buildProjects(): Project[] {
       testDir: "./tests/tiers",
       metadata: { tier: "free" },
       use: {
-        ...devices["Desktop Chrome"],
+        ...baseUse,
         baseURL: urls.web,
         storageState: storageState.tiers.free,
       },
@@ -147,7 +249,7 @@ function buildProjects(): Project[] {
       testDir: "./tests/tiers",
       metadata: { tier: "air" },
       use: {
-        ...devices["Desktop Chrome"],
+        ...baseUse,
         baseURL: urls.web,
         storageState: storageState.tiers.air,
       },
@@ -157,7 +259,7 @@ function buildProjects(): Project[] {
       testDir: "./tests/tiers",
       metadata: { tier: "plus" },
       use: {
-        ...devices["Desktop Chrome"],
+        ...baseUse,
         baseURL: urls.web,
         storageState: storageState.tiers.plus,
       },
@@ -167,7 +269,7 @@ function buildProjects(): Project[] {
       testDir: "./tests/tiers",
       metadata: { tier: "pro" },
       use: {
-        ...devices["Desktop Chrome"],
+        ...baseUse,
         baseURL: urls.web,
         storageState: storageState.tiers.pro,
       },
@@ -176,7 +278,7 @@ function buildProjects(): Project[] {
       name: "admin",
       testDir: "./tests/admin",
       use: {
-        ...devices["Desktop Chrome"],
+        ...baseUse,
         baseURL: urls.admin,
         storageState: storageState.admin,
       },
