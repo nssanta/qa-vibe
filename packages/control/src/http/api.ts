@@ -56,6 +56,7 @@ import { accountsRouter } from "./routes/accounts.js";
 import { accountGroupsRouter } from "./routes/accountGroups.js";
 import { catalogGroupsRouter } from "./routes/catalogGroups.js";
 import { scenarioGroupsRouter } from "./routes/scenarioGroups.js";
+import { browserProfilesRouter } from "./routes/browserProfiles.js";
 import { visualRouter } from "./routes/visual.js";
 import { scenarioTemplatesRouter } from "./routes/scenarioTemplates.js";
 import { aiAgentRouter } from "./routes/aiAgent.js";
@@ -385,6 +386,7 @@ export function apiRouter(deps: {
       role,
       sessionName,
       browserState,
+      browserProfile,
     } = req.body as {
       suite?: string;
       env?: string;
@@ -398,6 +400,12 @@ export function apiRouter(deps: {
       /** Имя именованной сессии выбранного аккаунта (см. RunDoc.sessionName). */
       sessionName?: string;
       browserState?: RunBrowserState;
+      /**
+       * Имя именованного профиля браузера (задача #31, см.
+       * BrowserProfileDoc.name) — резолвится и мержится с browserState в
+       * Runner.enqueue (профиль — база, явный browserState побеждает поле-в-поле).
+       */
+      browserProfile?: string;
     };
     if (!env) {
       res.status(400).json({ error: "env обязателен" });
@@ -429,6 +437,7 @@ export function apiRouter(deps: {
         : {}),
       ...(sessionName !== undefined ? { sessionName } : {}),
       ...(browserState ? { browserState } : {}),
+      ...(browserProfile ? { browserProfile } : {}),
       trigger: { type: "api", actor },
     });
     res.status(201).json({ seq: run.seq, status: run.status });
@@ -1439,6 +1448,7 @@ export function apiRouter(deps: {
       catalogPath: deps.catalogPath,
     }),
   );
+  r.use(browserProfilesRouter({ store: deps.store }));
   r.use(visualRouter({ store: deps.store }));
   r.use(scenarioTemplatesRouter({ store: deps.store }));
   r.use(projectsRouter({ store: deps.store }));

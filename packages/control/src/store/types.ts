@@ -90,6 +90,24 @@ export interface RunBrowserState {
   viewport?: string;
   /** Профиль эмуляции сети (см. `RunNetworkProfile`); отсутствует — без троттла. */
   network?: RunNetworkProfile;
+  /**
+   * Движок браузера (задача #31, именованные профили) — см. `QA_BROWSER_ENGINE`
+   * в `packages/e2e/playwright.config.ts`. Не задан ⇒ дефолт e2e (chromium).
+   */
+  engine?: "chromium" | "firefox" | "webkit";
+  /**
+   * Канал chromium (`chrome`/`msedge`/…) — см. `QA_BROWSER_CHANNEL`. Имеет
+   * смысл только при движке chromium — за осмысленность комбинации отвечает
+   * вызывающий (см. e2e/playwright.config.ts), само поле не валидирует пару.
+   */
+  channel?: string;
+  /**
+   * Имя дескриптора устройства из реестра `devices` пакета `@playwright/test`
+   * (напр. `"iPhone 15"`, `"Pixel 7"`) — см. `QA_DEVICE`. Подмешивает
+   * viewport/UA/touch/deviceScaleFactor (и, без явного `engine`, «родной»
+   * движок устройства).
+   */
+  device?: string;
 }
 
 /** Документ прогона в qa_db.runs. */
@@ -150,6 +168,15 @@ export interface RunDoc {
   sessionName?: string;
   /** Состояние браузера прогона (сброс кук/кэша, подмена ua/локали и т.п.). */
   browserState?: RunBrowserState;
+  /**
+   * Имя именованного профиля браузера (см. {@link BrowserProfileDoc.name},
+   * задача #31), из которого резолвился `browserState` этого прогона —
+   * хранится только для аудита/отображения в панели. Само слияние (профиль —
+   * база, явный `browserState`/`network` побеждает поле-в-поле) выполняется
+   * ОДИН раз в `Runner.enqueue` (см. `runner/browserProfile.ts`
+   * `mergeBrowserState`) — результат уже лежит в `browserState` выше.
+   */
+  browserProfile?: string;
   /**
    * Таймауты прогона (см. `OverrideConfig.timeouts`) — переопределяют
    * process-level дефолты e2e (`QA_TIMEOUT_*`, см. packages/e2e/src/config.ts)
@@ -672,6 +699,51 @@ export interface OverrideConfig {
     chatReply?: number;
     download?: number;
   };
+}
+
+// ── Именованные профили браузера («Профили браузера», задача #31) ──────────────
+
+/**
+ * Именованный переиспользуемый профиль настроек браузера
+ * (qa_db.browser_profiles). Прогон может сослаться на профиль по имени
+ * (`RunDoc.browserProfile`) вместо того, чтобы явно повторять
+ * viewport/engine/network и т.п. в каждом запросе — резолв и слияние с
+ * явным `browserState` прогона см. `runner/browserProfile.ts`
+ * `mergeBrowserState` (профиль — БАЗА, явное значение побеждает поле-в-поле).
+ *
+ * Все «браузерные» поля ОПЦИОНАЛЬНЫ — профиль переопределяет только то, что в
+ * нём задано (пустой профиль == профиль без эффекта). `viewport` здесь —
+ * СТРУКТУРНЫЙ объект (а не строка `"WIDTHxHEIGHT"`, как в
+ * {@link RunBrowserState.viewport}) — конвертация в строку происходит в
+ * `browserProfileToState` (runner/browserProfile.ts).
+ *
+ * Уникальность — по (name, projectId), тот же паттерн, что и у
+ * {@link ScenarioGroupDoc} (см. код-ревью FIX4 / store/mongo.ts): доки без
+ * `projectId` (сид builtin-профилей — см. store/browserProfiles.ts) видны
+ * под ДЕФОЛТНЫМ проектом (обратная совместимость, см. store/projects.ts).
+ */
+export interface BrowserProfileDoc {
+  _id?: ObjectId;
+  /** Слаг вида [a-z0-9-]+ — стабильный идентификатор профиля (не Mongo _id). */
+  name: string;
+  /** Человекочитаемое название («iPhone 15», «Медленная 3G»). */
+  title: string;
+  engine?: "chromium" | "firefox" | "webkit";
+  channel?: string;
+  device?: string;
+  viewport?: { width: number; height: number };
+  network?: RunNetworkProfile;
+  clearCache?: boolean;
+  clearCookies?: boolean;
+  /**
+   * Проект-владелец (штампуется активным проектом при создании через CRUD;
+   * сид builtin-профилей штампуется ИМЕННО дефолтным — см.
+   * store/browserProfiles.ts `ensureBuiltinBrowserProfiles`). Опционально
+   * ради обратной совместимости — см. `RunDoc.projectId`.
+   */
+  projectId?: string;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 // ── ИИ-агент сборки автотест-сценариев (ручной tool-loop) ──────────────────────

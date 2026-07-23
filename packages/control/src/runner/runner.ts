@@ -23,6 +23,8 @@ import {
 } from "./leases.js";
 import { materializeSession } from "./sessionMaterialize.js";
 import { activeProjectStamp } from "../store/projects.js";
+import { findBrowserProfileByName } from "../store/browserProfiles.js";
+import { browserProfileToState, mergeBrowserState } from "./browserProfile.js";
 import { log } from "../log.js";
 
 /** Активный (исполняемый прямо сейчас) прогон в пуле раннера. */
@@ -239,6 +241,16 @@ export class Runner {
     sessionName?: string;
     /** Состояние браузера прогона (сброс кук/кэша, подмена ua/локали и т.п.). */
     browserState?: RunBrowserState;
+    /**
+     * Имя именованного профиля браузера (см. `BrowserProfileDoc.name`, задача
+     * #31). Резолвится В СКОУПЕ активного проекта; его поля — БАЗА
+     * эффективного `browserState` прогона, явный `browserState` этого же
+     * вызова ПОБЕЖДАЕТ поле-в-поле (см. `mergeBrowserState` в
+     * runner/browserProfile.ts). Профиль с таким именем не резолвился (нет в
+     * активном проекте) — тихий игнор: прогон не падает, идёт с тем
+     * `browserState`, что задан явно (как если бы `browserProfile` не было).
+     */
+    browserProfile?: string;
     /** Таймауты прогона (см. RunDoc.timeouts / leases.ts timeoutsEnv). */
     timeouts?: OverrideConfig["timeouts"];
   }): Promise<RunDoc> {
@@ -248,6 +260,25 @@ export class Runner {
     // все они идут через enqueue. Молча пусто, если проект не резолвится
     // (см. activeProjectStamp) — обратная совместимость.
     const projectStamp = await activeProjectStamp(this.store);
+
+    // Именованный профиль браузера (задача #31) — профиль как БАЗА, явный
+    // browserState этого вызова побеждает поле-в-поле (см. mergeBrowserState).
+    // Не резолвился (имя не найдено в активном проекте) — тихий игнор,
+    // эффективный browserState остаётся тем, что передан явно.
+    let effectiveBrowserState = input.browserState;
+    if (input.browserProfile) {
+      const profile = await findBrowserProfileByName(
+        this.store,
+        input.browserProfile,
+      );
+      if (profile) {
+        effectiveBrowserState = mergeBrowserState(
+          browserProfileToState(profile),
+          input.browserState,
+        );
+      }
+    }
+
     const doc: RunDoc = {
       seq: await this.store.nextRunSeq(),
       suite: input.suite ?? "",
@@ -263,7 +294,8 @@ export class Runner {
       ...(input.sessionName !== undefined
         ? { sessionName: input.sessionName }
         : {}),
-      ...(input.browserState ? { browserState: input.browserState } : {}),
+      ...(effectiveBrowserState ? { browserState: effectiveBrowserState } : {}),
+      ...(input.browserProfile ? { browserProfile: input.browserProfile } : {}),
       ...(input.timeouts ? { timeouts: input.timeouts } : {}),
       ...projectStamp,
     };

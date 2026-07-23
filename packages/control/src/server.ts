@@ -2,6 +2,7 @@ import cron from "node-cron";
 import { loadConfig } from "./config.js";
 import { Store } from "./store/mongo.js";
 import { ensureDefaultProject } from "./store/projects.js";
+import { ensureBuiltinBrowserProfiles } from "./store/browserProfiles.js";
 import { Runner } from "./runner/runner.js";
 import { HitlBroker } from "./hitl/broker.js";
 import { Vault } from "./vault/vault.js";
@@ -43,7 +44,11 @@ async function main(): Promise<void> {
   // проекта с isDefault:true. Явный await здесь закрывает окно гонки —
   // к моменту listen() дефолтный проект уже гарантированно ровно один
   // (доп. страховка на уровне БД — partial-unique индекс, см. mongo.ts).
-  await ensureDefaultProject(store);
+  const defaultProject = await ensureDefaultProject(store);
+  // Сид builtin-профилей браузера (задача #31) — идемпотентно, стамповано
+  // ДЕФОЛТНЫМ проектом (см. store/browserProfiles.ts). Тот же порядок, что и
+  // выше: ДО приёма запросов, чтобы панель сразу видела стартовый набор.
+  await ensureBuiltinBrowserProfiles(store, String(defaultProject._id));
 
   const catalogPath = resolve(config.e2eDir, "..", "catalog", "catalog.json");
   // Реестр живых кадров (CDP screencast, вариант A): раннер публикует кадры
