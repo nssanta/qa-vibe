@@ -15,6 +15,7 @@
     "test:headed": "playwright test --headed",
     "test:ui": "playwright test --ui",
     "auth:capture": "tsx src/auth/captureSession.ts",
+    "load": "tsx src/load/cli.ts",
     "report": "playwright show-report",
     "install:browsers": "playwright install chromium",
     "install:browsers:all": "playwright install chromium firefox webkit"
