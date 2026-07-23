@@ -59,12 +59,21 @@
    (.nav-tab__label) в оттенок НЕ красим, он остаётся var(--text).
 
    Оттенок собран через color-mix ИЗ ТЕКУЩЕГО --accent темы + семантического
-   токена темы (--c-ok/--c-warn/--neon-magenta) — это готовые var(--...),
-   не хардкод-цвета, поэтому оттенок автоматически звучит в тон активной
-   темы и читаем во всех пресетах (включая "белый" и "строгую тёмную", где
-   сам --accent почти без цвета — там оттенок тоже мягче, что уместно).
-   "Прогоны" оставлены чистым --accent — это базовая/домашняя категория,
-   остальные 4 — едва заметный уклон в сторону своего семантического тона.
+   токена темы (--c-ok/--c-warn/--neon-magenta/--neon-cyan) — это готовые
+   var(--...), не хардкод-цвета, поэтому оттенок автоматически звучит в тон
+   активной темы и читаем во всех пресетах.
+
+   Каждая большая группа тянет к своему семантическому направлению (равная
+   доля 38% — заметнее, чем прежние 30%, но всё ещё сдержанно, без пестроты):
+   tests→зелёный (--c-ok), analytics→янтарь (--c-warn), automation→magenta
+   (--neon-magenta), access→ледяной/синий (--neon-cyan — раньше был мутный
+   warn+magenta, из-за чего почти сливался с automation; теперь у каждой из
+   четырёх свой чистый вектор). В цветных темах (classic-dark, amber, cyan,
+   violet, gold, white) группы читаются каждая своим тоном; в монохромном
+   "зелёном фосфоре", где --c-ok/--neon-cyan совпадают с --accent, оттенки
+   мягко схлопываются к акценту — это осознанно и уместно (терминальный тон).
+   "Прогоны" оставлены чистым --accent — базовая/домашняя категория.
+
    Активная категория переопределяет цвета на чистый --accent ниже по файлу
    (.nav-group--active) — акцент категории не спорит с "где я сейчас".
 
@@ -73,20 +82,22 @@
   --cat-tint: var(--accent);
 }
 .nav-group[data-cat="tests"] {
-  --cat-tint: color-mix(in srgb, var(--accent) 70%, var(--c-ok) 30%);
+  --cat-tint: color-mix(in srgb, var(--accent) 62%, var(--c-ok) 38%);
 }
 .nav-group[data-cat="analytics"] {
-  --cat-tint: color-mix(in srgb, var(--accent) 70%, var(--c-warn) 30%);
+  --cat-tint: color-mix(in srgb, var(--accent) 62%, var(--c-warn) 38%);
 }
 .nav-group[data-cat="automation"] {
-  --cat-tint: color-mix(in srgb, var(--accent) 70%, var(--neon-magenta) 30%);
+  --cat-tint: color-mix(in srgb, var(--accent) 62%, var(--neon-magenta) 38%);
 }
 .nav-group[data-cat="access"] {
-  --cat-tint: color-mix(
-    in srgb,
-    var(--accent) 55%,
-    color-mix(in srgb, var(--c-warn) 50%, var(--neon-magenta) 50%) 45%
-  );
+  --cat-tint: color-mix(in srgb, var(--accent) 62%, var(--neon-cyan) 38%);
+}
+/* «В разработке»: намеренно приглушённая категория — будущее, не активная
+   зона. Оттенок увёден в text-muted (низкая насыщенность), чтобы блок читался
+   спокойнее «рабочих» групп, но оставался в тон темы. */
+.nav-group[data-cat="soon"] {
+  --cat-tint: color-mix(in srgb, var(--accent) 24%, var(--text-muted));
 }
 
 .nav-group__header {
@@ -191,6 +202,121 @@
   margin-top: 4px;
   padding-top: 8px;
   border-top: 1px solid var(--rule);
+}
+
+/* ── Категория «В разработке» (будущие фичи) ───────────────────────────────
+   Отделяем от «рабочих» групп тонкой пунктирной чертой сверху — визуальный
+   сигнал «это другое / впереди». Сам оттенок уже приглушён (data-cat="soon"). */
+.nav-group--soon {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--rule);
+}
+
+/* Лист «скоро»: приглушён (будущее, не рабочая зона), но читаем; на hover —
+   слегка проявляется. Текст мягче обычного пункта (var(--text-muted)). */
+.sidebar .nav-tab.nav-soon {
+  color: var(--text-muted);
+  opacity: 0.82;
+}
+.sidebar .nav-tab.nav-soon:hover {
+  opacity: 1;
+  color: var(--text);
+}
+
+/* Персональный тонкий акцент пункта (--soon-tint): по умолчанию — оттенок
+   категории, а для Red/Blue/нагрузки — свой чистый вектор через токены темы
+   (красный / синий-ледяной / янтарный). Только var(--...), без хардкода. */
+.nav-soon {
+  --soon-tint: var(--cat-tint);
+}
+.nav-soon[data-tint="err"] {
+  --soon-tint: var(--c-err);
+}
+.nav-soon[data-tint="cyan"] {
+  --soon-tint: var(--neon-cyan);
+}
+.nav-soon[data-tint="warn"] {
+  --soon-tint: var(--c-warn);
+}
+
+/* Иконка пункта «скоро» — в своём приглушённом акценте (смешан с text-muted,
+   чтобы не спорить с «рабочими» иконками). Специфичность = у общего правила
+   иконок категории выше (0,4,0), это правило идёт позже → перекрывает его. */
+.nav-group__items .nav-tab.nav-soon .nav-tab__icon {
+  color: color-mix(in srgb, var(--soon-tint) 60%, var(--text-muted));
+  transition: color 0.18s ease-out;
+}
+
+/* Бейдж «скоро» — та же визуальная лексика, что у карточек витрины
+   (.soon-card__badge в styles.css), но компактнее под строку меню. */
+.nav-soon__badge {
+  position: relative;
+  z-index: 1;
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 3px;
+  color: var(--soon-tint);
+  background: color-mix(in srgb, var(--soon-tint) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--soon-tint) 30%, transparent);
+}
+
+/* ── Лёгкая анимация навигации (терминальный «скан») ───────────────────────
+   При переключении раздела новый активный пункт получает класс
+   .nav-tab--active — по нему один раз пробегает деликатная фосфорная
+   скан-полоса слева направо (поверх фона, под иконкой/текстом: у них
+   z-index:1). Тонко, не кричит. В покое полоса уведена за левый край
+   (translateX(-100%)) и обрезана overflow:hidden — не видна. Гасится под
+   prefers-reduced-motion (централизованный блок в styles.css + локальный
+   guard ниже). */
+.sidebar .nav-tab--active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 5px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--accent) 42%, transparent) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: nav-scan 0.55s ease-out 1;
+}
+
+@keyframes nav-scan {
+  from {
+    transform: translateX(-100%);
+    opacity: 0.85;
+  }
+  60% {
+    opacity: 0.85;
+  }
+  to {
+    transform: translateX(110%);
+    opacity: 0;
+  }
+}
+
+/* Локальный guard: под reduced-motion гасим скан-полосу и микросдвиги пунктов
+   (дублирует централизованный блок в styles.css — сайдбар остаётся спокойным
+   даже если этот файл подключат отдельно). */
+@media (prefers-reduced-motion: reduce) {
+  .sidebar .nav-tab--active::after {
+    animation: none;
+  }
+  .sidebar .nav-tab:hover,
+  .sidebar .nav-tab:active {
+    transform: none;
+  }
 }
 
 /* ── Мобильная раскладка (≤920px): сайдбар — горизонтальная лента иконок,

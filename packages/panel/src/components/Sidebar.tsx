@@ -1,9 +1,17 @@
 import { motion } from "framer-motion";
-import { routeToHash, THEME_OPTIONS, type Route, type Theme } from "../hooks";
+import {
+  openHelpSoon,
+  routeToHash,
+  THEME_OPTIONS,
+  type Route,
+  type Theme,
+} from "../hooks";
 import { Select } from "./Select";
 import {
   IconAccounts,
+  IconAgent,
   IconAnalytics,
+  IconBlueTeam,
   IconCatalog,
   IconDashboard,
   IconGallery,
@@ -11,6 +19,7 @@ import {
   IconHitl,
   IconPalette,
   IconPlus,
+  IconRedTeam,
   IconSchedule,
   IconTrends,
 } from "./icons";
@@ -105,6 +114,34 @@ const NAV_GROUPS: { id: string; label: string; routeNames: Route["name"][] }[] =
 /** Пункты вне дерева категорий — плоский блок под ним (сейчас только «Справка»). */
 const STANDALONE_ROUTE_NAMES: Route["name"][] = ["help"];
 
+/**
+ * Будущие фичи — отдельная категория «В РАЗРАБОТКЕ» внизу дерева. Это НЕ
+ * маршруты: пункт некликабелен «в пустоту», а ведёт на уже существующую
+ * витрину «Что скоро» в Справке (openHelpSoon — подсветит/проскроллит блок).
+ * Держим списком-данными: добавить/убрать фичу = одна строка.
+ *
+ * `tint` — тонкий персональный акцент иконки/бейджа (маппится в CSS по
+ * data-tint на var(--...)-токен темы: err→красный, cyan→синий, warn→янтарный);
+ * без tint пункт наследует общий оттенок категории (--cat-tint).
+ */
+type SoonTint = "err" | "cyan" | "warn";
+
+type SoonNavItem = {
+  id: string;
+  label: string;
+  icon: (p: { size?: number }) => JSX.Element;
+  tint?: SoonTint;
+};
+
+const SOON_NAV_ITEMS: SoonNavItem[] = [
+  { id: "red-team", label: "Red team", icon: IconRedTeam, tint: "err" },
+  { id: "blue-team", label: "Blue team", icon: IconBlueTeam, tint: "cyan" },
+  { id: "load", label: "Нагрузочные тесты", icon: IconTrends, tint: "warn" },
+  { id: "agent", label: "Режим агента", icon: IconAgent },
+  { id: "multi-actor", label: "Мульти-актёр", icon: IconAccounts },
+  { id: "layout", label: "Проверка макетов", icon: IconGallery },
+];
+
 function findNavItem(name: Route["name"]): NavItem {
   const item = NAV_ITEMS.find((i) => i.route.name === name);
   if (item === undefined) {
@@ -162,6 +199,36 @@ function NavLeaf({
   );
 }
 
+/**
+ * Лист «скоро»: та же геометрия, что и NavLeaf, но это не маршрут. Клик не
+ * ведёт в пустоту — открывает витрину «Что скоро» в Справке (openHelpSoon),
+ * плюс бейдж «СКОРО» и подпись-тултип «в разработке». data-tint задаёт тонкий
+ * персональный акцент (карта в sidebar-nav.css).
+ */
+function SoonLeaf({ item }: { item: SoonNavItem }): JSX.Element {
+  const Icon = item.icon;
+  return (
+    <a
+      href={routeToHash({ name: "help" })}
+      className="nav-tab nav-soon"
+      title={`${item.label} · скоро, в разработке`}
+      {...(item.tint !== undefined ? { "data-tint": item.tint } : {})}
+      onClick={(e) => {
+        e.preventDefault();
+        openHelpSoon();
+      }}
+    >
+      <span className="nav-tab__icon nav-soon__icon">
+        <Icon />
+      </span>
+      <span className="nav-tab__label">{item.label}</span>
+      <span className="nav-soon__badge" aria-label="в разработке">
+        скоро
+      </span>
+    </a>
+  );
+}
+
 /** Левый навигационный рейл: сдержанный ворд-марк, разделы-дерево, селектор темы. */
 export function Sidebar({
   route,
@@ -208,6 +275,22 @@ export function Sidebar({
             </div>
           );
         })}
+
+        {/* Категория будущих фич — та же древовидная разметка, свой приглушённый
+            оттенок (data-cat="soon"); пункты некликабельны в пустоту, ведут на
+            витрину «Что скоро» в Справке. */}
+        <div className="nav-group nav-group--soon" data-cat="soon">
+          <div className="nav-group__header">
+            <span className="nav-group__label">В разработке</span>
+          </div>
+          <div className="nav-group__items">
+            {SOON_NAV_ITEMS.map((item) => (
+              <div className="nav-subitem" key={item.id}>
+                <SoonLeaf item={item} />
+              </div>
+            ))}
+          </div>
+        </div>
 
         <div className="nav-standalone">
           {STANDALONE_ROUTE_NAMES.map(findNavItem).map((item) => (
