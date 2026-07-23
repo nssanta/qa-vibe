@@ -3,6 +3,7 @@ import { blockAnalytics } from "../net";
 import { buildFakeLaunch, telegramStubScript } from "../telegram/launch";
 import { test as base, expect, withScreencast } from "./screencast";
 import { applyBrowserStateEnv } from "./browserState";
+import { withObserver } from "./observe";
 
 interface TmaFixture {
   /** Navigate to a Mini App route with fabricated launch params so the app boots. */
@@ -17,17 +18,20 @@ interface TmaFixture {
  *
  * Оверрайд `page` ниже, помимо подготовки страницы (blockAnalytics, стаб
  * Telegram WebApp), применяет состояние браузера из env (`QA_BROWSER_*`, см.
- * `./browserState`) и цепляет live CDP screencast (`./screencast`) ПЕРЕД тем,
- * как отдать страницу тесту (`withScreencast`) — оба no-op вне своих
+ * `./browserState`), цепляет live CDP screencast (`./screencast`) и захват
+ * консоли/сети/SSE для наблюдаемости (`./observe`) ПЕРЕД тем, как отдать
+ * страницу тесту (`withScreencast`/`withObserver`) — все три no-op вне своих
  * env-флагов; см. контракт вверху `./screencast`.
  */
 export const test = base.extend<{ tma: TmaFixture }>({
-  page: async ({ page, browserName }, use) => {
+  page: async ({ page, browserName }, use, testInfo) => {
     await applyBrowserStateEnv(page, browserName);
     await blockAnalytics(page);
     const launch = buildFakeLaunch();
     await page.addInitScript(telegramStubScript(launch));
-    await withScreencast(page, browserName, use);
+    await withScreencast(page, browserName, (p) =>
+      withObserver(p, testInfo, use),
+    );
   },
   tma: async ({ page, baseURL }, use) => {
     const launch = buildFakeLaunch();

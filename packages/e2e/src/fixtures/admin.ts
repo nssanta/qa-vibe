@@ -3,6 +3,7 @@ import { auth } from "../config";
 import { capabilities } from "../capabilities";
 import { test as base, expect, withScreencast } from "./screencast";
 import { applyBrowserStateEnv } from "./browserState";
+import { withObserver } from "./observe";
 
 /**
  * Фикстура админских тестов. Admin-приложение держит access-токен в памяти, а
@@ -13,12 +14,13 @@ import { applyBrowserStateEnv } from "./browserState";
  *
  * Оверрайд `page` ниже, помимо подготовки страницы (blockAnalytics, сид
  * refresh-токена), применяет состояние браузера из env (`QA_BROWSER_*`, см.
- * `./browserState`) и цепляет live CDP screencast (`./screencast`) ПЕРЕД тем,
- * как отдать страницу тесту (`withScreencast`) — оба no-op вне своих
+ * `./browserState`), цепляет live CDP screencast (`./screencast`) и захват
+ * консоли/сети/SSE для наблюдаемости (`./observe`) ПЕРЕД тем, как отдать
+ * страницу тесту (`withScreencast`/`withObserver`) — все три no-op вне своих
  * env-флагов; см. контракт вверху `./screencast`.
  */
 export const test = base.extend({
-  page: async ({ page, browserName }, use) => {
+  page: async ({ page, browserName }, use, testInfo) => {
     await applyBrowserStateEnv(page, browserName);
     await blockAnalytics(page);
     if (auth.adminToken) {
@@ -30,7 +32,9 @@ export const test = base.extend({
         }
       }, auth.adminToken);
     }
-    await withScreencast(page, browserName, use);
+    await withScreencast(page, browserName, (p) =>
+      withObserver(p, testInfo, use),
+    );
   },
 });
 

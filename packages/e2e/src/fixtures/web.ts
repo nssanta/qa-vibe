@@ -4,6 +4,7 @@ import { profile } from "../config";
 import { isPaidTier, type PaidTier } from "../tiers";
 import { test as base, expect, withScreencast } from "./screencast";
 import { applyBrowserStateEnv } from "./browserState";
+import { withObserver } from "./observe";
 
 /**
  * Фикстура веб-тестов. Блокирует аналитику на каждой странице. Проект
@@ -13,14 +14,15 @@ import { applyBrowserStateEnv } from "./browserState";
  *
  * Оверрайд `page` ниже, помимо подготовки страницы (cookie-consent,
  * blockAnalytics), применяет состояние браузера из env (`QA_BROWSER_*`, см.
- * `./browserState`) и цепляет live CDP screencast (`./screencast`) ПЕРЕД тем,
- * как отдать страницу тесту (`withScreencast`) — оба no-op вне своих env-флагов.
- * Тесты, которые берут страницу не отсюда (например, `browser.newPage()` в
- * `beforeAll`, см. `file-in-chat.spec.ts`), ни то, ни другое не получают —
- * осознанное ограничение, см. контракт вверху `./screencast`.
+ * `./browserState`), цепляет live CDP screencast (`./screencast`) и захват
+ * консоли/сети/SSE для наблюдаемости (`./observe`) ПЕРЕД тем, как отдать
+ * страницу тесту (`withScreencast`/`withObserver`) — все три no-op вне своих
+ * env-флагов. Тесты, которые берут страницу не отсюда (например,
+ * `browser.newPage()` в `beforeAll`, см. `file-in-chat.spec.ts`), ничего из
+ * этого не получают — осознанное ограничение, см. контракт вверху `./screencast`.
  */
 export const test = base.extend({
-  page: async ({ page, browserName }, use) => {
+  page: async ({ page, browserName }, use, testInfo) => {
     await applyBrowserStateEnv(page, browserName);
     // Pre-accept the cookie-consent banner: it mounts with variable delay and its
     // overlay intercepts clicks, so dismissing it by click is inherently racy.
@@ -28,7 +30,9 @@ export const test = base.extend({
       localStorage.setItem("cookieConsentAccepted", "true"),
     );
     await blockAnalytics(page);
-    await withScreencast(page, browserName, use);
+    await withScreencast(page, browserName, (p) =>
+      withObserver(p, testInfo, use),
+    );
   },
 });
 
