@@ -13,6 +13,16 @@
 
 import { z } from "zod";
 
+// Доменные (maracuya-чат/агенты) схемы/шаблоны/описания шагов — не ядро,
+// см. заголовочный комментарий `./domains/maracuya/steps.ts`. Ядро ниже лишь
+// композирует их в публичный API (форма и порядок наружу не меняются).
+import {
+  MARACUYA_STEP_SCHEMAS,
+  MARACUYA_STEP_TEMPLATES,
+  describeMaracuyaStep,
+  type MaracuyaStep,
+} from "./domains/maracuya/steps.js";
+
 /** Непустая строка после trim (частый параметр шага). */
 const nonEmpty = z.string().trim().min(1);
 
@@ -85,39 +95,10 @@ export const ExpectNoErrorsStepSchema = z.object({
   type: z.literal("expect_no_errors"),
 });
 
-/** Шаг `chat_ask` — отправить сообщение в чат гостя. */
-export const ChatAskStepSchema = z.object({
-  type: z.literal("chat_ask"),
-  message: nonEmpty,
-});
-
-/**
- * Шаг `chat_expect_reply` — дождаться непустого ответа ассистента. Опционально:
- * ответ содержит хотя бы одну из подстрок `containsAny` и/или имеет длину не
- * меньше `minLength`.
- */
-export const ChatExpectReplyStepSchema = z.object({
-  type: z.literal("chat_expect_reply"),
-  containsAny: z.array(nonEmpty).min(1).optional(),
-  minLength: z.number().int().positive().max(100_000).optional(),
-  timeoutMs,
-});
-
 /** Шаг `wait` — пауза в секундах (не больше 10, чтобы не растягивать прогон). */
 export const WaitStepSchema = z.object({
   type: z.literal("wait"),
   seconds: z.number().positive().max(10),
-});
-
-/**
- * Шаг `select_model` — выбрать модель/агента в переключателе чата (например
- * «Pro» или «Air»). `model` — видимое название опции в диалоге «Change chat
- * agent» (см. `ModelSwitcher`); соответствие названия конкретному боту/агенту
- * целиком на стороне фронта, шаг лишь передаёт текст.
- */
-export const SelectModelStepSchema = z.object({
-  type: z.literal("select_model"),
-  model: nonEmpty,
 });
 
 /**
@@ -170,10 +151,9 @@ export const ExpectNotFrozenStepSchema = z.object({
 });
 
 // ─────────────────────────────────────────────────────────────────────────
-// Ниже — расширенный набор шагов (generic UI + чат-домен + агенты + файл).
-// Все они переиспользуют уже существующий page-object слой e2e (Sidebar,
-// MessageList, AgentsPanel, AttachmentPicker) — исполнители в
-// `packages/e2e/src/templates/registry.ts`. Схема здесь — единственный контракт.
+// Ниже — расширенный набор generic-шагов (навигация/DOM/файл). Доменные
+// (чат/агенты maracuya) шаги вынесены в `./domains/maracuya/steps.ts` —
+// исполнители по-прежнему в `packages/e2e/src/templates/registry.ts`.
 // ─────────────────────────────────────────────────────────────────────────
 
 /** Шаг `reload_page` — перезагрузить текущую страницу (проверка персистентности после F5). */
@@ -238,69 +218,6 @@ export const ExpectAttributeStepSchema = z.object({
   attribute: nonEmpty,
   equals: z.string().optional(),
   contains: nonEmpty.optional(),
-  name: nonEmpty,
-});
-
-/**
- * Шаг `rename_chat` — переименовать ТЕКУЩИЙ открытый чат в `title` через его
- * контекстное меню (см. `Sidebar.startRenameActiveChat`). Требует логина и
- * созданного чата.
- */
-export const RenameChatStepSchema = z.object({
-  type: z.literal("rename_chat"),
-  title: nonEmpty,
-});
-
-/**
- * Шаг `delete_chat` — удалить ТЕКУЩИЙ открытый чат через контекстное меню и
- * подтверждение (см. `Sidebar`). Требует логина. Параметров нет.
- */
-export const DeleteChatStepSchema = z.object({
-  type: z.literal("delete_chat"),
-});
-
-/**
- * Шаг `regenerate` — перегенерировать последний ответ ассистента (кнопка
- * «Перегенерировать» на сообщении). Требует логина и уже полученного ответа.
- */
-export const RegenerateStepSchema = z.object({
-  type: z.literal("regenerate"),
-});
-
-/**
- * Шаг `reply_message` — ответить (цитатой) на последний ответ ассистента и
- * отправить сообщение `message` (кнопка «Ответить» → композер). Требует логина.
- */
-export const ReplyMessageStepSchema = z.object({
-  type: z.literal("reply_message"),
-  message: nonEmpty,
-});
-
-/**
- * Шаг `delete_message` — удалить последнее сообщение (ответ ассистента) через
- * меню «Ещё» → «Удалить» + подтверждение. Требует логина. Параметров нет.
- */
-export const DeleteMessageStepSchema = z.object({
-  type: z.literal("delete_message"),
-});
-
-/**
- * Шаг `create_agent` — создать приватного агента с именем `name` и системным
- * промптом `prompt` (опционально модель `model`). См. `AgentsPanel`. Требует логина.
- */
-export const CreateAgentStepSchema = z.object({
-  type: z.literal("create_agent"),
-  name: nonEmpty,
-  prompt: nonEmpty,
-  model: nonEmpty.optional(),
-});
-
-/**
- * Шаг `delete_agent` — удалить агента по имени `name` (см. `AgentsPanel`).
- * Требует логина.
- */
-export const DeleteAgentStepSchema = z.object({
-  type: z.literal("delete_agent"),
   name: nonEmpty,
 });
 
@@ -387,7 +304,12 @@ export const EvalJsStepSchema = z.object({
   expectEquals: JsonValueSchema.optional(),
 });
 
-/** Дискриминированное объединение допустимых шагов (без cross-field проверок). */
+/**
+ * Дискриминированное объединение допустимых шагов (без cross-field проверок).
+ * Состав = core-схемы этого файла ++ доменные схемы maracuya-чата/агентов
+ * (`./domains/maracuya/steps.ts`). Итоговый набор type/форм — тот же самый,
+ * что был единым списком до выделения домена.
+ */
 const StepUnionSchema = z.discriminatedUnion("type", [
   OpenPageStepSchema,
   ElementVisibleStepSchema,
@@ -395,10 +317,7 @@ const StepUnionSchema = z.discriminatedUnion("type", [
   FillStepSchema,
   ExpectTextStepSchema,
   ExpectNoErrorsStepSchema,
-  ChatAskStepSchema,
-  ChatExpectReplyStepSchema,
   WaitStepSchema,
-  SelectModelStepSchema,
   ExpectDownloadStepSchema,
   ExpectSingleWindowStepSchema,
   VisualCheckStepSchema,
@@ -409,17 +328,11 @@ const StepUnionSchema = z.discriminatedUnion("type", [
   ExpectHiddenStepSchema,
   ExpectCountStepSchema,
   ExpectAttributeStepSchema,
-  RenameChatStepSchema,
-  DeleteChatStepSchema,
-  RegenerateStepSchema,
-  ReplyMessageStepSchema,
-  DeleteMessageStepSchema,
-  CreateAgentStepSchema,
-  DeleteAgentStepSchema,
   UploadFileStepSchema,
   LoginEmailCodeStepSchema,
   LogoutStepSchema,
   EvalJsStepSchema,
+  ...MARACUYA_STEP_SCHEMAS,
 ]);
 
 /**
@@ -502,6 +415,11 @@ const TIMEOUT_MS_PARAM: StepParamDoc = {
     "Таймаут ожидания в миллисекундах; по умолчанию — из конфигурации окружения.",
 };
 
+/**
+ * Публичный `STEP_TEMPLATES` = core-записи этого файла ++ доменные записи
+ * maracuya-чата/агентов (`./domains/maracuya/steps.ts`). Состав/порядок —
+ * тот же самый, что был единым списком до выделения домена.
+ */
 export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
   {
     type: "open_page",
@@ -617,37 +535,6 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
     params: [],
   },
   {
-    type: "chat_ask",
-    description: "Отправить сообщение в чат гостя.",
-    params: [
-      {
-        name: "message",
-        type: "string",
-        required: true,
-        description: "Текст сообщения боту.",
-      },
-    ],
-  },
-  {
-    type: "chat_expect_reply",
-    description: "Дождаться непустого ответа ассистента в чате.",
-    params: [
-      {
-        name: "containsAny",
-        type: "string[]",
-        required: false,
-        description: "Ответ должен содержать хотя бы одну из этих подстрок.",
-      },
-      {
-        name: "minLength",
-        type: "number",
-        required: false,
-        description: "Минимальная длина ответа в символах.",
-      },
-      TIMEOUT_MS_PARAM,
-    ],
-  },
-  {
     type: "wait",
     description: "Пауза заданной длительности (не больше 10 секунд).",
     params: [
@@ -656,19 +543,6 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
         type: "number",
         required: true,
         description: "Длительность паузы в секундах (0 < seconds ≤ 10).",
-      },
-    ],
-  },
-  {
-    type: "select_model",
-    description: "Выбрать модель/агента в переключателе чата.",
-    params: [
-      {
-        name: "model",
-        type: "string",
-        required: true,
-        description:
-          "Видимое название модели/агента, например «Pro» или «Air».",
       },
     ],
   },
@@ -858,86 +732,6 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
     ],
   },
   {
-    type: "rename_chat",
-    description:
-      "Переименовать текущий открытый чат (требует логина и созданного чата).",
-    params: [
-      {
-        name: "title",
-        type: "string",
-        required: true,
-        description: "Новое название чата.",
-      },
-    ],
-  },
-  {
-    type: "delete_chat",
-    description:
-      "Удалить текущий открытый чат с подтверждением (требует логина).",
-    params: [],
-  },
-  {
-    type: "regenerate",
-    description:
-      "Перегенерировать последний ответ ассистента (требует логина и ответа в чате).",
-    params: [],
-  },
-  {
-    type: "reply_message",
-    description:
-      "Ответить цитатой на последний ответ ассистента и отправить сообщение (требует логина).",
-    params: [
-      {
-        name: "message",
-        type: "string",
-        required: true,
-        description: "Текст ответа-цитаты.",
-      },
-    ],
-  },
-  {
-    type: "delete_message",
-    description:
-      "Удалить последнее сообщение (ответ ассистента) с подтверждением (требует логина).",
-    params: [],
-  },
-  {
-    type: "create_agent",
-    description: "Создать приватного агента с промптом (требует логина).",
-    params: [
-      {
-        name: "name",
-        type: "string",
-        required: true,
-        description: "Имя агента.",
-      },
-      {
-        name: "prompt",
-        type: "string",
-        required: true,
-        description: "Системный промпт агента.",
-      },
-      {
-        name: "model",
-        type: "string",
-        required: false,
-        description: "Видимое название модели агента (опционально).",
-      },
-    ],
-  },
-  {
-    type: "delete_agent",
-    description: "Удалить агента по имени (требует логина).",
-    params: [
-      {
-        name: "name",
-        type: "string",
-        required: true,
-        description: "Имя агента для удаления.",
-      },
-    ],
-  },
-  {
     type: "upload_file",
     description:
       "Приложить встроенный файл-пример к сообщению в чате (требует логина).",
@@ -1003,6 +797,7 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
       },
     ],
   },
+  ...MARACUYA_STEP_TEMPLATES,
 ];
 
 /**
@@ -1025,14 +820,8 @@ export function describeStep(step: Step): string {
       return `expect_text: содержит «${step.contains}»`;
     case "expect_no_errors":
       return "expect_no_errors: нет ошибок консоли/pageerror";
-    case "chat_ask":
-      return `chat_ask: «${step.message.slice(0, 40)}»`;
-    case "chat_expect_reply":
-      return "chat_expect_reply: непустой ответ ассистента";
     case "wait":
       return `wait: ${step.seconds}s`;
-    case "select_model":
-      return `select_model: ${step.model}`;
     case "expect_download":
       return `expect_download: файл «${step.extension}»`;
     case "expect_single_window":
@@ -1053,20 +842,6 @@ export function describeStep(step: Step): string {
       return `expect_count: ${step.selector} ${step.comparison ?? "eq"} ${step.count}`;
     case "expect_attribute":
       return `expect_attribute: ${step.name}`;
-    case "rename_chat":
-      return `rename_chat: «${step.title}»`;
-    case "delete_chat":
-      return "delete_chat: удалить текущий чат";
-    case "regenerate":
-      return "regenerate: перегенерировать ответ";
-    case "reply_message":
-      return `reply_message: «${step.message.slice(0, 40)}»`;
-    case "delete_message":
-      return "delete_message: удалить сообщение";
-    case "create_agent":
-      return `create_agent: «${step.name}»`;
-    case "delete_agent":
-      return `delete_agent: «${step.name}»`;
     case "upload_file":
       return `upload_file: ${step.fileName ?? "файл по умолчанию"}`;
     case "login_email_code":
@@ -1075,6 +850,19 @@ export function describeStep(step: Step): string {
       return "logout: выйти из аккаунта";
     case "eval_js":
       return `eval_js: ${step.label ?? step.expression.slice(0, 40)}`;
+    // Доменные (maracuya-чат/агенты) типы — описание живёт в
+    // `./domains/maracuya/steps.ts`, здесь только делегирование.
+    case "chat_ask":
+    case "chat_expect_reply":
+    case "select_model":
+    case "rename_chat":
+    case "delete_chat":
+    case "regenerate":
+    case "reply_message":
+    case "delete_message":
+    case "create_agent":
+    case "delete_agent":
+      return describeMaracuyaStep(step satisfies MaracuyaStep);
     default: {
       // Исчерпывающая проверка: при добавлении шага TS подсветит недостающий case.
       const exhaustive: never = step;
