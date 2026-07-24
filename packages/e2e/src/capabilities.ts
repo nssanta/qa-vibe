@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { authDir, profile } from "./config";
 import type { EnvCapability } from "./env";
-import { PAID_TIERS, type PaidTier } from "./tiers";
+import { PAID_TIERS, type PaidTier } from "./domains/maracuya/tiers";
 
 export interface Capabilities {
   guestOk: boolean;

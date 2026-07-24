@@ -8,7 +8,7 @@ import {
 } from "../../src/fixtures/web";
 import { ChatPage } from "../../src/pages";
 import { urls } from "../../src/config";
-import { MODAL_TITLE, TIER_EXPECTATIONS, type BotTier } from "../../src/tiers";
+import { MODAL_TITLE, TIER_EXPECTATIONS, type BotTier } from "../../src/domains/maracuya/tiers";
 import { annotateScenario } from "../../src/fixtures/scenario";
 import { meta } from "./gating.meta";
 

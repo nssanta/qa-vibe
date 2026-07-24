@@ -5,7 +5,7 @@ import {
   projectTier,
 } from "../../src/fixtures/web";
 import { ChatPage } from "../../src/pages";
-import { TIER_EXPECTATIONS } from "../../src/tiers";
+import { TIER_EXPECTATIONS } from "../../src/domains/maracuya/tiers";
 import { annotateScenario } from "../../src/fixtures/scenario";
 import { meta } from "./files-per-message.meta";
 

@@ -2,14 +2,15 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { auth } from "../config";
 import { HitlClient, HitlTimeoutError } from "../hitl/client";
-import { fetchLoginCodeFromGrafana } from "./grafana";
+import { fetchLoginCodeFromGrafana } from "../domains/maracuya/grafanaCode";
 
 const run = promisify(execFile);
 
 /**
  * Obtain the emailed verification code for `email` using the configured strategy.
  * Returns null when no code can be obtained (login tier then self-skips).
- * `grafana` reads the code from gateway logs via Grafana/Loki (see ./grafana.ts) —
+ * `grafana` reads the code from gateway logs via Grafana/Loki (see
+ * ../domains/maracuya/grafanaCode.ts — maracuya-domain, not core) —
  * useful on stands without direct Mongo access (e.g. prod).
  */
 export async function retrieveVerificationCode(

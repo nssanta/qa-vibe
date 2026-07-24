@@ -1,4 +1,13 @@
-import { grafana } from "../config";
+// maracuya-доменное — не ядро; для другого продукта — свой domain-пакет.
+//
+// Перенесено из `auth/grafana.ts` без изменения логики (задача #46, орг.
+// изоляция maracuya-специфики от ядра e2e-пакета) — стратегия получения кода
+// логина через Grafana/Loki завязана на конкретный формат лога api-gateway
+// (`login code issued`, `auth_code`, `auth_code_dest`) и на конкретные
+// dev/prod-инстансы Grafana платформы maracuya, поэтому это доменный, а не
+// общий (core) код.
+
+import { grafana } from "../../config";
 
 /**
  * Получение одноразового кода логина из логов gateway через Grafana/Loki.

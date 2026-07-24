@@ -7,7 +7,7 @@ import {
 } from "../../src/fixtures/web";
 import { ChatPage, AgentsPanel } from "../../src/pages";
 import { urls } from "../../src/config";
-import { MODAL_TITLE, type BotTier } from "../../src/tiers";
+import { MODAL_TITLE, type BotTier } from "../../src/domains/maracuya/tiers";
 import { annotateScenario } from "../../src/fixtures/scenario";
 import { meta } from "./free-demo.meta";
 

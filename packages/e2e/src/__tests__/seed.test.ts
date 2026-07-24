@@ -2,13 +2,16 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { Int32 } from "mongodb";
 
-import { buildUserDocument } from "../seed/mongoUsers";
-import { buildCreditBody, creditErrorMessage } from "../seed/credits";
-import { parseSetCookie } from "../seed/login";
+import { buildUserDocument } from "../domains/maracuya/tiers/seed/mongoUsers";
+import {
+  buildCreditBody,
+  creditErrorMessage,
+} from "../domains/maracuya/tiers/seed/credits";
+import { parseSetCookie } from "../domains/maracuya/tiers/seed/login";
 import {
   buildSetSubscriptionBody,
   setSubscriptionErrorMessage,
-} from "../seed/subscription";
+} from "../domains/maracuya/tiers/seed/subscription";
 
 // Юниты покрывают только чистые построители/парсеры. Сетевые вызовы и живая
 // Mongo сюда не входят (это отдельные интеграционные тесты).

@@ -1,7 +1,7 @@
 import { blockAnalytics } from "../net";
 import { capabilities } from "../capabilities";
 import { profile } from "../config";
-import { isPaidTier, type PaidTier } from "../tiers";
+import { isPaidTier, type PaidTier } from "../domains/maracuya/tiers";
 import { test as base, expect, withScreencast } from "./screencast";
 import { applyBrowserStateEnv } from "./browserState";
 import { withObserver } from "./observe";

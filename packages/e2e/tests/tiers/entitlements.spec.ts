@@ -1,6 +1,6 @@
 import { test, expect, requireTier, projectTier } from "../../src/fixtures/web";
 import { urls } from "../../src/config";
-import { TIER_EXPECTATIONS } from "../../src/tiers";
+import { TIER_EXPECTATIONS } from "../../src/domains/maracuya/tiers";
 import { annotateScenario } from "../../src/fixtures/scenario";
 import { meta } from "./entitlements.meta";
 

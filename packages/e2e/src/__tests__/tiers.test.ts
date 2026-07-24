@@ -6,7 +6,7 @@ import {
   MODAL_TITLE,
   PAID_TIERS,
   TIER_EXPECTATIONS,
-} from "../tiers";
+} from "../domains/maracuya/tiers";
 
 test("isPaidTier: распознаёт только 4 платных тарифа", () => {
   for (const tier of PAID_TIERS) {

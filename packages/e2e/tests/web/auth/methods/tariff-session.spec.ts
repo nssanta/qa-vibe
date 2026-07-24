@@ -6,7 +6,7 @@ import {
   PAID_TIERS,
   TIER_EXPECTATIONS,
   type PaidTier,
-} from "../../../../src/tiers";
+} from "../../../../src/domains/maracuya/tiers";
 import { annotateScenario } from "../../../../src/fixtures/scenario";
 import { meta } from "./tariff-session.meta";
 
