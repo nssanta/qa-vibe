@@ -146,7 +146,7 @@ test.describe("web · полный гостевой сценарий (демо)"
 
     await test.step("5) МОЖНО: сменить тему в настройках (без входа)", async () => {
       await chat.sidebar.settingsButton().click();
-      await page.getByRole("button", { name: "Оформление" }).first().click();
+      await page.getByRole("button", { name: "Персонализация" }).first().click();
       // Палитры называются day/night/…; надёжный сигнал тёмной темы — класс
       // `dark` на <html> (ThemeContext переключает именно его), а не имя палитры.
       await page.getByRole("button", { name: "Тёмная" }).first().click();

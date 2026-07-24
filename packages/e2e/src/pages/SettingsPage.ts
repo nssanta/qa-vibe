@@ -25,7 +25,7 @@ export class SettingsPage extends BasePage {
     name:
       | "Аккаунт и подписки"
       | "Язык"
-      | "Оформление"
+      | "Персонализация"
       | "Документы"
       | "Поддержка и контакты",
   ): Locator {
@@ -36,7 +36,10 @@ export class SettingsPage extends BasePage {
   sectionTab(name: "language" | "appearance"): Locator {
     const patterns: Record<"language" | "appearance", RegExp> = {
       language: /^(Язык|Language)$/,
-      appearance: /^(Оформление|Appearance)$/,
+      // Пункт «appearance» в сайдбаре фронта рендерит label sidebar.personalization
+      // («Персонализация»/«Personalization»), НЕ sidebar.appearance («Оформление» —
+      // мёртвый ключ). Сверено с maracuya_web SettingsSidebar.tsx (ветка dev).
+      appearance: /^(Персонализация|Personalization)$/,
     };
     return this.button(patterns[name]).first();
   }

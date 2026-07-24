@@ -39,7 +39,7 @@ test.describe("web · guest settings · language switch", () => {
     await expect(
       page.getByRole("heading", { name: "Настройки" }),
     ).toBeVisible();
-    await expect(app.settingsTab("appearance")).toHaveText("Оформление");
+    await expect(app.settingsTab("appearance")).toHaveText("Персонализация");
     await expect(
       page.getByRole("button", { name: "Войти" }).first(),
     ).toBeVisible();
