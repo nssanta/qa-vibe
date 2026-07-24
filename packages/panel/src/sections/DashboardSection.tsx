@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import { ApiError, createRun, getCatalog, getRuns, parseAccountKeyForRun } from "../api";
 import { getBrowserProfiles } from "../api/browserProfiles";
 import { listScenarioGroups } from "../api/scenarioGroups";
-import { getActiveProject, type ProjectDoc, type TargetProfile } from "../api/projects";
+import { getActiveProject } from "../api/projects";
 import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
 import { StackedBar } from "../components/Bars";
@@ -22,7 +22,7 @@ import { SuiteBreakdownBars } from "../components/SuiteBreakdownBars";
 import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { confirmDialog } from "../components/ConfirmModal";
-import { ENV_LABELS, ENV_WARNINGS, KNOWN_ENVS, KNOWN_SUITES, SUITE_PRESETS, targetHost } from "../constants";
+import { ENV_LABELS, ENV_WARNINGS, KNOWN_ENVS, KNOWN_SUITES, SUITE_PRESETS } from "../constants";
 import { isPhosphorTheme, useFetch, useSelectedAccount, useSelectedEnv, type Route, type Theme } from "../hooks";
 import {
   describeRunWhat,
@@ -33,6 +33,7 @@ import {
   suiteScenarioCount,
 } from "../format";
 import { healthFromPassRate, passRateTrendSeries, suiteBreakdown, sumRunStats } from "../runStats";
+import { resolveTargetHost } from "../target";
 import type { ScenarioMeta } from "../types";
 import "../styles/scenario-groups.css";
 import "../styles/dashboard-charts.css";
@@ -47,44 +48,6 @@ function scenarioTitlesTooltip(ids: string[] | undefined, scenarios: ScenarioMet
   if (ids === undefined || ids.length === 0) return undefined;
   const byId = new Map(scenarios.map((s) => [s.id, s.title]));
   return ids.map((id) => byId.get(id) ?? id).join("\n");
-}
-
-/**
- * Короткий адрес из webUrl цели (убираем протокол и хвостовой слэш) — чтобы
- * «цель» в лончбаре читалась так же компактно, как статичный фолбэк targetHost.
- */
-function hostFromWebUrl(webUrl: string): string {
-  return webUrl.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
-}
-
-/**
- * Адрес «цели» прогона для показа: берём webUrl цели АКТИВНОГО ПРОЕКТА —
- * предпочтительно цели, чей env совпадает с выбранным в форме env; иначе
- * активную цель проекта. Так «цель» становится конфигом и переключается вместе
- * с проектом (а не остаётся захардкоженной под один продукт). Фолбэк на
- * статичную карту targetHost(env) — если проекты недоступны (эндпоинт не
- * смонтирован / нет цели / у цели пустой webUrl), т.е. прежнее поведение панели.
- *
- * @param project Активный проект (или null, если проекты недоступны).
- * @param activeTarget Активная цель проекта (или null).
- * @param env Выбранное в форме окружение.
- * @return Готовая к показу строка адреса цели.
- */
-function resolveTargetHost(
-  project: ProjectDoc | null,
-  activeTarget: TargetProfile | null,
-  env: string,
-): string {
-  if (project !== null) {
-    const byEnv = project.targets.find(
-      (t) => t.env === env && typeof t.webUrl === "string" && t.webUrl.trim() !== "",
-    );
-    if (byEnv !== undefined) return hostFromWebUrl(byEnv.webUrl);
-    if (activeTarget !== null && typeof activeTarget.webUrl === "string" && activeTarget.webUrl.trim() !== "") {
-      return hostFromWebUrl(activeTarget.webUrl);
-    }
-  }
-  return targetHost(env);
 }
 
 /**

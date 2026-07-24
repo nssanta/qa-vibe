@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ApiError } from "../api";
 import { listAccounts } from "../api/accounts";
 import { getBrowserProfiles } from "../api/browserProfiles";
+import { getActiveProject } from "../api/projects";
 import {
   runGroupFanout,
   setGroupOverrides,
@@ -12,8 +13,9 @@ import {
   type ScenarioGroup,
   type TimeoutsConfig,
 } from "../api/scenarioGroups";
-import { KNOWN_ENVS, targetHost } from "../constants";
+import { KNOWN_ENVS } from "../constants";
 import { useEscapeToClose, useFetch, type Route } from "../hooks";
+import { resolveTargetHost } from "../target";
 import type { ScenarioMeta } from "../types";
 import { confirmDialog } from "./ConfirmModal";
 import { InfoTip } from "./InfoTip";
@@ -132,6 +134,14 @@ export function ScenarioGroupConfigPanel({
   // монтируется только пока панель развёрнута, поэтому фоновый опрос не копится
   // на свёрнутых карточках.
   const accountsQuery = useFetch((signal) => listAccounts(signal), { intervalMs: 30000 });
+
+  // Активный проект — чтобы «цель» (адрес прод-стенда) в подтверждении фан-аута
+  // бралась из реальной цели проекта, а не была захардкожена под один продукт
+  // (задача #47). Недоступность (404/501/эндпоинт не смонтирован) не страшна —
+  // resolveTargetHost сам откатится на нейтральный targetHost(env).
+  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), { intervalMs: 30000 });
+  const activeProject = activeProjectQuery.data?.project ?? null;
+  const activeTarget = activeProjectQuery.data?.target ?? null;
   const accountOptions: SelectOption[] = useMemo(() => {
     const emails = new Set<string>();
     for (const a of accountsQuery.data?.accounts ?? []) emails.add(a.email);
@@ -252,7 +262,9 @@ export function ScenarioGroupConfigPanel({
     if (env === "prod") {
       const ok = await confirmDialog({
         title: "Запуск по БОЕВОМУ проду",
-        message: `Набор «${group.title}» (гибкий запуск по конфигу) пойдёт на боевом ${targetHost(
+        message: `Набор «${group.title}» (гибкий запуск по конфигу) пойдёт на боевом ${resolveTargetHost(
+          activeProject,
+          activeTarget,
           env,
         )} в ПОЛНОМ режиме — деструктивные действия и трата кредитов разрешены. Продолжить?`,
         confirmLabel: "Запустить на проде",
