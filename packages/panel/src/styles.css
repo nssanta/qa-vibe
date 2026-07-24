@@ -5148,6 +5148,32 @@ body::after {
   min-width: 0;
 }
 
+/* Широкое поле (expression/message/value/JSON, задача #40) — на всю ширину
+   грида параметров, а не в тесную колонку 230px. */
+.wizard-param--wide {
+  grid-column: 1 / -1;
+}
+
+/* Булев параметр (чекбокс, задача #40) — переключатель без text-transform лейбла. */
+.wizard-param--bool .switch {
+  margin-top: 2px;
+}
+
+/* JSON-параметр (expectEquals и т.п., задача #40) — моноширинный текст, как код. */
+.wizard-param__code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.wizard-param__code--invalid {
+  border-color: var(--c-err) !important;
+}
+
+.wizard-param__err {
+  font-size: 11px;
+  color: var(--c-err);
+}
+
 .wizard-step-card__errors {
   margin: 10px 0 0;
   padding-left: 18px;
