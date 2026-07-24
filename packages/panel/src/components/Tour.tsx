@@ -138,7 +138,7 @@ export function Tour({ open, onClose }: { open: boolean; onClose: (done: boolean
         <div className="tour__scrim" />
         <div className="tour__welcome panel-block" data-augmented-ui="tl-clip br-clip border">
           <div className="tour__welcome-glyph">▮▮▮▯▯</div>
-          <h2 className="tour__welcome-title">QA.CONTROL — стол автотестов maracuya</h2>
+          <h2 className="tour__welcome-title">QA.CONTROL — мультиплатформенный стол автотестов</h2>
           <p className="tour__welcome-text">
             Здесь запускают проверки продукта (веб, админка, Telegram) и разбирают результаты. Показать за минуту, как
             всё устроено?

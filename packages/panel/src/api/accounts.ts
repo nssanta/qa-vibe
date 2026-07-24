@@ -99,7 +99,7 @@ export interface VaultAccount {
   note?: string;
   updatedAt: string;
   // ── Метаданные менеджера сессий (опциональны) ──
-  /** Сервис/поверхность аккаунта (напр. "maracuya-web"). */
+  /** Сервис/поверхность аккаунта (напр. "web"). */
   service?: string;
   plan?: VaultPlan;
   /** Id папки-группы (AccountGroup._id) или пусто/отсутствие = корень. */

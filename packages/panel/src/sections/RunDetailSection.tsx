@@ -24,11 +24,12 @@ import { SkeletonRows } from "../components/Skeleton";
 import { StatusBadge } from "../components/StatusBadge";
 import { IconChevron, IconCopy } from "../components/icons";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
+import { getActiveProject } from "../api/projects";
 import { openCatalogWithSearch, useFetch, useGrowthHighlight, type Route } from "../hooks";
-import { targetHost } from "../constants";
 import { describeRunWhat, formatDateTime, formatDuration, runDurationMs, stripAnsi, testKey } from "../format";
 import { describeDraftStep, stepGlyph } from "../steps";
 import { classifyStatus } from "../statusKinds";
+import { resolveTargetHost } from "../target";
 import type { AiDiagnosisEntry, RunStatus, RunTestAttachment, RunTestResult, ScenarioMeta } from "../types";
 import "../styles/live-log.css";
 import "../styles/run-events.css";
@@ -952,6 +953,13 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
   // Каталог для «голов» сценариев в раскрытых строках тестов (маппинг по scenarioId).
   // Меняется редко — тянем раз и держим (без polling).
   const catalogQuery = useFetch((signal) => getCatalog(signal), {});
+
+  // Активный проект — «цель» прогона показываем по реальной цели проекта
+  // (задача #47), а не по захардкоженной под один продукт карте. Недоступность
+  // (404/501) не страшна — resolveTargetHost сам откатится на targetHost(env).
+  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), { intervalMs: 30000 });
+  const activeProject = activeProjectQuery.data?.project ?? null;
+  const activeTarget = activeProjectQuery.data?.target ?? null;
   const scenarioById = useMemo(() => {
     const map = new Map<string, ScenarioMeta>();
     for (const s of catalogQuery.data?.scenarios ?? []) map.set(s.id, s);
@@ -1154,7 +1162,7 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
               </span>
             </div>
             <div className="run-target hint">
-              цель: <strong>{targetHost(data.run.env)}</strong> · {data.run.env}
+              цель: <strong>{resolveTargetHost(activeProject, activeTarget, data.run.env)}</strong> · {data.run.env}
             </div>
             <dl className="stat-grid">
               <div>

@@ -259,7 +259,7 @@ function AccountForm({
             type="text"
             value={service}
             onChange={(e) => setService(e.target.value)}
-            placeholder="maracuya-web"
+            placeholder="web"
           />
         </label>
         <label>

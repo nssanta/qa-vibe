@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { TARGET_HOST } from "../constants";
-import { routeToHash, takeHelpSoonIntent, type Route } from "../hooks";
+import { getActiveProject } from "../api/projects";
+import { routeToHash, takeHelpSoonIntent, useFetch, type Route } from "../hooks";
+import { resolveTargetHost } from "../target";
 import {
   IconAccounts,
   IconAgent,
@@ -644,6 +645,14 @@ const TOC_TAIL: TocEntry[] = [
  * дорожная карта. По-русски, в терминальном тоне.
  */
 export function HelpSection(): JSX.Element {
+  // Активный проект — «цели» окружений в словаре ниже показываем по реальным
+  // целям проекта (задача #47), а не по карте под один конкретный продукт.
+  // Недоступность (404/501) не страшна — resolveTargetHost сам откатится на
+  // нейтральный targetHost(env).
+  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), { intervalMs: 30000 });
+  const activeProject = activeProjectQuery.data?.project ?? null;
+  const activeTarget = activeProjectQuery.data?.target ?? null;
+
   // Витрина «Дорожная карта» — цель перехода из сайдбара (пункты «В разработке»).
   // При наличии намерения (или события, если мы уже на Справке) прокручиваем к
   // блоку и кратко подсвечиваем его. Прокрутку глушим под reduced-motion.
@@ -760,8 +769,8 @@ export function HelpSection(): JSX.Element {
           <span className="hint">и лёгкая, и полная · обновлено {DOC_UPDATED}</span>
         </div>
         <p className="help-lead">
-          Стол автотестов maracuya: запускаем проверки продукта (веб, админка, Telegram) и разбираем результаты. Новичку
-          хватит <strong>«Быстрого старта»</strong> ниже; за деталями по каждому разделу — разворачивай{" "}
+          Мультиплатформенный стол автотестов: запускаем проверки продукта (веб, админка, Telegram) и разбираем
+          результаты. Новичку хватит <strong>«Быстрого старта»</strong> ниже; за деталями по каждому разделу — разворачивай{" "}
           <strong>«Как пользоваться»</strong>. Пошаговый тур с подсветкой можно перезапустить в сайдбаре:{" "}
           <strong>▸ обучение</strong>.
         </p>
@@ -839,8 +848,9 @@ export function HelpSection(): JSX.Element {
             один запуск набора: очередь → инициализация → тесты идут → итог (passed / failed / stopped).
           </Term>
           <Term icon={<GlyphEnv />} term="env">
-            где гоняем: <strong>dev</strong> → {TARGET_HOST.dev} (можно всё), <strong>prod</strong> → {TARGET_HOST.prod}{" "}
-            (только safe smoke), <strong>local</strong> → {TARGET_HOST.local}.
+            где гоняем: <strong>dev</strong> → {resolveTargetHost(activeProject, activeTarget, "dev")} (можно всё),{" "}
+            <strong>prod</strong> → {resolveTargetHost(activeProject, activeTarget, "prod")} (только safe smoke),{" "}
+            <strong>local</strong> → {resolveTargetHost(activeProject, activeTarget, "local")}.
           </Term>
           <Term icon={<GlyphPlatforms />} term="платформы">
             доп. браузеры/устройства сверх базового chromium (firefox, webkit, mobile) — каждый удлиняет прогон.

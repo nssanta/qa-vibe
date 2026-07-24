@@ -88,7 +88,7 @@ export function ProjectModal({
             Название
             <input
               type="text"
-              placeholder="например, Maracuya"
+              placeholder="например, my-shop"
               value={name}
               onChange={(e) => setName(e.target.value)}
               autoFocus

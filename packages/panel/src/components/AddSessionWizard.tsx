@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AUTH_METHOD_OPTIONS,
   OAUTH_PROVIDER_OPTIONS,
@@ -10,8 +10,10 @@ import {
   type VaultAuthMethod,
   type VaultRole,
 } from "../api/accounts";
-import { ENV_LABELS, KNOWN_ENVS, targetHost } from "../constants";
+import { getActiveProject } from "../api/projects";
+import { ENV_LABELS, KNOWN_ENVS } from "../constants";
 import { useEscapeToClose, useFetch } from "../hooks";
+import { defaultSessionCookie } from "../target";
 import { Select } from "./Select";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
 
@@ -42,20 +44,6 @@ import { pushErrorToast, pushSuccessToast } from "./Toast";
  */
 type WizardAccount = Pick<VaultAccount, "env" | "role" | "email"> &
   Partial<Omit<VaultAccount, "env" | "role" | "email">>;
-
-/**
- * Домен cookie сессии по умолчанию для окружения аккаунта — из `TARGET_HOST`
- * (`chat.<host>`, см. `constants.ts`), без префикса `chat.` и порта: реальный
- * cookie-домен (см. `packages/e2e/src/env/profiles.ts`, `sessionCookieDomain`)
- * ставится на родительский домен (`.maracuya.dev`/`.maracuya.ru`/`.localhost`) —
- * общий для web- и api-поддоменов. Оставлено редактируемым полем: это только
- * подсказка-дефолт, не гарантия совпадения со стендом.
- */
-function defaultCookieDomain(env: string): string {
-  const host = targetHost(env).replace(/:\d+$/, "");
-  const stripped = host.startsWith("chat.") ? host.slice("chat.".length) : host;
-  return `.${stripped}`;
-}
 
 /**
  * Команда `auth:capture` с подставленными env/email/ролью аккаунта — см.
@@ -137,13 +125,32 @@ function TokenCaptureForm({
   onCreated: () => void;
 }): JSX.Element {
   const [mode, setMode] = useState<"cookie" | "json">("cookie");
-  // Имя сессионной куки — РЕАЛЬНОЕ имя `maracuya_chat_session` (сверено в vault
-  // с настоящей сохранённой dev-сессией: рядом там же куки _ym_*, yandex.ru).
-  // Раньше было захардкожено неверное `maracuya_session` — вынесли полем,
-  // чтобы редактировать под конкретный стенд, если имя когда-то сменится.
-  const [cookieName, setCookieName] = useState("maracuya_chat_session");
+
+  // Активный проект — дефолты имени/домена куки сессии берём из sessionCookie*
+  // цели проекта, подходящей под env этого аккаунта (задача #47), а не из
+  // значения, захардкоженного под один конкретный продукт. Недоступность
+  // проектов (404/501/ещё не подгрузились) не страшна — defaultSessionCookie
+  // сам откатится на нейтральные плейсхолдеры ("session" / ".example.com").
+  const activeProjectFetch = useFetch((signal) => getActiveProject(signal), { intervalMs: 30000 });
+  const activeProject = activeProjectFetch.data?.project ?? null;
+  const activeTarget = activeProjectFetch.data?.target ?? null;
+  const cookieDefaults = defaultSessionCookie(activeProject, activeTarget, account.env);
+
+  // Имя/домен куки — предзаполняются дефолтом активной цели (см. выше), но
+  // остаются редактируемым полем: держим их синхронизированными с дефолтом,
+  // ПОКА пользователь не тронул поле вручную (данные о цели могут подгрузиться
+  // уже после первого рендера — форма должна их подхватить).
+  const [cookieName, setCookieName] = useState(cookieDefaults.name);
+  const [cookieNameTouched, setCookieNameTouched] = useState(false);
   const [cookieValue, setCookieValue] = useState("");
-  const [domain, setDomain] = useState(() => defaultCookieDomain(account.env));
+  const [domain, setDomain] = useState(cookieDefaults.domain);
+  const [domainTouched, setDomainTouched] = useState(false);
+  useEffect(() => {
+    if (!cookieNameTouched) setCookieName(cookieDefaults.name);
+  }, [cookieDefaults.name, cookieNameTouched]);
+  useEffect(() => {
+    if (!domainTouched) setDomain(cookieDefaults.domain);
+  }, [cookieDefaults.domain, domainTouched]);
   const [jsonText, setJsonText] = useState("");
   const [name, setName] = useState("");
   const [label, setLabel] = useState("");
@@ -235,8 +242,11 @@ function TokenCaptureForm({
             <input
               type="text"
               value={cookieName}
-              onChange={(e) => setCookieName(e.target.value)}
-              placeholder="maracuya_chat_session"
+              onChange={(e) => {
+                setCookieName(e.target.value);
+                setCookieNameTouched(true);
+              }}
+              placeholder="session"
             />
           </label>
           <label>
@@ -254,8 +264,11 @@ function TokenCaptureForm({
             <input
               type="text"
               value={domain}
-              onChange={(e) => setDomain(e.target.value)}
-              placeholder=".maracuya.dev"
+              onChange={(e) => {
+                setDomain(e.target.value);
+                setDomainTouched(true);
+              }}
+              placeholder=".example.com"
             />
           </label>
         </>
@@ -297,7 +310,7 @@ function TokenCaptureForm({
             type="text"
             value={service}
             onChange={(e) => setService(e.target.value)}
-            placeholder="maracuya-web"
+            placeholder="web"
           />
         </label>
         <label>
