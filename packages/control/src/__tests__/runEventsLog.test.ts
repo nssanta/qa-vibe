@@ -136,6 +136,43 @@ test("parseRunEvent: console — валидное и невалидное тел
   assert.equal(parseRunEvent({ type: "console", payload: "boom" }), null);
 });
 
+test("parseRunEvent: network — F12-детали (#41) headers/body passthrough + фильтр не-строк", () => {
+  // Заголовки/превью тел проходят как есть; не-строковые значения заголовков
+  // отфильтровываются (сама маскировка секретов — на стороне e2e).
+  assert.deepEqual(
+    parseRunEvent({
+      type: "network",
+      payload: {
+        method: "GET",
+        url: "https://api.example.com/chat",
+        reqHeaders: { "content-type": "application/json", "x-num": 5 },
+        respHeaders: { "content-length": "42" },
+        reqBodyPreview: '{"q":"hi"}',
+        respBodyPreview: "ok",
+      },
+    }),
+    {
+      type: "network",
+      payload: {
+        method: "GET",
+        url: "https://api.example.com/chat",
+        reqHeaders: { "content-type": "application/json" },
+        respHeaders: { "content-length": "42" },
+        reqBodyPreview: '{"q":"hi"}',
+        respBodyPreview: "ok",
+      },
+    },
+  );
+  // Пустая карта заголовков → поле опускается (не засоряем payload).
+  assert.deepEqual(
+    parseRunEvent({
+      type: "network",
+      payload: { method: "GET", url: "https://x", reqHeaders: {} },
+    }),
+    { type: "network", payload: { method: "GET", url: "https://x" } },
+  );
+});
+
 test("parseRunEvent: network — валидное и невалидное тело", () => {
   assert.deepEqual(
     parseRunEvent({

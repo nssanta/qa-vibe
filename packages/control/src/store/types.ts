@@ -223,6 +223,14 @@ export interface BrowserNetworkPayload {
   failed?: boolean;
   errorText?: string;
   scenarioId?: string;
+  /** Заголовки запроса (F12-детали, #41): auth/cookie/secret МАСКИРУЮТСЯ на стороне e2e. */
+  reqHeaders?: Record<string, string>;
+  /** Заголовки ответа (#41): set-cookie/secret МАСКИРУЮТСЯ на стороне e2e. */
+  respHeaders?: Record<string, string>;
+  /** Превью тела запроса (#41): усечённое, без секретов (маскировка/трукейт в e2e). */
+  reqBodyPreview?: string;
+  /** Превью тела ответа (#41): усечённое (маскировка/трукейт в e2e). */
+  respBodyPreview?: string;
 }
 
 /**
