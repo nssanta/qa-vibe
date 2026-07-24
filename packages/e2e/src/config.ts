@@ -44,6 +44,9 @@ export const urls = {
 
 export const sessionCookieDomain = profile.sessionCookieDomain;
 export const sessionCookieName = profile.sessionCookieName;
+// Пути/поля auth-flow шлюза (гость/OTP-логин) — см. `env/profiles.ts`
+// (`AuthEndpoints`) и `auth/gateway.ts` (единственный потребитель).
+export const authConfig = profile.authConfig;
 
 export const auth = {
   accessToken: process.env.E2E_ACCESS_TOKEN?.trim() || "",

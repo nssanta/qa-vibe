@@ -25,6 +25,13 @@ test("дефолт = prod (полный режим, как dev — по реше
     allowCreditSpend: true,
     allowDestructive: true,
   });
+  assert.deepEqual(p.authConfig, {
+    guestPath: "/users/guest",
+    requestCodePath: "/users/login/code",
+    verifyPath: "/users/verify",
+    emailField: "email",
+    codeField: "token",
+  });
 });
 
 test("резолв профиля dev", () => {
@@ -46,6 +53,13 @@ test("резолв профиля dev", () => {
     allowCreditSpend: true,
     allowDestructive: true,
   });
+  assert.deepEqual(p.authConfig, {
+    guestPath: "/users/guest",
+    requestCodePath: "/users/login/code",
+    verifyPath: "/users/verify",
+    emailField: "email",
+    codeField: "token",
+  });
 });
 
 test("резолв профиля local", () => {
@@ -57,6 +71,13 @@ test("резолв профиля local", () => {
   assert.equal(p.sessionCookieName, "maracuya_session");
   assert.equal(p.codeRetrieval, "mongo");
   assert.equal(p.safety.allowCreditSpend, true);
+  assert.deepEqual(p.authConfig, {
+    guestPath: "/users/guest",
+    requestCodePath: "/users/login/code",
+    verifyPath: "/users/verify",
+    emailField: "email",
+    codeField: "token",
+  });
 });
 
 test("точечные оверрайды URL и домена cookie", () => {
@@ -90,6 +111,41 @@ test("оверрайд имени cookie сессии (E2E_SESSION_COOKIE_NAME)"
 test("пустая env-переменная не переопределяет дефолт профиля", () => {
   const p = resolveProfile({ QA_ENV: "prod", WEB_URL: "" });
   assert.equal(p.urls.web, "https://chat.maracuya.ru");
+});
+
+test("оверрайды auth-flow (QA_AUTH_*) переопределяют пути/поля точечно", () => {
+  const p = resolveProfile({
+    QA_ENV: "prod",
+    QA_AUTH_GUEST_PATH: "/auth/guest",
+    QA_AUTH_REQUEST_CODE_PATH: "/auth/code",
+    QA_AUTH_VERIFY_PATH: "/auth/verify",
+    QA_AUTH_EMAIL_FIELD: "identifier",
+    QA_AUTH_CODE_FIELD: "otp",
+  });
+  assert.deepEqual(p.authConfig, {
+    guestPath: "/auth/guest",
+    requestCodePath: "/auth/code",
+    verifyPath: "/auth/verify",
+    emailField: "identifier",
+    codeField: "otp",
+  });
+});
+
+test("частичный оверрайд QA_AUTH_VERIFY_PATH не трогает остальные поля auth-flow", () => {
+  const p = resolveProfile({
+    QA_ENV: "prod",
+    QA_AUTH_VERIFY_PATH: "/custom/verify",
+  });
+  assert.equal(p.authConfig.verifyPath, "/custom/verify");
+  assert.equal(p.authConfig.guestPath, "/users/guest");
+  assert.equal(p.authConfig.requestCodePath, "/users/login/code");
+  assert.equal(p.authConfig.emailField, "email");
+  assert.equal(p.authConfig.codeField, "token");
+});
+
+test("пустая QA_AUTH_* переменная не переопределяет дефолт", () => {
+  const p = resolveProfile({ QA_ENV: "prod", QA_AUTH_VERIFY_PATH: "" });
+  assert.equal(p.authConfig.verifyPath, "/users/verify");
 });
 
 test("QA_CAPABILITIES — полная замена набора (CSV, с дедупом и триммингом)", () => {
@@ -160,7 +216,9 @@ test("resolveProfile возвращает независимые объекты 
   const a = resolveProfile({ QA_ENV: "dev" });
   a.urls.web = "mutated";
   a.capabilities.push("llm");
+  a.authConfig.verifyPath = "mutated";
   const b = resolveProfile({ QA_ENV: "dev" });
   assert.equal(b.urls.web, "https://chat.maracuya.dev");
   assert.equal(b.capabilities.filter((c) => c === "llm").length, 1);
+  assert.equal(b.authConfig.verifyPath, "/users/verify");
 });

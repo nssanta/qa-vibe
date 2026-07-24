@@ -76,7 +76,9 @@ function parseCodeRetrieval(raw: string, source: string): CodeRetrieval {
  *  - имя cookie сессии: `E2E_SESSION_COOKIE_NAME`;
  *  - capability: `QA_CAPABILITIES` (CSV, ПОЛНАЯ замена набора);
  *  - стратегия кода: `QA_CODE_STRATEGY` (алиас) либо `E2E_CODE_STRATEGY` (легаси);
- *  - предохранители: `QA_ALLOW_CREDIT_SPEND`, `QA_ALLOW_DESTRUCTIVE` (`1` → true, `0` → false).
+ *  - предохранители: `QA_ALLOW_CREDIT_SPEND`, `QA_ALLOW_DESTRUCTIVE` (`1` → true, `0` → false);
+ *  - auth-flow: `QA_AUTH_GUEST_PATH`, `QA_AUTH_REQUEST_CODE_PATH`, `QA_AUTH_VERIFY_PATH`,
+ *    `QA_AUTH_EMAIL_FIELD`, `QA_AUTH_CODE_FIELD` (см. `AuthEndpoints`).
  *
  * @param env Словарь переменных окружения (по умолчанию `process.env`).
  * @returns Активный `EnvProfile` (свежий объект, безопасно мутировать).
@@ -123,6 +125,19 @@ export function resolveProfile(env: EnvVars = process.env): EnvProfile {
   if (destructive !== undefined)
     profile.safety.allowDestructive = destructive === "1";
 
+  // Точечные оверрайды путей/полей auth-flow (гость/OTP-логин, см. `auth/gateway.ts`).
+  const guestPath = read(env, "QA_AUTH_GUEST_PATH");
+  if (guestPath !== undefined) profile.authConfig.guestPath = guestPath;
+  const requestCodePath = read(env, "QA_AUTH_REQUEST_CODE_PATH");
+  if (requestCodePath !== undefined)
+    profile.authConfig.requestCodePath = requestCodePath;
+  const verifyPath = read(env, "QA_AUTH_VERIFY_PATH");
+  if (verifyPath !== undefined) profile.authConfig.verifyPath = verifyPath;
+  const emailField = read(env, "QA_AUTH_EMAIL_FIELD");
+  if (emailField !== undefined) profile.authConfig.emailField = emailField;
+  const codeField = read(env, "QA_AUTH_CODE_FIELD");
+  if (codeField !== undefined) profile.authConfig.codeField = codeField;
+
   return profile;
 }
 
@@ -133,6 +148,7 @@ export type {
   EnvProfile,
   EnvUrls,
   EnvSafety,
+  AuthEndpoints,
 } from "./profiles";
 export {
   ENV_CAPABILITIES,

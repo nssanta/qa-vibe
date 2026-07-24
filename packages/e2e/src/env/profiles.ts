@@ -41,6 +41,25 @@ export interface EnvSafety {
   allowDestructive: boolean;
 }
 
+/**
+ * Эндпоинты и имена полей passwordless auth-flow шлюза (гость/OTP-логин).
+ * Сам flow универсален (email/SMS-код — гость → запрос кода → верификация),
+ * различаются только пути и имена полей тела запроса между площадками — см.
+ * `auth/gateway.ts`, который строит запросы из этого конфига.
+ */
+export interface AuthEndpoints {
+  /** Путь бутстрапа гостевой сессии, `POST <guestPath>` с пустым телом. */
+  guestPath: string;
+  /** Путь запроса кода логина, `POST <requestCodePath> { [emailField]: email }`. */
+  requestCodePath: string;
+  /** Путь верификации кода, `POST <verifyPath> { [emailField]: email, [codeField]: code }`. */
+  verifyPath: string;
+  /** Имя поля идентификатора (email/телефон) в теле запросов. */
+  emailField: string;
+  /** Имя поля OTP-кода в теле запроса верификации. */
+  codeField: string;
+}
+
 /** Полное описание окружения, на котором прогоняются e2e-тесты. */
 export interface EnvProfile {
   name: EnvName;
@@ -51,6 +70,8 @@ export interface EnvProfile {
   capabilities: EnvCapability[];
   codeRetrieval: CodeRetrieval;
   safety: EnvSafety;
+  /** Пути/поля auth-flow шлюза (гость/OTP-логин), см. `AuthEndpoints`. */
+  authConfig: AuthEndpoints;
 }
 
 /** Полный набор возможностей, доступный на не-прод стендах. */
@@ -61,6 +82,26 @@ const FULL_CAPABILITIES: readonly EnvCapability[] = [
   "llm",
   "chat-spend",
 ];
+
+/**
+ * Дефолтные пути/поля auth-flow — ТЕКУЩИЕ значения шлюза maracuya. Общий
+ * объект для всех трёх встроенных профилей (prod/dev/local), т.к. это один и
+ * тот же гейтвей — чтобы не разъезжались копии при правках. `defaultAuthConfig()`
+ * возвращает свежую копию (см. `builtinProfile` — профиль должен быть
+ * независимо мутируемым).
+ */
+const DEFAULT_AUTH_CONFIG: AuthEndpoints = {
+  guestPath: "/users/guest",
+  requestCodePath: "/users/login/code",
+  verifyPath: "/users/verify",
+  emailField: "email",
+  codeField: "token",
+};
+
+/** Свежая копия дефолтного auth-конфига (см. `DEFAULT_AUTH_CONFIG`). */
+function defaultAuthConfig(): AuthEndpoints {
+  return { ...DEFAULT_AUTH_CONFIG };
+}
 
 /**
  * Фабрики встроенных профилей. Каждая возвращает СВЕЖИЙ объект, чтобы вызывающий
@@ -86,6 +127,7 @@ const BUILTIN_FACTORIES: Record<EnvName, () => EnvProfile> = {
     capabilities: [],
     codeRetrieval: "env",
     safety: { allowCreditSpend: true, allowDestructive: true },
+    authConfig: defaultAuthConfig(),
   }),
 
   // Dev-стенд maracuya.dev. Полный набор возможностей: можно ходить в Mongo,
@@ -103,6 +145,7 @@ const BUILTIN_FACTORIES: Record<EnvName, () => EnvProfile> = {
     capabilities: [...FULL_CAPABILITIES],
     codeRetrieval: "mongo",
     safety: { allowCreditSpend: true, allowDestructive: true },
+    authConfig: defaultAuthConfig(),
   }),
 
   // Локальный стек. web/api — на localhost; admin/telegram — заглушки на localhost,
@@ -120,6 +163,7 @@ const BUILTIN_FACTORIES: Record<EnvName, () => EnvProfile> = {
     capabilities: [...FULL_CAPABILITIES],
     codeRetrieval: "mongo",
     safety: { allowCreditSpend: true, allowDestructive: true },
+    authConfig: defaultAuthConfig(),
   }),
 };
 

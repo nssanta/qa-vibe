@@ -1,5 +1,10 @@
 import type { Cookie } from "@playwright/test";
-import { urls, sessionCookieDomain, sessionCookieName } from "../config";
+import {
+  urls,
+  sessionCookieDomain,
+  sessionCookieName,
+  authConfig,
+} from "../config";
 
 export interface Session {
   /** Opaque gateway access token (also the session-cookie value). */
@@ -74,9 +79,9 @@ async function postJSON(
   });
 }
 
-/** Bootstrap an anonymous guest session via POST /users/guest. */
+/** Забутстрапить анонимную гостевую сессию через `POST {authConfig.guestPath}` (дефолт `/users/guest`). */
 export async function bootstrapGuest(): Promise<Session> {
-  const res = await postJSON("/users/guest", {});
+  const res = await postJSON(authConfig.guestPath, {});
   if (!res.ok)
     throw new Error(
       `guest bootstrap failed: ${res.status} ${await res.text()}`,
@@ -91,21 +96,26 @@ export async function bootstrapGuest(): Promise<Session> {
   return { token, cookies, user: data.user ?? {} };
 }
 
-/** Request an email verification code (passwordless login step 1). */
+/** Запросить код верификации (шаг 1 passwordless-логина). Путь и имя поля настраиваются через `authConfig`. */
 export async function requestLoginCode(email: string): Promise<void> {
-  const res = await postJSON("/users/login/code", { email });
+  const res = await postJSON(authConfig.requestCodePath, {
+    [authConfig.emailField]: email,
+  });
   if (!res.ok)
     throw new Error(
       `login/code failed for ${email}: ${res.status} ${await res.text()}`,
     );
 }
 
-/** Verify the emailed code and return the authenticated session (passwordless login step 2). */
+/** Верифицировать код и вернуть аутентифицированную сессию (шаг 2 passwordless-логина). Пути и имена полей настраиваются через `authConfig`. */
 export async function verifyCode(
   email: string,
   code: string,
 ): Promise<Session> {
-  const res = await postJSON("/users/verify", { email, token: code });
+  const res = await postJSON(authConfig.verifyPath, {
+    [authConfig.emailField]: email,
+    [authConfig.codeField]: code,
+  });
   if (!res.ok)
     throw new Error(
       `verify failed for ${email}: ${res.status} ${await res.text()}`,
