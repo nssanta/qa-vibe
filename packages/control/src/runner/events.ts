@@ -142,6 +142,21 @@ export function parseRunEvent(body: unknown): RunEvent | null {
       if (typeof p.method !== "string" || typeof p.url !== "string") {
         return null;
       }
+      // Карта заголовков (F12-детали, #41): принимаем только строковые
+      // значения; сама МАСКИРОВКА секретных заголовков (authorization/cookie/
+      // set-cookie/x-internal-secret и т.п.) — на стороне e2e ДО отправки.
+      const stringMap = (v: unknown): Record<string, string> | undefined => {
+        if (v === null || typeof v !== "object" || Array.isArray(v)) {
+          return undefined;
+        }
+        const out: Record<string, string> = {};
+        for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+          if (typeof val === "string") out[k] = val;
+        }
+        return Object.keys(out).length > 0 ? out : undefined;
+      };
+      const reqHeaders = stringMap(p.reqHeaders);
+      const respHeaders = stringMap(p.respHeaders);
       return {
         type: "network",
         ...(typeof b.ts === "number" && Number.isFinite(b.ts)
@@ -163,6 +178,15 @@ export function parseRunEvent(body: unknown): RunEvent | null {
             : {}),
           ...(typeof p.scenarioId === "string"
             ? { scenarioId: p.scenarioId }
+            : {}),
+          // F12-детали (#41) — passthrough (заголовки/превью тел, маскировка в e2e).
+          ...(reqHeaders ? { reqHeaders } : {}),
+          ...(respHeaders ? { respHeaders } : {}),
+          ...(typeof p.reqBodyPreview === "string"
+            ? { reqBodyPreview: p.reqBodyPreview }
+            : {}),
+          ...(typeof p.respBodyPreview === "string"
+            ? { respBodyPreview: p.respBodyPreview }
             : {}),
         },
       };
