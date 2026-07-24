@@ -434,7 +434,14 @@ export interface BrowserConsolePayload {
   scenarioId?: string;
 }
 
-/** Полезная нагрузка сетевого события браузера (`channel=network`). */
+/**
+ * Полезная нагрузка сетевого события браузера (`channel=network`).
+ *
+ * Заголовки/тело (задача #41) приходят уже МАСКИРОВАННЫМИ из e2e — секретные
+ * значения показываются строкой «masked», панель их просто отображает как
+ * есть. Поля опциональны: старые прогоны и запросы без захвата детали их не
+ * несут — UI обязан деградировать (см. NetworkDetail в BrowserEventsTab).
+ */
 export interface BrowserNetworkPayload {
   method: string;
   url: string;
@@ -444,6 +451,14 @@ export interface BrowserNetworkPayload {
   failed?: boolean;
   errorText?: string;
   scenarioId?: string;
+  /** Заголовки запроса. */
+  reqHeaders?: Record<string, string>;
+  /** Заголовки ответа. */
+  respHeaders?: Record<string, string>;
+  /** Превью тела запроса (усечено). */
+  reqBodyPreview?: string;
+  /** Превью тела ответа (усечено). */
+  respBodyPreview?: string;
 }
 
 /** Фаза SSE-потока браузера. */

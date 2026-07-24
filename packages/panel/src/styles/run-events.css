@@ -37,6 +37,143 @@
   font-family: var(--font-mono);
 }
 
+/* ── Раскрывающиеся строки канала «Сеть» (задача #41) ─────────────────────── */
+
+/* Узкая колонка chevron-индикатора (первая ячейка строки) — сама строка ниже
+   role="button"+tabIndex, chevron — только визуальный маркер (aria-hidden). */
+.events-table__chevron-cell {
+  width: 18px;
+  color: var(--text-muted);
+}
+
+.events-table__net-row {
+  /* Строка — role="button" (клик/Enter/Space раскрывают деталь), поэтому
+     собственный фокус-контур обязателен — иначе клавиатурный фокус невидим. */
+  outline-offset: -2px;
+}
+
+.events-table__net-row:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+/* Строка-контейнер раскрытой детали — без обычного паддинга ячейки, свой
+   отступ у .network-detail внутри (colSpan на всю ширину таблицы).
+   Специфичность выше, чем у .table td (styles.css), чтобы гарантированно
+   перебить паддинг независимо от порядка подключения CSS-файлов. */
+.events-table .network-detail-row > td {
+  padding: 0;
+  background: var(--bg-elevated);
+}
+
+.network-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  /* Отступ слева — на глаз под chevron+время компактной строки сверху. */
+  padding: 12px 14px 14px 38px;
+  font-size: 12px;
+  /* Сброс nowrap, унаследованного от .events-table td (родительская ячейка) —
+     иначе url/лейблы не переносятся. Моноширинным блокам (pre/таблица
+     заголовков) ниже — свои явные white-space, их этот сброс не задевает. */
+  white-space: normal;
+}
+
+.network-detail__url {
+  font-family: var(--font-mono);
+  color: var(--text);
+  word-break: break-all;
+}
+
+.network-detail__error {
+  font-size: 12px;
+}
+
+.network-detail__empty {
+  margin: 0;
+}
+
+/* Заголовки/тело парами (запрос + ответ) — на узких экранах в один столбец,
+   строка не распирает страницу (см. дисциплину задачи #39). */
+.network-detail__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 20px;
+}
+
+@media (max-width: 760px) {
+  .network-detail__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.network-detail__section {
+  min-width: 0;
+}
+
+.network-detail__label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  margin-bottom: 6px;
+}
+
+.network-detail__placeholder {
+  margin: 0;
+}
+
+/* key/value таблица заголовков — своя вертикальная прокрутка при большом
+   числе заголовков, .table-wrap (styles.css) уже даёт overflow-x:auto. */
+.network-detail__headers-wrap {
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.network-detail__headers-table {
+  font-size: 11px;
+}
+
+/* Специфичность выше .table td (styles.css) — та же причина, что и у
+   .events-table .network-detail-row > td выше: паддинг/перенос обязаны
+   перебить базовые правила таблицы независимо от порядка CSS-файлов. */
+.network-detail .network-detail__headers-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+  white-space: normal;
+  word-break: break-all;
+}
+
+.network-detail__headers-table tr:last-child td {
+  border-bottom: none;
+}
+
+.network-detail__header-key {
+  color: var(--text-muted);
+  white-space: nowrap;
+  width: 1%;
+}
+
+/* Превью тела запроса/ответа — свой скролл в обе стороны (overflow:auto),
+   страницу не распирает (та же дисциплина, что у .table-wrap). */
+.network-detail__pre {
+  margin: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+  color: var(--text);
+}
+
 .server-logs-tab {
   margin-top: 4px;
 }
