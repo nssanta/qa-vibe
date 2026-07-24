@@ -34,19 +34,30 @@ export const DEFAULT_PROJECT_NAME = "maracuya";
  */
 export const BUILTIN_GATEWAY_TARGETS: Record<
   string,
-  { apiUrl: string; webUrl: string }
+  {
+    apiUrl: string;
+    webUrl: string;
+    sessionCookieName: string;
+    sessionCookieDomain: string;
+  }
 > = {
   prod: {
     apiUrl: "https://api.maracuya.ru/gateway/api/v1",
     webUrl: "https://chat.maracuya.ru",
+    sessionCookieName: "maracuya_chat_session",
+    sessionCookieDomain: ".maracuya.ru",
   },
   dev: {
     apiUrl: "https://api.maracuya.dev/gateway/api/v1",
     webUrl: "https://chat.maracuya.dev",
+    sessionCookieName: "maracuya_chat_session",
+    sessionCookieDomain: ".maracuya.dev",
   },
   local: {
     apiUrl: "http://127.0.0.1:8000/gateway/api/v1",
     webUrl: "http://localhost:3000",
+    sessionCookieName: "maracuya_chat_session",
+    sessionCookieDomain: "localhost",
   },
 };
 
@@ -104,7 +115,35 @@ function hasProjectSupport(store: Store): boolean {
  */
 export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
   const existingDefault = await store.projects.findOne({ isDefault: true });
-  if (existingDefault) return existingDefault as ProjectDoc;
+  if (existingDefault) {
+    // Backfill (#47): у ранее посеянных целей могло не быть sessionCookieName/
+    // Domain (поля добавлены позже). Досеиваем из BUILTIN_GATEWAY_TARGETS —
+    // ТОЛЬКО пустое поле у цели builtin-окружения (dev/prod/local),
+    // идемпотентно — чтобы менеджер сессий/probe брали куку из ЦЕЛИ, а не из
+    // нейтрального дефолта. Кастомные цели/окружения не трогаем.
+    const proj = existingDefault as ProjectDoc;
+    let changed = false;
+    const patched = (proj.targets ?? []).map((t) => {
+      const b = BUILTIN_GATEWAY_TARGETS[t.env];
+      if (b && t.sessionCookieName === undefined) {
+        changed = true;
+        return {
+          ...t,
+          sessionCookieName: b.sessionCookieName,
+          sessionCookieDomain: t.sessionCookieDomain ?? b.sessionCookieDomain,
+        };
+      }
+      return t;
+    });
+    if (changed) {
+      await store.projects.updateOne(
+        { _id: proj._id },
+        { $set: { targets: patched } },
+      );
+      return { ...proj, targets: patched };
+    }
+    return proj;
+  }
 
   // Проектов вообще нет ни одного — сеем дефолтный.
   const anyProject = await store.projects.findOne({});
@@ -115,6 +154,10 @@ export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
       env,
       webUrl: BUILTIN_GATEWAY_TARGETS[env]!.webUrl,
       apiUrl: BUILTIN_GATEWAY_TARGETS[env]!.apiUrl,
+      // Имя/домен сессионной куки цели — чтобы менеджер сессий (paste/headed)
+      // и probe брали их из ЦЕЛИ, а не из хардкода/нейтрального дефолта (#47).
+      sessionCookieName: BUILTIN_GATEWAY_TARGETS[env]!.sessionCookieName,
+      sessionCookieDomain: BUILTIN_GATEWAY_TARGETS[env]!.sessionCookieDomain,
     }));
     const doc: ProjectDoc = {
       name: DEFAULT_PROJECT_NAME,
