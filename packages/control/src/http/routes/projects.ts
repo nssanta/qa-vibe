@@ -16,6 +16,46 @@ import { uniqueCustomId } from "../api.js";
 import { validateLogSourceConfig } from "../../observability/validateLogSourceConfig.js";
 
 /**
+ * Редактирует конфиг источника логов ОДНОЙ цели для КЛИЕНТСКОГО ответа
+ * (SECURITY-фикс: `logSource.password` раньше уходил в открытом виде на
+ * каждый GET/PUT проекта). Пароль убирается, вместо него — `passwordSet`
+ * (пароль сохранён, но не показывается) — по нему UI понимает, что поле
+ * непусто, без необходимости показывать/перевводить сам пароль.
+ * Null/undefined-толерантно (удобно вызывать на `target: TargetProfile | null`).
+ *
+ * ВАЖНО: применять ТОЛЬКО к HTTP-ответам ЭТОГО роутера. Документ в Mongo
+ * пароль хранит как есть; `observability/resolveLogSource.ts` читает его
+ * НАПРЯМУЮ из стора, минуя этот редактор — иначе резолву `/logs` будет нечем
+ * авторизоваться в Grafana/Loki (см. тест «/logs всё ещё резолвится» в
+ * logsApi.test.ts).
+ */
+export function redactTarget(
+  t: TargetProfile | null | undefined,
+): TargetProfile | null | undefined {
+  if (t == null) return t;
+  if (t.logSource?.password === undefined) return t;
+  const { password, ...restLogSource } = t.logSource;
+  return {
+    ...t,
+    logSource: { ...restLogSource, passwordSet: password !== "" },
+  };
+}
+
+/**
+ * Редактирует пароли log-source ВСЕХ целей проекта для клиентского ответа
+ * (см. {@link redactTarget}). Null/undefined-толерантно.
+ */
+export function redactProject(
+  p: ProjectDoc | null | undefined,
+): ProjectDoc | null | undefined {
+  if (p == null) return p;
+  return {
+    ...p,
+    targets: (p.targets ?? []).map((t) => redactTarget(t) as TargetProfile),
+  };
+}
+
+/**
  * CRUD «Проектов» + профилей целей (мульти-проектный фундамент — платформа
  * НЕ привязана к maracuya). Проект держит НЕСКОЛЬКО {@link TargetProfile}
  * (адреса стенда), одна из которых активна; активный ПРОЕКТ — синглтон-
@@ -65,7 +105,7 @@ export function projectsRouter(deps: { store: Store }): Router {
   // ── Активный проект (+ активная цель) ───────────────────────────────────
   r.get("/projects/active", async (_req, res) => {
     const { project, target } = await getActiveProjectAndTarget(deps.store);
-    res.json({ project, target });
+    res.json({ project: redactProject(project), target: redactTarget(target) });
   });
 
   // ── CRUD проектов ────────────────────────────────────────────────────────
@@ -75,7 +115,7 @@ export function projectsRouter(deps: { store: Store }): Router {
       .find()
       .sort({ createdAt: -1 })
       .toArray();
-    res.json({ projects });
+    res.json({ projects: projects.map((p) => redactProject(p)) });
   });
 
   r.post("/projects", async (req, res) => {
@@ -99,7 +139,7 @@ export function projectsRouter(deps: { store: Store }): Router {
     // Новый (не-дефолтный) проект — сразу засеиваем шаблонами галереи
     // (стартовая база «свежий проект = только шаблоны»).
     await seedProjectTemplates(deps.store, String(doc._id));
-    res.status(201).json({ project: doc });
+    res.status(201).json({ project: redactProject(doc) });
   });
 
   r.put("/projects/:id", async (req, res) => {
@@ -128,7 +168,7 @@ export function projectsRouter(deps: { store: Store }): Router {
       await deps.store.projects.updateOne({ _id }, { $set: update });
     }
     const updated = await deps.store.projects.findOne({ _id });
-    res.json({ project: updated });
+    res.json({ project: redactProject(updated) });
   });
 
   r.delete("/projects/:id", async (req, res) => {
@@ -182,7 +222,7 @@ export function projectsRouter(deps: { store: Store }): Router {
       { $set: { projectId: String(_id) } },
       { upsert: true },
     );
-    res.json({ ok: true, project });
+    res.json({ ok: true, project: redactProject(project) });
   });
 
   // ── Профили целей проекта ────────────────────────────────────────────────
@@ -241,7 +281,9 @@ export function projectsRouter(deps: { store: Store }): Router {
     }
     await deps.store.projects.updateOne({ _id }, { $set: update });
     const updated = await deps.store.projects.findOne({ _id });
-    res.status(existingIdx >= 0 ? 200 : 201).json({ project: updated, target });
+    res
+      .status(existingIdx >= 0 ? 200 : 201)
+      .json({ project: redactProject(updated), target: redactTarget(target) });
   });
 
   r.delete("/projects/:id/targets/:targetId", async (req, res) => {
@@ -269,7 +311,7 @@ export function projectsRouter(deps: { store: Store }): Router {
     }
     await deps.store.projects.updateOne({ _id }, { $set: update });
     const updated = await deps.store.projects.findOne({ _id });
-    res.json({ project: updated });
+    res.json({ project: redactProject(updated) });
   });
 
   // ── Log-source конфиг цели (задача #42, см. observability/*) ────────────
@@ -294,7 +336,27 @@ export function projectsRouter(deps: { store: Store }): Router {
       res.status(404).json({ error: "target not found" });
       return;
     }
-    const parsed = validateLogSourceConfig(req.body);
+    // Клиент никогда не видит сохранённый пароль в открытом виде (см.
+    // redactTarget) — форма UI переоткрывается БЕЗ пароля, и сохранение без
+    // повторного ввода не должно требовать его/стирать сохранённый. Если тело
+    // пришло без пароля (пусто/не строка) И провайдер НЕ меняется И у цели уже
+    // есть сохранённый пароль — подставляем его ДО валидации (иначе
+    // validateLogSourceConfig потребует password заново для grafana-loki).
+    // Смена провайдера ИЛИ явно переданный новый пароль — используем новое
+    // значение как есть, старый пароль НЕ переносится.
+    const existingLogSource = targets[idx]!.logSource;
+    const rawBody = (req.body ?? {}) as Record<string, unknown>;
+    const bodyProvider =
+      typeof rawBody.provider === "string" ? rawBody.provider : undefined;
+    const bodyPasswordEmpty =
+      typeof rawBody.password !== "string" || rawBody.password.trim() === "";
+    const mergedBody =
+      bodyPasswordEmpty &&
+      existingLogSource?.password !== undefined &&
+      existingLogSource.provider === bodyProvider
+        ? { ...rawBody, password: existingLogSource.password }
+        : rawBody;
+    const parsed = validateLogSourceConfig(mergedBody);
     if (!parsed.ok) {
       res.status(400).json({ error: parsed.error });
       return;
@@ -302,7 +364,10 @@ export function projectsRouter(deps: { store: Store }): Router {
     targets[idx] = { ...targets[idx]!, logSource: parsed.config };
     await deps.store.projects.updateOne({ _id }, { $set: { targets } });
     const updated = await deps.store.projects.findOne({ _id });
-    res.json({ project: updated, target: targets[idx] });
+    res.json({
+      project: redactProject(updated),
+      target: redactTarget(targets[idx]),
+    });
   });
 
   // Удаление конфига — цель возвращается к фолбэку на process-env
@@ -328,7 +393,10 @@ export function projectsRouter(deps: { store: Store }): Router {
     targets[idx] = rest as TargetProfile;
     await deps.store.projects.updateOne({ _id }, { $set: { targets } });
     const updated = await deps.store.projects.findOne({ _id });
-    res.json({ project: updated, target: targets[idx] });
+    res.json({
+      project: redactProject(updated),
+      target: redactTarget(targets[idx]),
+    });
   });
 
   r.post("/projects/:id/targets/:targetId/activate", async (req, res) => {
@@ -354,7 +422,7 @@ export function projectsRouter(deps: { store: Store }): Router {
       { $set: { activeTargetId: target.id } },
     );
     const updated = await deps.store.projects.findOne({ _id });
-    res.json({ project: updated });
+    res.json({ project: redactProject(updated) });
   });
 
   return r;

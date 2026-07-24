@@ -378,3 +378,273 @@ test("PUT/DELETE .../log-source: успешный set (loki), затем clear (
     await api.close();
   }
 });
+
+// ── SECURITY: logSource.password не уходит клиенту, PUT без пароля его не стирает ──
+// (см. код-ревью SECURITY: пароль Grafana/Loki раньше отдавался в открытом
+// виде на КАЖДЫЙ GET/PUT проекта; PUT ещё и требовал re-типирования пароля на
+// каждое сохранение, т.к. делал полный overwrite logSource).
+
+test("GET /projects: logSource.password НИКОГДА не возвращается; passwordSet:true, когда пароль сохранён", async () => {
+  const { store, projects } = makeStore();
+  const projectId = new ObjectId();
+  projects.docs.push({
+    _id: projectId,
+    name: "P",
+    createdAt: new Date(),
+    isDefault: true,
+    targets: [
+      {
+        id: "t1",
+        name: "Дев",
+        env: "dev",
+        webUrl: "https://w",
+        apiUrl: "https://a",
+        logSource: {
+          provider: "grafana-loki",
+          url: "https://grafana.example",
+          user: "u",
+          password: "supersecret",
+          datasourceUid: "UID1",
+        },
+      },
+    ],
+    activeTargetId: "t1",
+  });
+  const api = await startApi(store);
+  try {
+    const res = await req(`${api.url}/api/v1/qa/projects`, "GET");
+    assert.equal(res.status, 200);
+    const proj = (
+      res.json.projects as {
+        targets: { logSource?: Record<string, unknown> }[];
+      }[]
+    )[0]!;
+    const logSource = proj.targets[0]!.logSource!;
+    assert.equal("password" in logSource, false);
+    assert.equal(logSource.passwordSet, true);
+    // Остальные поля конфига (не секретные) по-прежнему видны клиенту.
+    assert.equal(logSource.url, "https://grafana.example");
+    assert.equal(logSource.datasourceUid, "UID1");
+  } finally {
+    await api.close();
+  }
+});
+
+test("GET /projects/active: тот же редактор пароля применяется к активной цели", async () => {
+  const { store, projects, settings } = makeStore();
+  const projectId = new ObjectId();
+  projects.docs.push({
+    _id: projectId,
+    name: "P",
+    createdAt: new Date(),
+    isDefault: true,
+    targets: [
+      {
+        id: "t1",
+        name: "Дев",
+        env: "dev",
+        webUrl: "https://w",
+        apiUrl: "https://a",
+        logSource: { provider: "loki", url: "http://loki.internal:3100", password: "leaked" },
+      },
+    ],
+    activeTargetId: "t1",
+  });
+  await settings.updateOne(
+    { _id: "active" },
+    { $set: { projectId: String(projectId) } },
+    { upsert: true },
+  );
+  const api = await startApi(store);
+  try {
+    const res = await req(`${api.url}/api/v1/qa/projects/active`, "GET");
+    assert.equal(res.status, 200);
+    const target = res.json.target as { logSource?: Record<string, unknown> };
+    assert.equal("password" in (target.logSource ?? {}), false);
+    assert.equal(target.logSource?.passwordSet, true);
+  } finally {
+    await api.close();
+  }
+});
+
+test("PUT .../log-source: пересохранение БЕЗ пароля (тот же provider) сохраняет старый пароль — /logs резолвится с НАСТОЯЩИМ (исходным) паролем", async () => {
+  const { store, projects, settings } = makeStore();
+  const projectId = new ObjectId();
+  projects.docs.push({
+    _id: projectId,
+    name: "P",
+    createdAt: new Date(),
+    isDefault: true,
+    targets: [{ id: "t1", name: "Дев", env: "dev", webUrl: "https://w", apiUrl: "https://a" }],
+    activeTargetId: "t1",
+  });
+  await settings.updateOne(
+    { _id: "active" },
+    { $set: { projectId: String(projectId) } },
+    { upsert: true },
+  );
+  let seenAuth: string | undefined;
+  const fetchImpl = (async (_url: string, init?: RequestInit) => {
+    seenAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const api = await startApi(store, fetchImpl);
+  try {
+    const put1 = await req(
+      `${api.url}/api/v1/qa/projects/${projectId}/targets/t1/log-source`,
+      "PUT",
+      {
+        provider: "grafana-loki",
+        url: "https://grafana.example",
+        user: "admin",
+        password: "originalpass",
+        datasourceUid: "UID1",
+      },
+    );
+    assert.equal(put1.status, 200);
+    const target1 = put1.json.target as { logSource?: Record<string, unknown> };
+    assert.equal("password" in (target1.logSource ?? {}), false);
+    assert.equal(target1.logSource?.passwordSet, true);
+
+    // UI переоткрывает форму: пароль клиенту не приходил → пересохраняет БЕЗ
+    // пароля (как реальный редактируемый апдейт остальных полей).
+    const put2 = await req(
+      `${api.url}/api/v1/qa/projects/${projectId}/targets/t1/log-source`,
+      "PUT",
+      {
+        provider: "grafana-loki",
+        url: "https://grafana.example",
+        user: "admin",
+        datasourceUid: "UID1",
+      },
+    );
+    assert.equal(put2.status, 200); // НЕ 400 — иначе пришлось бы перевводить пароль на каждое сохранение
+    const target2 = put2.json.target as { logSource?: Record<string, unknown> };
+    assert.equal("password" in (target2.logSource ?? {}), false);
+    assert.equal(target2.logSource?.passwordSet, true);
+
+    // /logs всё ещё резолвится — и именно с ИСХОДНЫМ (сохранённым) паролем.
+    const logs = await req(`${api.url}/api/v1/qa/logs?env=dev&services=web`, "GET");
+    assert.equal(logs.status, 200);
+    assert.equal(
+      seenAuth,
+      "Basic " + Buffer.from("admin:originalpass").toString("base64"),
+    );
+  } finally {
+    await api.close();
+  }
+});
+
+test("PUT .../log-source: новый пароль в теле — заменяет сохранённый (используется НОВЫЙ, старый не «протухает» в резолве)", async () => {
+  const { store, projects, settings } = makeStore();
+  const projectId = new ObjectId();
+  projects.docs.push({
+    _id: projectId,
+    name: "P",
+    createdAt: new Date(),
+    isDefault: true,
+    targets: [{ id: "t1", name: "Дев", env: "dev", webUrl: "https://w", apiUrl: "https://a" }],
+    activeTargetId: "t1",
+  });
+  await settings.updateOne(
+    { _id: "active" },
+    { $set: { projectId: String(projectId) } },
+    { upsert: true },
+  );
+  let seenAuth: string | undefined;
+  const fetchImpl = (async (_url: string, init?: RequestInit) => {
+    seenAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const api = await startApi(store, fetchImpl);
+  try {
+    await req(
+      `${api.url}/api/v1/qa/projects/${projectId}/targets/t1/log-source`,
+      "PUT",
+      {
+        provider: "grafana-loki",
+        url: "https://grafana.example",
+        user: "admin",
+        password: "old-pass",
+        datasourceUid: "UID1",
+      },
+    );
+    const put2 = await req(
+      `${api.url}/api/v1/qa/projects/${projectId}/targets/t1/log-source`,
+      "PUT",
+      {
+        provider: "grafana-loki",
+        url: "https://grafana.example",
+        user: "admin",
+        password: "new-pass",
+        datasourceUid: "UID1",
+      },
+    );
+    assert.equal(put2.status, 200);
+
+    const logs = await req(`${api.url}/api/v1/qa/logs?env=dev&services=web`, "GET");
+    assert.equal(logs.status, 200);
+    assert.equal(
+      seenAuth,
+      "Basic " + Buffer.from("admin:new-pass").toString("base64"),
+    );
+  } finally {
+    await api.close();
+  }
+});
+
+test("PUT .../log-source: смена provider БЕЗ пароля — старый пароль НЕ переносится на новый provider", async () => {
+  const { store, projects, settings } = makeStore();
+  const projectId = new ObjectId();
+  projects.docs.push({
+    _id: projectId,
+    name: "P",
+    createdAt: new Date(),
+    isDefault: true,
+    targets: [{ id: "t1", name: "Дев", env: "dev", webUrl: "https://w", apiUrl: "https://a" }],
+    activeTargetId: "t1",
+  });
+  await settings.updateOne(
+    { _id: "active" },
+    { $set: { projectId: String(projectId) } },
+    { upsert: true },
+  );
+  let seenAuth: string | undefined;
+  const fetchImpl = (async (_url: string, init?: RequestInit) => {
+    seenAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const api = await startApi(store, fetchImpl);
+  try {
+    const put1 = await req(
+      `${api.url}/api/v1/qa/projects/${projectId}/targets/t1/log-source`,
+      "PUT",
+      {
+        provider: "grafana-loki",
+        url: "https://grafana.example",
+        user: "admin",
+        password: "leaked-pass",
+        datasourceUid: "UID1",
+      },
+    );
+    assert.equal(put1.status, 200);
+
+    // Меняем provider на loki — пароль вовсе не передаём.
+    const put2 = await req(
+      `${api.url}/api/v1/qa/projects/${projectId}/targets/t1/log-source`,
+      "PUT",
+      { provider: "loki", url: "http://loki.internal:3100" },
+    );
+    assert.equal(put2.status, 200);
+    const target2 = put2.json.target as { logSource?: Record<string, unknown> };
+    assert.equal(target2.logSource?.provider, "loki");
+    assert.equal("password" in (target2.logSource ?? {}), false);
+    assert.equal(target2.logSource?.passwordSet, undefined); // пароля нет вовсе — не «сохранён»
+
+    const logs = await req(`${api.url}/api/v1/qa/logs?env=dev&services=web`, "GET");
+    assert.equal(logs.status, 200);
+    assert.equal(seenAuth, undefined); // старый пароль grafana-loki НЕ перенёсся на loki
+  } finally {
+    await api.close();
+  }
+});
