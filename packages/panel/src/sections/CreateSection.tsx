@@ -24,9 +24,13 @@ import {
   describeDraftStep,
   emptyStepFor,
   isArrayParam,
+  isBooleanParam,
+  isJsonParam,
   isNumberParam,
+  isValidJsonField,
   normalizeSteps,
   readArrayFieldAsText,
+  readBooleanField,
   readStringField,
   stepGlyph,
   stepTypeLabel,
@@ -162,7 +166,13 @@ function Stepper({ stage }: { stage: 1 | 2 | 3 }): JSX.Element {
   );
 }
 
-/** Поле одного параметра шага (string / number / string[]). */
+/**
+ * Поле одного параметра шага. Тип поля берём из `param.type` белого списка
+ * (см. steps.ts): `string[]` — textarea построчно, `number` — числовой input,
+ * `boolean` — чекбокс (задача #40), `any/json` — textarea с парсингом и
+ * инлайн-подсказкой об ошибке (задача #40), остальное — обычный текст/textarea
+ * для длинных полей.
+ */
 function ParamField({
   step,
   param,
@@ -174,10 +184,38 @@ function ParamField({
 }): JSX.Element {
   const isArray = isArrayParam(param);
   const isNumber = isNumberParam(param);
-  const isLong = param.name === "message" || param.name === "value";
+  const isBoolean = isBooleanParam(param);
+  const isJson = isJsonParam(param);
+  const isLong = param.name === "message" || param.name === "value" || param.name === "expression";
+
+  // Булев параметр — свой макет (Switch уже рисует и подпись, и переключатель).
+  if (isBoolean) {
+    return (
+      <label className="wizard-param wizard-param--bool">
+        <span className="wizard-param__label">
+          {param.name}
+          {param.required && (
+            <span className="wizard-param__req" title="обязательное поле">
+              {" "}
+              *
+            </span>
+          )}
+          <InfoTip text={param.description} />
+        </span>
+        <Switch
+          checked={readBooleanField(step, param.name)}
+          onChange={(next) => onChange(param.name, next)}
+          label={readBooleanField(step, param.name) ? "включено" : "выключено"}
+        />
+      </label>
+    );
+  }
+
+  const jsonText = isJson ? readStringField(step, param.name) : "";
+  const jsonInvalid = isJson && !isValidJsonField(jsonText);
 
   return (
-    <label className="wizard-param">
+    <label className={`wizard-param ${isJson || isLong ? "wizard-param--wide" : ""}`}>
       <span className="wizard-param__label">
         {param.name}
         {param.required && (
@@ -195,9 +233,21 @@ function ParamField({
           value={readArrayFieldAsText(step, param.name)}
           onChange={(e) => onChange(param.name, e.target.value.split("\n"))}
         />
+      ) : isJson ? (
+        <>
+          <textarea
+            rows={3}
+            className={`wizard-param__code ${jsonInvalid ? "wizard-param__code--invalid" : ""}`}
+            placeholder='JSON, например: true / "текст" / {"a":1} — пусто, если не нужно'
+            value={jsonText}
+            onChange={(e) => onChange(param.name, e.target.value)}
+          />
+          {jsonInvalid && <span className="wizard-param__err">Невалидный JSON.</span>}
+        </>
       ) : isLong ? (
         <textarea
-          rows={2}
+          rows={param.name === "expression" ? 3 : 2}
+          className={param.name === "expression" ? "wizard-param__code" : undefined}
           value={readStringField(step, param.name)}
           onChange={(e) => onChange(param.name, e.target.value)}
         />

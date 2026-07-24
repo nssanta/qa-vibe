@@ -17,6 +17,7 @@ import { confirmDialog } from "../components/ConfirmModal";
 import { LiveDot } from "../components/LiveDot";
 import { ProjectModal } from "../components/ProjectModal";
 import { SkeletonRows } from "../components/Skeleton";
+import { isLogSourceMuted, logSourceBadgeLabel, TargetLogSourcePanel } from "../components/TargetLogSourcePanel";
 import { TargetModal } from "../components/TargetModal";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { emitGlobalRefresh, useFetch } from "../hooks";
@@ -43,25 +44,37 @@ function TargetMeta({ label, value }: { label: string; value?: string }): JSX.El
 
 /** Карточка одной цели проекта (сайт + креды) + действия. */
 function TargetCard({
+  projectId,
   target,
   isActive,
   busy,
   onActivate,
   onEdit,
   onDelete,
+  onLogSourceChanged,
 }: {
+  projectId: string;
   target: TargetProfile;
   isActive: boolean;
   busy: boolean;
   onActivate: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  /** Рефреш списка проектов после сохранения/сброса источника логов цели. */
+  onLogSourceChanged: () => void;
 }): JSX.Element {
+  const [logOpen, setLogOpen] = useState(false);
   return (
     <div className={`target-card ${isActive ? "target-card--active" : ""}`}>
       <div className="target-card__head">
         <strong className="target-card__name">{target.name}</strong>
         <span className="chip chip--muted">{target.env}</span>
+        <span
+          className={`chip ${isLogSourceMuted(target) ? "chip--muted" : ""}`}
+          title="Источник серверных логов, настроенный для этой цели"
+        >
+          {logSourceBadgeLabel(target)}
+        </span>
         {isActive && (
           <span className="badge" style={{ color: "var(--c-ok)" }} title="Активная цель проекта">
             <span className="badge__dot" aria-hidden="true" />
@@ -90,10 +103,16 @@ function TargetCard({
         <button type="button" className="btn-sm" disabled={busy} onClick={onEdit}>
           Изменить
         </button>
+        <button type="button" className="btn-sm" onClick={() => setLogOpen((v) => !v)} aria-expanded={logOpen}>
+          Источник логов {logOpen ? "▴" : "▾"}
+        </button>
         <button type="button" className="btn-sm btn-sm--danger" disabled={busy} onClick={onDelete}>
           {busy ? "…" : "Удалить"}
         </button>
       </div>
+      {logOpen && (
+        <TargetLogSourcePanel projectId={projectId} target={target} onSaved={onLogSourceChanged} />
+      )}
     </div>
   );
 }
@@ -111,6 +130,7 @@ function ProjectCard({
   onActivateTarget,
   onEditTarget,
   onDeleteTarget,
+  onLogSourceChanged,
 }: {
   project: ProjectDoc;
   isActive: boolean;
@@ -123,6 +143,8 @@ function ProjectCard({
   onActivateTarget: (t: TargetProfile) => void;
   onEditTarget: (t: TargetProfile) => void;
   onDeleteTarget: (t: TargetProfile) => void;
+  /** Рефреш списка проектов после сохранения/сброса источника логов любой цели. */
+  onLogSourceChanged: () => void;
 }): JSX.Element {
   const targets = project.targets ?? [];
   return (
@@ -177,12 +199,14 @@ function ProjectCard({
             {targets.map((t) => (
               <TargetCard
                 key={t.id}
+                projectId={project._id}
                 target={t}
                 isActive={t.id === project.activeTargetId}
                 busy={busyTargets.has(t.id)}
                 onActivate={() => onActivateTarget(t)}
                 onEdit={() => onEditTarget(t)}
                 onDelete={() => onDeleteTarget(t)}
+                onLogSourceChanged={onLogSourceChanged}
               />
             ))}
           </div>
@@ -351,6 +375,7 @@ export function ProjectsSection(): JSX.Element {
                 onActivateTarget={(t) => void onActivateTarget(p, t)}
                 onEditTarget={(t) => setTargetModal({ projectId: p._id, editing: t })}
                 onDeleteTarget={(t) => void onDeleteTarget(p, t)}
+                onLogSourceChanged={refreshLocal}
               />
             ))}
           </div>

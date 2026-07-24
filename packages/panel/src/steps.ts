@@ -44,6 +44,8 @@ export const STEP_TYPE_LABEL: Record<string, string> = {
   create_agent: "Создать агента",
   delete_agent: "Удалить агента",
   upload_file: "Приложить файл",
+  // Крайний инструмент — произвольный JS в контексте страницы (задача #40).
+  eval_js: "Выполнить JS-выражение",
 };
 
 /** Русская подпись типа шага (фолбэк — сам тип). */
@@ -85,6 +87,7 @@ export const STEP_GLYPH: Record<string, string> = {
   create_agent: "✚",
   delete_agent: "⊟",
   upload_file: "⊕",
+  eval_js: "λ",
 };
 
 /** Глиф типа шага (фолбэк — нейтральный ромб). */
@@ -102,6 +105,20 @@ export function isNumberParam(param: StepParamDoc): boolean {
   return param.type === "number";
 }
 
+/** Параметр шага — булево (например `expectTruthy` шага `eval_js`, задача #40)? */
+export function isBooleanParam(param: StepParamDoc): boolean {
+  return param.type === "boolean";
+}
+
+/**
+ * Параметр шага — произвольное JSON-значение (например `expectEquals` шага
+ * `eval_js`, задача #40)? Бэк описывает такой тип строкой `"any/json"`
+ * (см. control/src/llm/stepVocabulary.ts EXTRA_STEP_TEMPLATES).
+ */
+export function isJsonParam(param: StepParamDoc): boolean {
+  return param.type === "any/json";
+}
+
 /**
  * Собрать пустой шаг заданного типа с полями-заготовками под каждый параметр.
  *
@@ -112,6 +129,7 @@ export function emptyStepFor(template: StepTemplateDoc): DraftStep {
   const step: DraftStep = { type: template.type };
   for (const p of template.params) {
     if (isArrayParam(p)) step[p.name] = [];
+    else if (isBooleanParam(p)) step[p.name] = false;
     else step[p.name] = "";
   }
   return step;
@@ -129,6 +147,29 @@ export function readStringField(step: DraftStep, name: string): string {
 export function readArrayFieldAsText(step: DraftStep, name: string): string {
   const v = step[name];
   return Array.isArray(v) ? v.map((x) => String(x)).join("\n") : "";
+}
+
+/** Прочитать булево значение поля шага (для чекбокса) — нестрого true ⇒ false. */
+export function readBooleanField(step: DraftStep, name: string): boolean {
+  return step[name] === true;
+}
+
+/**
+ * Проверить, что строка — валидный JSON (для поля типа `any/json`, задача
+ * #40). Пустая строка (поле не заполнено — необязательный параметр) считается
+ * валидной: значит, параметр просто не задан.
+ *
+ * @param raw Сырой текст textarea.
+ * @returns `true`, если строка пуста либо парсится как JSON.
+ */
+export function isValidJsonField(raw: string): boolean {
+  if (raw.trim() === "") return true;
+  try {
+    JSON.parse(raw);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -179,8 +220,22 @@ export function validateDraftStep(
       ) {
         errors.push(`Заполни поле «${p.name}» (число).`);
       }
+    } else if (isBooleanParam(p)) {
+      // Булево всегда «заполнено» (дефолт false — тоже валидное значение).
+      continue;
     } else if (readStringField(step, p.name).trim() === "") {
       errors.push(`Заполни поле «${p.name}».`);
+    }
+  }
+
+  // JSON-параметры (например expectEquals шага eval_js, задача #40) — пустая
+  // строка ок для необязательных (уже покрыто циклом выше для обязательных),
+  // но НЕВАЛИДНЫЙ JSON — ошибка независимо от required, проверяем отдельно.
+  for (const p of template.params) {
+    if (!isJsonParam(p)) continue;
+    const raw = readStringField(step, p.name);
+    if (raw.trim() !== "" && !isValidJsonField(raw)) {
+      errors.push(`Поле «${p.name}» — невалидный JSON.`);
     }
   }
 
@@ -257,6 +312,23 @@ export function normalizeSteps(
           !Number.isNaN(Number(raw))
         ) {
           out[p.name] = Number(raw);
+        }
+      } else if (isBooleanParam(p)) {
+        // Необязательный false ⇔ «не задано» — не шлём шум в каждом шаге;
+        // обязательный булев параметр (пока таких нет в шаблонах) шлём всегда.
+        const b = raw === true;
+        if (b || p.required) out[p.name] = b;
+      } else if (isJsonParam(p)) {
+        // Текст textarea парсим в реальный JSON. Невалидный JSON сюда дойти не
+        // должен (форма блокирует сохранение через validateDraftStep), но на
+        // всякий случай — молча пропускаем поле, а не роняем весь normalize.
+        const s = typeof raw === "string" ? raw.trim() : "";
+        if (s !== "") {
+          try {
+            out[p.name] = JSON.parse(s);
+          } catch {
+            // невалидный JSON — поле не шлём (см. докстринг выше).
+          }
         }
       } else {
         const s =
@@ -338,6 +410,8 @@ export function describeDraftStep(step: DraftStep): string {
       return `Удалить агента ${q(s("name"))}`;
     case "upload_file":
       return `Приложить файл ${s("fileName") ? q(s("fileName")) : "по умолчанию"}`;
+    case "eval_js":
+      return s("label") ? q(s("label")) : `Выполнить JS: ${q(s("expression"), 40)}`;
     default:
       return stepTypeLabel(step.type);
   }

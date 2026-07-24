@@ -212,3 +212,54 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ── Источник логов цели (задача #42) ─────────────────────────────────────── */
+.log-source {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+
+.log-source__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.log-source__field input {
+  min-width: 0;
+  width: 100%;
+}
+
+.log-source__field--wide {
+  grid-column: 1 / -1;
+}
+
+.log-source__hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.log-source .banner {
+  grid-column: 1 / -1;
+}
+
+.log-source__actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+@media (max-width: 560px) {
+  .log-source {
+    grid-template-columns: 1fr;
+  }
+}

@@ -19,7 +19,47 @@ import { apiFetch } from "../api";
  *  POST   /projects/:id/targets/:targetId/activate    → { project }
  *  POST   /projects/:id/activate                      → { project }
  *  GET    /projects/active                            → { project, target }
+ *  PUT    /projects/:id/targets/:targetId/log-source  {LogSourceConfig}
+ *                                                     → { project, target }
+ *  DELETE /projects/:id/targets/:targetId/log-source  → { project, target }
+ *                                                       (снимает конфиг — цель
+ *                                                       возвращается к фолбэку
+ *                                                       на process-env)
  */
+
+/**
+ * Провайдер источника логов ОДНОЙ цели (задача #42 — платформа не привязана к
+ * одному стеку наблюдаемости): `"grafana-loki"` — через Grafana
+ * datasource-proxy; `"loki"` — напрямую в Loki, без Grafana; `"none"` — логи
+ * для этой цели ЯВНО выключены (не путать с отсутствием `logSource` вовсе —
+ * это «конфига нет, фолбэк на process-env», см. control/src/observability/
+ * resolveLogSource.ts).
+ */
+export type LogSourceProvider = "grafana-loki" | "loki" | "none";
+
+/**
+ * Конфигурация источника логов цели (см. `LogSourceConfig` на бэке,
+ * store/types.ts). Обязательность полей зависит от провайдера (проверяется
+ * на бэке, `validateLogSourceConfig`): `grafana-loki` требует `url`, `user`,
+ * `password`, `datasourceUid`; `loki` требует только `url`; `none` — ничего.
+ */
+export interface LogSourceConfig {
+  provider: LogSourceProvider;
+  /** База Grafana (`grafana-loki`) или база Loki (`loki`). */
+  url?: string;
+  /** Basic-auth логин. */
+  user?: string;
+  /** Basic-auth пароль. Бэк хранит и отдаёт как есть — панель его не кэширует. */
+  password?: string;
+  /** UID датасорса Loki в Grafana (только для `grafana-loki`). */
+  datasourceUid?: string;
+  /** Имя лейбла сервиса в LogQL; пусто ⇒ дефолт `"service_name"`. */
+  serviceLabel?: string;
+  /** Имя контейнера api-gateway стенда (справочно, текущими провайдерами не используется). */
+  gatewayContainer?: string;
+  /** Доп. статические лейблы LogQL-селектора. */
+  extraLabels?: Record<string, string>;
+}
 
 /**
  * Профиль ЦЕЛИ проекта — «куда и под чем гоняем»: адреса стенда (веб/API/админка)
@@ -45,6 +85,12 @@ export interface TargetProfile {
   sessionCookieDomain?: string;
   /** Заметка к цели (только для показа — эндпоинт сохранения её не принимает). */
   note?: string;
+  /**
+   * Конфигурация источника логов ЭТОЙ цели (задача #42). Отсутствует у старых
+   * целей и целей, для которых конфиг не задавали, — тогда бэк резолвит логи
+   * фолбэком на process-env (`QA_LOKI_*`/`QA_GRAFANA_*`).
+   */
+  logSource?: LogSourceConfig;
 }
 
 /**
@@ -184,5 +230,41 @@ export function activateTarget(
   return apiFetch<{ project: ProjectDoc }>(
     `/projects/${encodeURIComponent(projectId)}/targets/${encodeURIComponent(targetId)}/activate`,
     { method: "POST" },
+  );
+}
+
+// ── Источник логов цели (задача #42) ────────────────────────────────────────
+
+/**
+ * PUT /projects/:id/targets/:targetId/log-source — задать конфиг источника
+ * логов конкретной цели. Отдельная ручка от общего upsert цели
+ * (`saveTarget`/`POST /targets`) — редактируется независимо, со своей
+ * валидацией по провайдеру. Это ПОЛНАЯ перезапись конфига (бэк не мержит с
+ * прежним значением) — вызывающий код должен каждый раз слать полный валидный
+ * набор полей под выбранный провайдер, включая пароль для `grafana-loki`.
+ */
+export function setTargetLogSource(
+  projectId: string,
+  targetId: string,
+  cfg: LogSourceConfig,
+): Promise<{ project: ProjectDoc; target: TargetProfile }> {
+  return apiFetch<{ project: ProjectDoc; target: TargetProfile }>(
+    `/projects/${encodeURIComponent(projectId)}/targets/${encodeURIComponent(targetId)}/log-source`,
+    { method: "PUT", body: JSON.stringify(cfg) },
+  );
+}
+
+/**
+ * DELETE /projects/:id/targets/:targetId/log-source — снять конфиг источника
+ * логов цели: она возвращается к фолбэку на process-env, а не к какому-то
+ * дефолтному провайдеру.
+ */
+export function clearTargetLogSource(
+  projectId: string,
+  targetId: string,
+): Promise<{ project: ProjectDoc; target: TargetProfile }> {
+  return apiFetch<{ project: ProjectDoc; target: TargetProfile }>(
+    `/projects/${encodeURIComponent(projectId)}/targets/${encodeURIComponent(targetId)}/log-source`,
+    { method: "DELETE" },
   );
 }
