@@ -19,12 +19,18 @@ import type {
 } from "@playwright/test";
 import {
   attachObserver,
+  buildBodyPreview,
   buildTruncationNotice,
   CHANNEL_CAPS,
   createCapState,
   createObserverSink,
+  isRespBodyPreviewEligible,
+  isSecretHeaderName,
   isSseContentType,
   mapConsoleLevel,
+  maskBodyPreview,
+  maskHeaders,
+  MASKED_VALUE,
   resolveObserveEnv,
   shouldCaptureNetwork,
   takeCapSlot,
@@ -119,6 +125,10 @@ interface FakeRequestOptions {
   failureErrorText?: string | null;
   responseStart?: number;
   sizes?: () => Promise<{ responseBodySize: number }>;
+  /** F12-детали (#41): тело запроса (`request.postData()`), по умолчанию `null`. */
+  postData?: string | null;
+  /** F12-детали (#41): `request.allHeaders()`, по умолчанию — пустая карта. */
+  allHeaders?: () => Promise<Record<string, string>>;
 }
 
 function fakeRequest(opts: FakeRequestOptions = {}): Request {
@@ -143,22 +153,38 @@ function fakeRequest(opts: FakeRequestOptions = {}): Request {
     }),
     sizes:
       opts.sizes ?? (async () => ({ responseBodySize: 123 })),
+    postData: () => opts.postData ?? null,
+    allHeaders: opts.allHeaders ?? (async () => ({})),
   };
   return req as unknown as Request;
 }
 
+interface FakeResponseOptions {
+  status?: number;
+  contentType?: string;
+  url?: string;
+  /** F12-детали (#41): полная карта `response.headers()` — перекрывает `contentType`. */
+  headers?: Record<string, string>;
+  /** F12-детали (#41): `response.allHeaders()`, по умолчанию — то же, что `headers()`. */
+  allHeaders?: () => Promise<Record<string, string>>;
+  /** F12-детали (#41): `response.text()`, по умолчанию — пустая строка. */
+  text?: () => Promise<string>;
+}
+
 function fakeResponse(
   request: Request,
-  opts: { status?: number; contentType?: string; url?: string } = {},
+  opts: FakeResponseOptions = {},
 ): PwResponse {
+  const syncHeaders = (): Record<string, string> =>
+    opts.headers ??
+    (opts.contentType !== undefined ? { "content-type": opts.contentType } : {});
   const res = {
     request: () => request,
     status: () => opts.status ?? 200,
     url: () => opts.url ?? (request as unknown as { url(): string }).url(),
-    headers: () =>
-      opts.contentType !== undefined
-        ? { "content-type": opts.contentType }
-        : {},
+    headers: syncHeaders,
+    allHeaders: opts.allHeaders ?? (async () => syncHeaders()),
+    text: opts.text ?? (async () => ""),
   };
   return res as unknown as PwResponse;
 }
@@ -321,6 +347,200 @@ test("truncateText: короткий текст не трогает, длинн�
   const truncated = truncateText(long);
   assert.equal(truncated.length, 2001);
   assert.ok(truncated.endsWith("…"));
+});
+
+// ── F12-детали сети: маскировка заголовков/тел (задача #41) ────────────────
+
+test("isSecretHeaderName: точные секретные имена (регистр не важен)", () => {
+  for (const name of [
+    "authorization",
+    "AUTHORIZATION",
+    "Cookie",
+    "set-cookie",
+    "Set-Cookie",
+    "proxy-authorization",
+    "x-internal-secret",
+    "x-service-token",
+    "x-api-key",
+    "x-auth-token",
+  ]) {
+    assert.equal(isSecretHeaderName(name), true, name);
+  }
+});
+
+test("isSecretHeaderName: эвристика по паттерну (token/secret/password/auth/session на границе имени)", () => {
+  for (const name of [
+    "x-csrf-token",
+    "x-session-id",
+    "www-authenticate",
+    "api-key",
+    "api_key",
+  ]) {
+    assert.equal(isSecretHeaderName(name), true, name);
+  }
+});
+
+test("isSecretHeaderName: обычные заголовки — false", () => {
+  for (const name of [
+    "content-type",
+    "content-length",
+    "accept",
+    "user-agent",
+    "x-request-id",
+    "cache-control",
+  ]) {
+    assert.equal(isSecretHeaderName(name), false, name);
+  }
+});
+
+test("maskHeaders: секретные значения маскируются, обычные — как есть", () => {
+  const masked = maskHeaders({
+    authorization: "Bearer abc123",
+    cookie: "sid=xyz",
+    "content-type": "application/json",
+    "x-request-id": "req-1",
+  });
+  assert.deepEqual(masked, {
+    authorization: MASKED_VALUE,
+    cookie: MASKED_VALUE,
+    "content-type": "application/json",
+    "x-request-id": "req-1",
+  });
+});
+
+test("maskHeaders: set-cookie (из allHeaders) маскируется", () => {
+  const masked = maskHeaders({ "set-cookie": "sid=xyz; HttpOnly" });
+  assert.deepEqual(masked, { "set-cookie": MASKED_VALUE });
+});
+
+test("maskHeaders: undefined/пустая карта на входе — undefined на выходе", () => {
+  assert.equal(maskHeaders(undefined), undefined);
+  assert.equal(maskHeaders({}), undefined);
+});
+
+test("maskHeaders: капает число заголовков (по умолчанию 40)", () => {
+  const many: Record<string, string> = {};
+  for (let i = 0; i < 50; i++) many[`x-h-${i}`] = `v${i}`;
+  const masked = maskHeaders(many);
+  assert.ok(masked !== undefined);
+  assert.equal(Object.keys(masked!).length, 40);
+});
+
+test("maskHeaders: кастомный maxHeaders", () => {
+  const masked = maskHeaders({ a: "1", b: "2", c: "3" }, 2);
+  assert.equal(Object.keys(masked!).length, 2);
+});
+
+test("maskBodyPreview: JSON строковое значение секретного ключа маскируется", () => {
+  const raw = '{"username":"bob","password":"hunter2"}';
+  assert.equal(
+    maskBodyPreview(raw),
+    `{"username":"bob","password":"${MASKED_VALUE}"}`,
+  );
+});
+
+test("maskBodyPreview: JSON-ключи регистронезависимо + несколько ключей сразу", () => {
+  const raw = '{"Token":"abc.def.ghi","otp":123456,"note":"ok"}';
+  assert.equal(
+    maskBodyPreview(raw),
+    `{"Token":"${MASKED_VALUE}","otp":"${MASKED_VALUE}","note":"ok"}`,
+  );
+});
+
+test("maskBodyPreview: JSON примитив без кавычек (число/bool/null)", () => {
+  assert.equal(
+    maskBodyPreview('{"code":404,"ok":true}'),
+    `{"code":"${MASKED_VALUE}","ok":true}`,
+  );
+  assert.equal(
+    maskBodyPreview('{"secret":null}'),
+    `{"secret":"${MASKED_VALUE}"}`,
+  );
+});
+
+test("maskBodyPreview: form-urlencoded стиль key=value", () => {
+  assert.equal(
+    maskBodyPreview("username=bob&password=hunter2&remember=1"),
+    `username=bob&password=${MASKED_VALUE}&remember=1`,
+  );
+});
+
+test("maskBodyPreview: обычный текст/JSON без секретных ключей — не трогает", () => {
+  const raw = '{"username":"bob","email":"bob@example.test"}';
+  assert.equal(maskBodyPreview(raw), raw);
+});
+
+test("buildBodyPreview: маскирует ДО обрезки (секрет на границе не течёт частично)", () => {
+  const secretValue = "s".repeat(2000);
+  const raw = `{"token":"${secretValue}","tail":"end"}`;
+  const preview = buildBodyPreview(raw);
+  // Секрет заменён целиком на маркер — ни одного символа исходного значения
+  // не должно остаться в итоговом (уже обрезанном) превью.
+  assert.equal(preview.includes("s".repeat(10)), false);
+  assert.ok(preview.includes(MASKED_VALUE));
+  assert.ok(preview.length <= 1001, `длина ${preview.length}`);
+});
+
+test("buildBodyPreview: обрезает итог до 1000 символов с маркером обрезки", () => {
+  const preview = buildBodyPreview("x".repeat(5000));
+  assert.equal(preview.length, 1001);
+  assert.ok(preview.endsWith("…"));
+});
+
+test("isRespBodyPreviewEligible: json/text — true", () => {
+  assert.equal(
+    isRespBodyPreviewEligible({ "content-type": "application/json" }),
+    true,
+  );
+  assert.equal(
+    isRespBodyPreviewEligible({
+      "content-type": "text/plain; charset=utf-8",
+    }),
+    true,
+  );
+});
+
+test("isRespBodyPreviewEligible: text/event-stream — false (SSE не читаем)", () => {
+  assert.equal(
+    isRespBodyPreviewEligible({ "content-type": "text/event-stream" }),
+    false,
+  );
+});
+
+test("isRespBodyPreviewEligible: нет content-type / бинарный тип — false", () => {
+  assert.equal(isRespBodyPreviewEligible({}), false);
+  assert.equal(
+    isRespBodyPreviewEligible({ "content-type": "image/png" }),
+    false,
+  );
+  assert.equal(
+    isRespBodyPreviewEligible({ "content-type": "application/octet-stream" }),
+    false,
+  );
+});
+
+test("isRespBodyPreviewEligible: content-length превышает потолок (~20КБ) — false", () => {
+  assert.equal(
+    isRespBodyPreviewEligible({
+      "content-type": "application/json",
+      "content-length": String(30 * 1024),
+    }),
+    false,
+  );
+});
+
+test("isRespBodyPreviewEligible: content-length в пределах/отсутствует — true", () => {
+  assert.equal(
+    isRespBodyPreviewEligible({
+      "content-type": "application/json",
+      "content-length": "100",
+    }),
+    true,
+  );
+  assert.equal(
+    isRespBodyPreviewEligible({ "content-type": "application/json" }),
+    true,
+  );
 });
 
 // ── createObserverSink: батчинг/лимиты/409 ──────────────────────────────────
@@ -618,4 +838,365 @@ test("attachObserver: stop() снимает все листенеры (off на 
   for (const event of registered) {
     assert.equal(fake.listenerCount(event), 0, event);
   }
+});
+
+// ── attachObserver: F12-детали сети (задача #41) ────────────────────────────
+
+test("attachObserver: reqHeaders/respHeaders — маскируются (authorization/cookie/set-cookie), остальные проходят", async (t) => {
+  const calls = mockFetch(t);
+  const fake = fakePage();
+  const handle = attachObserver(fake.page, fakeTestInfo(), ENV);
+
+  const req = fakeRequest({
+    method: "POST",
+    url: "https://example.test/api/ask",
+    allHeaders: async () => ({
+      authorization: "Bearer secret-token",
+      cookie: "sid=abc",
+      "content-type": "application/json",
+    }),
+  });
+  fake.emit("request", req);
+  fake.emit(
+    "response",
+    fakeResponse(req, {
+      status: 200,
+      allHeaders: async () => ({
+        "set-cookie": "sid=abc; HttpOnly",
+        "content-type": "application/json",
+      }),
+    }),
+  );
+  await handle.stop();
+
+  assert.equal(calls.length, 1);
+  const body = calls[0]!.body as Array<{
+    type: string;
+    payload: {
+      reqHeaders?: Record<string, string>;
+      respHeaders?: Record<string, string>;
+    };
+  }>;
+  const network = body.find((e) => e.type === "network");
+  assert.ok(network, "должна быть сетевая запись");
+  assert.deepEqual(network!.payload.reqHeaders, {
+    authorization: MASKED_VALUE,
+    cookie: MASKED_VALUE,
+    "content-type": "application/json",
+  });
+  assert.deepEqual(network!.payload.respHeaders, {
+    "set-cookie": MASKED_VALUE,
+    "content-type": "application/json",
+  });
+});
+
+test("attachObserver: reqBodyPreview — маскирует password в теле запроса", async (t) => {
+  const calls = mockFetch(t);
+  const fake = fakePage();
+  const handle = attachObserver(fake.page, fakeTestInfo(), ENV);
+
+  const req = fakeRequest({
+    method: "POST",
+    url: "https://example.test/login",
+    postData: '{"username":"bob","password":"hunter2"}',
+  });
+  fake.emit("request", req);
+  fake.emit("response", fakeResponse(req, { status: 200 }));
+  await handle.stop();
+
+  const network = (
+    calls[0]!.body as Array<{
+      type: string;
+      payload: { reqBodyPreview?: string };
+    }>
+  ).find((e) => e.type === "network");
+  assert.equal(
+    network?.payload.reqBodyPreview,
+    `{"username":"bob","password":"${MASKED_VALUE}"}`,
+  );
+});
+
+test("attachObserver: postData()===null — reqBodyPreview не добавляется", async (t) => {
+  const calls = mockFetch(t);
+  const fake = fakePage();
+  const handle = attachObserver(fake.page, fakeTestInfo(), ENV);
+
+  const req = fakeRequest({ method: "GET", url: "https://example.test/api" });
+  fake.emit("request", req);
+  fake.emit("response", fakeResponse(req, { status: 200 }));
+  await handle.stop();
+
+  const network = (
+    calls[0]!.body as Array<{
+      type: string;
+      payload: { reqBodyPreview?: string };
+    }>
+  ).find((e) => e.type === "network");
+  assert.equal(network?.payload.reqBodyPreview, undefined);
+});
+
+test("attachObserver: respBodyPreview — читает и маскирует JSON-тело ответа (content-type json)", async (t) => {
+  const calls = mockFetch(t);
+  const fake = fakePage();
+  const handle = attachObserver(fake.page, fakeTestInfo(), ENV);
+
+  const req = fakeRequest({
+    method: "GET",
+    url: "https://example.test/api/me",
+  });
+  fake.emit("request", req);
+  fake.emit(
+    "response",
+    fakeResponse(req, {
+      status: 200,
+      contentType: "application/json",
+      text: async () => '{"id":1,"token":"abc.def"}',
+    }),
+  );
+  await handle.stop();
+
+  const network = (
+    calls[0]!.body as Array<{
+      type: string;
+      payload: { respBodyPreview?: string };
+    }>
+  ).find((e) => e.type === "network");
+  assert.equal(
+    network?.payload.respBodyPreview,
+    `{"id":1,"token":"${MASKED_VALUE}"}`,
+  );
+});
+
+test("attachObserver: respBodyPreview — не читается для text/event-stream (SSE-поток)", async (t) => {
+  const calls = mockFetch(t);
+  const fake = fakePage();
+  const handle = attachObserver(fake.page, fakeTestInfo(), ENV);
+
+  let textCalled = false;
+  const req = fakeRequest({
+    method: "GET",
+    url: "https://example.test/stream",
+  });
+  fake.emit("request", req);
+  fake.emit(
+    "response",
+    fakeResponse(req, {
+      status: 200,
+      contentType: "text/event-stream",
+      text: async () => {
+        textCalled = true;
+        return "data: x\n\n";
+      },
+    }),
+  );
+  fake.emit("requestfinished", req);
+  await handle.stop();
+
+  assert.equal(
+    textCalled,
+    false,
+    "response.text() не должен вызываться для SSE",
+  );
+  const network = (
+    calls[0]!.body as Array<{
+      type: string;
+      payload: { respBodyPreview?: string };
+    }>
+  ).find((e) => e.type === "network");
+  assert.equal(network?.payload.respBodyPreview, undefined);
+});
+
+test("attachObserver: respBodyPreview — не читается при большом content-length (>20КБ)", async (t) => {
+  const calls = mockFetch(t);
+  const fake = fakePage();
+  const handle = attachObserver(fake.page, fakeTestInfo(), ENV);
+
+  let textCalled = false;
+  const req = fakeRequest({ method: "GET", url: "https://example.test/big" });
+  fake.emit("request", req);
+  fake.emit(
+    "response",
+    fakeResponse(req, {
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        "content-length": String(30 * 1024),
+      },
+      text: async () => {
+        textCalled = true;
+        return "{}";
+      },
+    }),
+  );
+  await handle.stop();
+
+  assert.equal(textCalled, false);
+  const network = (
+    calls[0]!.body as Array<{
+      type: string;
+      payload: { respBodyPreview?: string };
+    }>
+  ).find((e) => e.type === "network");
+  assert.equal(network?.payload.respBodyPreview, undefined);
+});
+
+test("attachObserver: response.text() бросает — best-effort, respBodyPreview просто отсутствует (не роняет)", async (t) => {
+  const calls = mockFetch(t);
+  const fake = fakePage();
+  const handle = attachObserver(fake.page, fakeTestInfo(), ENV);
+
+  const req = fakeRequest({
+    method: "GET",
+    url: "https://example.test/broken",
+  });
+  fake.emit("request", req);
+  fake.emit(
+    "response",
+    fakeResponse(req, {
+      status: 200,
+      contentType: "application/json",
+      text: async () => {
+        throw new Error("body already consumed");
+      },
+    }),
+  );
+  await assert.doesNotReject(handle.stop());
+
+  const network = (
+    calls[0]!.body as Array<{
+      type: string;
+      payload: { respBodyPreview?: string };
+    }>
+  ).find((e) => e.type === "network");
+  assert.equal(network?.payload.respBodyPreview, undefined);
+});
+
+test("attachObserver: чтение тела ответа зависает — таймаут спасает, stop() не виснет навсегда", async (t) => {
+  const calls = mockFetch(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fake = fakePage();
+  const handle = attachObserver(fake.page, fakeTestInfo(), ENV);
+
+  const req = fakeRequest({ method: "GET", url: "https://example.test/slow" });
+  fake.emit("request", req);
+  fake.emit(
+    "response",
+    fakeResponse(req, {
+      status: 200,
+      contentType: "application/json",
+      // Никогда не резолвится — имитация зависшего/недоступного тела.
+      text: () => new Promise<string>(() => {}),
+    }),
+  );
+
+  const stopPromise = handle.stop();
+  // Чередуем тик мокнутого таймера с прокруткой микротасков: заранее не
+  // известно, сколько микротасков успевает пройти цепочка reqHeaders/
+  // respHeaders (у них тоже есть свой `withTimeout`, но они резолвятся
+  // реальным промисом раньше своего таймаута) до создания "зависшего"
+  // таймаута на чтение тела — несколько раундов покрывают оба случая.
+  for (let i = 0; i < 8; i++) {
+    t.mock.timers.tick(3000);
+    await flushMicrotasks();
+  }
+  await assert.doesNotReject(stopPromise);
+
+  assert.equal(calls.length, 1);
+  const network = (
+    calls[0]!.body as Array<{
+      type: string;
+      payload: { respBodyPreview?: string };
+    }>
+  ).find((e) => e.type === "network");
+  assert.equal(network?.payload.respBodyPreview, undefined);
+});
+
+test("attachObserver: request/response без allHeaders()/postData() (неполный фейк) — базовая запись сети всё равно доходит", async (t) => {
+  const calls = mockFetch(t);
+  const fake = fakePage();
+  const handle = attachObserver(fake.page, fakeTestInfo(), ENV);
+
+  // Специально НЕ через fakeRequest/fakeResponse — минимальный объект без
+  // allHeaders()/postData(), проверяем защиту от TypeError в safeAllHeaders/
+  // buildReqBodyPreview (их try/catch, см. observe.ts).
+  const bareReq = {
+    method: () => "GET",
+    url: () => "https://example.test/bare",
+    resourceType: () => "fetch",
+    failure: () => null,
+    timing: () => ({ responseStart: -1 }),
+  } as unknown as Request;
+  const bareRes = {
+    request: () => bareReq,
+    status: () => 200,
+    url: () => "https://example.test/bare",
+    headers: () => ({}),
+  } as unknown as PwResponse;
+
+  fake.emit("request", bareReq);
+  fake.emit("response", bareRes);
+  await assert.doesNotReject(handle.stop());
+
+  assert.equal(calls.length, 1);
+  const network = (
+    calls[0]!.body as Array<{
+      type: string;
+      payload: {
+        url: string;
+        reqHeaders?: unknown;
+        reqBodyPreview?: unknown;
+      };
+    }>
+  ).find((e) => e.type === "network");
+  assert.ok(
+    network,
+    "базовая запись сети должна дойти несмотря на отсутствие F12-методов",
+  );
+  assert.equal(network!.payload.reqHeaders, undefined);
+  assert.equal(network!.payload.reqBodyPreview, undefined);
+});
+
+test("attachObserver: requestfailed — тоже дозаполняется reqHeaders/reqBodyPreview (respHeaders/respBodyPreview отсутствуют — ответа не было)", async (t) => {
+  const calls = mockFetch(t);
+  const fake = fakePage();
+  const handle = attachObserver(fake.page, fakeTestInfo(), ENV);
+
+  const req = fakeRequest({
+    method: "POST",
+    url: "https://example.test/api/fail",
+    failureErrorText: "net::ERR_CONNECTION_REFUSED",
+    postData: '{"token":"abc.def"}',
+    allHeaders: async () => ({
+      authorization: "Bearer x",
+      "content-type": "application/json",
+    }),
+  });
+  fake.emit("request", req);
+  fake.emit("requestfailed", req);
+  await handle.stop();
+
+  const network = (
+    calls[0]!.body as Array<{
+      type: string;
+      payload: {
+        failed?: boolean;
+        reqHeaders?: Record<string, string>;
+        reqBodyPreview?: string;
+        respHeaders?: Record<string, string>;
+        respBodyPreview?: string;
+      };
+    }>
+  ).find((e) => e.type === "network");
+  assert.ok(network);
+  assert.equal(network!.payload.failed, true);
+  assert.deepEqual(network!.payload.reqHeaders, {
+    authorization: MASKED_VALUE,
+    "content-type": "application/json",
+  });
+  assert.equal(
+    network!.payload.reqBodyPreview,
+    `{"token":"${MASKED_VALUE}"}`,
+  );
+  assert.equal(network!.payload.respHeaders, undefined);
+  assert.equal(network!.payload.respBodyPreview, undefined);
 });
