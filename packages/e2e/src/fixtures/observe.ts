@@ -15,7 +15,12 @@ import type {
  * КОНТРАКТ СОБЫТИЙ (зафиксирован координатором, форму не менять):
  *  - `{ type:"console", ts, payload:{ level, text, location?, scenarioId? } }`
  *  - `{ type:"network", ts, payload:{ method, url, status?, resourceType?,
- *       durationMs?, failed?, errorText?, scenarioId? } }`
+ *       durationMs?, failed?, errorText?, scenarioId?, reqHeaders?,
+ *       respHeaders?, reqBodyPreview?, respBodyPreview? } }` — 4 последних
+ *       поля добавлены задачей #41 (F12-детали, см. отдельный абзац ниже);
+ *       control-plane их уже принимает как опциональный passthrough
+ *       (`packages/control/src/runner/events.ts`), маскировка секретов —
+ *       целиком на этой (e2e) стороне.
  *  - `{ type:"sse", ts, payload:{ url, phase, eventName?, dataPreview?,
  *       bytes?, scenarioId? } }`
  *
@@ -57,6 +62,30 @@ import type {
  * (по заголовку `content-type`), `close` (на `requestfinished`, с байтами из
  * `request.sizes()` — не блокирует и не дочитывает тело) и `error` (на
  * `requestfailed`).
+ *
+ * F12-ДЕТАЛИ СЕТИ (задача #41 — "капча F12", вторая половина захвата сети):
+ * для КАЖДОЙ уже отобранной {@link shouldCaptureNetwork} записи (сэмплинг НЕ
+ * расширяется) дополнительно подтягиваются заголовки запроса/ответа
+ * (`request.allHeaders()` / `response.allHeaders()`) и превью тел
+ * (`request.postData()` / `response.text()`, последнее — только для
+ * `content-type` json/text, кроме `event-stream`, и разумного
+ * `content-length`). Всё — БЕЗ исключения ЛУЧШЕЕ УСИЛИЕ: любая ошибка/таймаут
+ * ({@link ENRICHMENT_TIMEOUT_MS}) молча даёт `undefined`, тест НИКОГДА не
+ * падает и не виснет из-за этого. ⚠️ ГЛАВНОЕ: секретные заголовки
+ * (`authorization`/`cookie`/`set-cookie`/токены/`x-internal-secret` и т.п.) и
+ * похожие на секреты значения внутри тела МАСКИРУЮТСЯ ДО отправки на
+ * control-plane — см. {@link maskHeaders}/{@link maskBodyPreview} и константы
+ * рядом с ними (единственное место, где решается, что считается секретом).
+ *
+ * Порядок событий НЕ меняется: базовая запись сети (как было — method/url/
+ * status/...) кладётся в буфер СИНХРОННО, тем же вызовом `sink.pushNetwork`,
+ * что и раньше. F12-детали дозаполняются АСИНХРОННО — тем же самым объектом
+ * `payload` (мутация по ссылке, которую возвращает `pushNetwork`), уже ПОСЛЕ
+ * того как заголовки/тело успели прочитаться, но раньше, чем `stop()`
+ * форсирует финальный флаш (ждём через `pendingAsync`, тот же приём, что и у
+ * sse `close`). Если батч почему-то улетел раньше (лимит канала?) — F12-
+ * детали для этой конкретной записи просто не попадут (сама запись это
+ * переживает: метод/URL/статус уже были в ней с самого начала).
  */
 
 // ── Типы контракта событий ──────────────────────────────────────────────────
@@ -79,6 +108,14 @@ export interface NetworkPayload {
   failed?: boolean;
   errorText?: string;
   scenarioId?: string;
+  /** F12-детали (#41): заголовки запроса, УЖЕ маскированные (см. {@link maskHeaders}). */
+  reqHeaders?: Record<string, string>;
+  /** F12-детали (#41): заголовки ответа, УЖЕ маскированные (см. {@link maskHeaders}). */
+  respHeaders?: Record<string, string>;
+  /** F12-детали (#41): превью тела запроса (best-effort, см. {@link buildBodyPreview}). */
+  reqBodyPreview?: string;
+  /** F12-детали (#41): превью тела ответа (best-effort, см. {@link buildBodyPreview}). */
+  respBodyPreview?: string;
 }
 
 export type SsePhase = "open" | "message" | "error" | "close";
@@ -205,6 +242,187 @@ export function shouldCaptureNetwork(input: NetworkSampleInput): boolean {
   return false;
 }
 
+// ── F12-детали сети: маскировка заголовков/тел (задача #41) ────────────────
+//
+// Всё в этой секции — ЧИСТЫЕ функции (без браузера/сети/времени), см. их
+// юнит-тесты в `../__tests__/observe.test.ts`. Единственное место в модуле,
+// где решается, что считается "секретом" — держим правила в одном месте.
+
+/** Маркер маскированного значения — секрет заменяется на него ЦЕЛИКОМ. */
+export const MASKED_VALUE = "«masked»";
+
+/**
+ * Точные имена заголовков (регистр не важен), которые маскируются ВСЕГДА.
+ * `set-cookie` — явное требование ТЗ ("esp. set-cookie"): `response.headers()`
+ * его по документации Playwright не отдаёт (только `allHeaders()` отдаёт), но
+ * мы читаем именно `allHeaders()` (см. {@link safeAllHeaders}), поэтому
+ * `set-cookie` реально может прийти и обязан маскироваться.
+ */
+const SECRET_HEADER_NAMES = new Set([
+  "authorization",
+  "cookie",
+  "set-cookie",
+  "proxy-authorization",
+  "x-internal-secret",
+  "x-service-token",
+  "x-api-key",
+  "x-auth-token",
+]);
+
+/**
+ * Доп. эвристика имени заголовка — слово token/secret/password/passwd/
+ * api(-|_)key/auth/session на границе имени (начало строки или после `-`/`_`),
+ * подстраховка для нестандартных заголовков сверх точного списка выше
+ * (напр. `x-csrf-token`, `x-session-id`, `www-authenticate`).
+ */
+const SECRET_HEADER_PATTERN =
+  /(^|[-_])(token|secret|password|passwd|api[-_]?key|auth|session)/i;
+
+/**
+ * `true`, если заголовок с таким именем нужно маскировать — см.
+ * {@link SECRET_HEADER_NAMES} / {@link SECRET_HEADER_PATTERN}.
+ *
+ * @param name Имя заголовка (в любом регистре).
+ */
+export function isSecretHeaderName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return SECRET_HEADER_NAMES.has(lower) || SECRET_HEADER_PATTERN.test(lower);
+}
+
+/** Потолок числа заголовков в одной карте — защита размера дока в Mongo. */
+const MAX_HEADERS_PER_MAP = 40;
+
+/**
+ * Маскирует секретные заголовки в карте `{имя: значение}` и ограничивает
+ * число записей {@link MAX_HEADERS_PER_MAP} (лишние — молча отбрасываются,
+ * порядок — как в исходном объекте). НЕ секретные заголовки — как есть.
+ * `undefined`/пустая карта на входе → `undefined` на выходе (чтобы поле не
+ * попадало в payload вовсе — так дешевле для передачи и хранения).
+ *
+ * @param headers Заголовки запроса/ответа (может отсутствовать).
+ * @param maxHeaders Потолок числа заголовков (по умолчанию {@link MAX_HEADERS_PER_MAP}).
+ */
+export function maskHeaders(
+  headers: Record<string, string> | undefined,
+  maxHeaders = MAX_HEADERS_PER_MAP,
+): Record<string, string> | undefined {
+  if (headers === undefined) return undefined;
+  const entries = Object.entries(headers).slice(0, maxHeaders);
+  if (entries.length === 0) return undefined;
+  const out: Record<string, string> = {};
+  for (const [name, value] of entries) {
+    out[name] = isSecretHeaderName(name) ? MASKED_VALUE : value;
+  }
+  return out;
+}
+
+/**
+ * Имена ключей ТЕЛА, значения которых маскируются в {@link maskBodyPreview}
+ * (JSON и form-стиль) — ровно список из ТЗ задачи #41.
+ */
+const BODY_SECRET_KEYS =
+  "password|token|secret|access_token|refresh_token|api_key|otp|code";
+
+/** JSON-стиль, строковое значение: `"key":"value"` (экранированные кавычки внутри — учтены). */
+const JSON_QUOTED_VALUE_RE = new RegExp(
+  `("(?:${BODY_SECRET_KEYS})"\\s*:\\s*)"(?:[^"\\\\]|\\\\.)*"`,
+  "gi",
+);
+
+/** JSON-стиль, примитив без кавычек: `"key":123` / `true` / `false` / `null`. */
+const JSON_UNQUOTED_VALUE_RE = new RegExp(
+  `("(?:${BODY_SECRET_KEYS})"\\s*:\\s*)(-?\\d+(?:\\.\\d+)?|true|false|null)(?=[,}\\]\\s]|$)`,
+  "gi",
+);
+
+/** Form-urlencoded стиль: `key=value` (значение — до следующего `&` или конца строки). */
+const FORM_VALUE_RE = new RegExp(`\\b(?:${BODY_SECRET_KEYS})=[^&]*`, "gi");
+
+/**
+ * Маскирует секретные значения в превью тела запроса/ответа — ЛУЧШЕЕ УСИЛИЕ:
+ * строковый регекс без парсинга JSON/form-структуры (см. {@link BODY_SECRET_KEYS}
+ * за список ключей). НЕ гарантия для нестандартных/вложенных форматов —
+ * покрывает распространённые случаи (плоский JSON, form-urlencoded).
+ *
+ * @param raw Сырой текст тела (масштаб входа — забота вызывающей стороны,
+ *   см. {@link buildBodyPreview}).
+ */
+export function maskBodyPreview(raw: string): string {
+  return raw
+    .replace(
+      JSON_QUOTED_VALUE_RE,
+      (_match, prefix: string) => `${prefix}"${MASKED_VALUE}"`,
+    )
+    .replace(
+      JSON_UNQUOTED_VALUE_RE,
+      (_match, prefix: string) => `${prefix}"${MASKED_VALUE}"`,
+    )
+    .replace(FORM_VALUE_RE, (match: string) => {
+      const eq = match.indexOf("=");
+      return `${match.slice(0, eq)}=${MASKED_VALUE}`;
+    });
+}
+
+/** Максимальная длина итогового превью тела в событии (символов). */
+const BODY_PREVIEW_MAX_LEN = 1000;
+
+/**
+ * Потолок длины сырого текста, над которым гоняются регексы маскировки —
+ * защита от лишней CPU-работы на огромных телах (напр. multipart-аплоад в
+ * base64 на много МБ). Итоговое превью всё равно ≤{@link BODY_PREVIEW_MAX_LEN}
+ * символов, поэтому секрет, расположенный ПОСЛЕ этого потолка, в превью и так
+ * никогда бы не попал — маскировать его незачем.
+ */
+const MASK_INPUT_CAP = 20_000;
+
+/**
+ * Строит итоговое превью тела запроса/ответа: обрезка сырого текста до
+ * {@link MASK_INPUT_CAP} (защита от лишней работы регексов) → МАСКИРОВКА
+ * секретов ({@link maskBodyPreview}) → обрезка до {@link BODY_PREVIEW_MAX_LEN}
+ * символов ({@link truncateText}). Порядок принципиален: маскируем ДО финальной
+ * обрезки, иначе секрет, попавший ровно на границу обрезки, утёк бы частично
+ * (первыми N символами) в хранимое превью.
+ *
+ * @param raw Сырой текст тела (`request.postData()` / `response.text()`).
+ */
+export function buildBodyPreview(raw: string): string {
+  const bounded =
+    raw.length > MASK_INPUT_CAP ? raw.slice(0, MASK_INPUT_CAP) : raw;
+  return truncateText(maskBodyPreview(bounded), BODY_PREVIEW_MAX_LEN);
+}
+
+/** Потолок `content-length` ответа для попытки прочитать `respBodyPreview` (байты). */
+const MAX_RESP_BODY_CONTENT_LENGTH = 20 * 1024;
+
+/**
+ * `true`, если по заголовкам ответа стоит ПОПРОБОВАТЬ прочитать
+ * `respBodyPreview`: `content-type` содержит `json` или `text` (но НЕ
+ * `event-stream` — SSE-потоки этот канал не читает, см. докстринг модуля),
+ * и `content-length` (если известен) не превышает
+ * {@link MAX_RESP_BODY_CONTENT_LENGTH}. Сам вызов `response.text()` — ВСЕГДА
+ * дополнительно в try/catch у вызывающей стороны (тело может быть
+ * недоступно/уже потреблено) — эта функция только фильтр ДО попытки.
+ *
+ * @param headers Заголовки ответа (ключи в нижнем регистре, как отдаёт Playwright).
+ */
+export function isRespBodyPreviewEligible(
+  headers: Record<string, string>,
+): boolean {
+  const contentType = headers["content-type"];
+  if (contentType === undefined) return false;
+  const mime = (contentType.split(";")[0] ?? "").trim().toLowerCase();
+  if (mime === "" || mime.includes("event-stream")) return false;
+  if (!(mime.includes("json") || mime.includes("text"))) return false;
+  const lengthHeader = headers["content-length"];
+  if (lengthHeader !== undefined) {
+    const length = Number(lengthHeader);
+    if (Number.isFinite(length) && length > MAX_RESP_BODY_CONTENT_LENGTH) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Лимиты каналов (см. оговорку "за процесс воркера" в докстринге модуля). */
 export const CHANNEL_CAPS = {
   console: 500,
@@ -300,7 +518,14 @@ const POST_TIMEOUT_MS = 5000;
 /** Синк приёма событий наблюдаемости — накапливает и батчит отправку. */
 export interface ObserverSink {
   pushConsole(payload: ConsolePayload, ts?: number): void;
-  pushNetwork(payload: NetworkPayload, ts?: number): void;
+  /**
+   * Возвращает ТУ ЖЕ ссылку на `payload`, что была передана, если запись
+   * реально легла в буфер — вызывающая сторона может позже ДОЗАПОЛНИТЬ её
+   * F12-деталями мутацией (см. {@link attachObserver}/`enrichNetworkPayload`,
+   * задача #41). `undefined` — если событие не попало в буфер (no-op синк,
+   * лимит канала, синк уже остановлен): мутировать в этом случае нечего.
+   */
+  pushNetwork(payload: NetworkPayload, ts?: number): NetworkPayload | undefined;
   pushSse(payload: SsePayload, ts?: number): void;
   /** Принудительный флаш накопленного + остановка периодического таймера. */
   stop(): Promise<void>;
@@ -308,7 +533,7 @@ export interface ObserverSink {
 
 const NOOP_SINK: ObserverSink = {
   pushConsole: () => {},
-  pushNetwork: () => {},
+  pushNetwork: () => undefined,
   pushSse: () => {},
   stop: async () => {},
 };
@@ -363,6 +588,27 @@ export function createObserverSink(env: ObserveEnv): ObserverSink {
     buffer.push(build(ts));
   }
 
+  /**
+   * Как {@link pushChecked}, но специально для канала `network` — в отличие
+   * от console/sse, вызывающей стороне (см. `enrichNetworkPayload` в
+   * {@link attachObserver}) нужна ссылка на РЕАЛЬНО сохранённый `payload`,
+   * чтобы дозаполнить его F12-деталями позже (см. докстринг {@link ObserverSink.pushNetwork}).
+   */
+  function pushNetworkChecked(
+    payload: NetworkPayload,
+    ts: number,
+  ): NetworkPayload | undefined {
+    if (stopped || dropRemaining) return undefined;
+    const decision = takeCapSlot(caps.network, CHANNEL_CAPS.network);
+    if (decision === "drop") return undefined;
+    if (decision === "emit-and-notice") {
+      buffer.push(buildTruncationNotice("network", CHANNEL_CAPS.network, ts));
+      return undefined;
+    }
+    buffer.push({ type: "network", ts, payload });
+    return payload;
+  }
+
   async function flush(): Promise<void> {
     if (buffer.length === 0 || dropRemaining) return;
     const batch = buffer.splice(0, buffer.length);
@@ -400,8 +646,7 @@ export function createObserverSink(env: ObserveEnv): ObserverSink {
   return {
     pushConsole: (payload, ts = Date.now()) =>
       pushChecked("console", (t) => ({ type: "console", ts: t, payload }), ts),
-    pushNetwork: (payload, ts = Date.now()) =>
-      pushChecked("network", (t) => ({ type: "network", ts: t, payload }), ts),
+    pushNetwork: (payload, ts = Date.now()) => pushNetworkChecked(payload, ts),
     pushSse: (payload, ts = Date.now()) =>
       pushChecked("sse", (t) => ({ type: "sse", ts: t, payload }), ts),
     stop: async () => {
@@ -410,6 +655,138 @@ export function createObserverSink(env: ObserveEnv): ObserverSink {
       await flush();
     },
   };
+}
+
+// ── F12-детали сети: асинхронное обогащение (не чистые функции) ────────────
+//
+// Ниже — единственные НЕ чистые части задачи #41 (промисы/таймеры), сама
+// маскировка живёт выше как чистые функции. Всё здесь — ЛУЧШЕЕ УСИЛИЕ: любая
+// ошибка/таймаут глотается молча, `enrichNetworkPayload` НИКОГДА не бросает
+// (иначе повисший в `pendingAsync` `Promise.allSettled` в `stop()` всё равно
+// бы не упал, но обогащение конкретной записи просто не случилось бы —
+// сформулировано явно, чтобы не полагаться на побочный эффект `allSettled`).
+
+/** Таймаут на один асинхронный шаг обогащения сети (заголовки/тело). */
+const ENRICHMENT_TIMEOUT_MS = 3000;
+
+/**
+ * Оборачивает промис таймаутом — обогащение сети (заголовки/тело) НЕ должно
+ * зависнуть навсегда и заблокировать финальный флаш в `stop()` (см.
+ * `pendingAsync`). Таймаут ИЛИ ошибка исходного промиса → `undefined`, сама
+ * функция никогда не бросает.
+ *
+ * @param promise Асинхронная операция (напр. `response.text()`).
+ * @param ms Таймаут в мс (по умолчанию {@link ENRICHMENT_TIMEOUT_MS}).
+ */
+async function withTimeout<T>(
+  promise: Promise<T>,
+  ms = ENRICHMENT_TIMEOUT_MS,
+): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), ms);
+    });
+    // Не держим процесс воркера живым только из-за этого таймера.
+    (timer as unknown as { unref?: () => void })?.unref?.();
+    return await Promise.race([promise, timeout]);
+  } catch {
+    return undefined;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
+ * Читает ВСЕ заголовки запроса/ответа (`allHeaders()` — в отличие от
+ * синхронного `headers()`, включает cookie-связанные заголовки, что и нужно
+ * для честной F12-картины и для проверки маскировки `cookie`/`set-cookie`) —
+ * best-effort: ошибка/таймаут (см. {@link withTimeout}) → `undefined`, не бросает.
+ *
+ * @param source Запрос или ответ Playwright (у обоих есть `allHeaders()`).
+ */
+async function safeAllHeaders(source: {
+  allHeaders(): Promise<Record<string, string>>;
+}): Promise<Record<string, string> | undefined> {
+  try {
+    return await withTimeout(source.allHeaders());
+  } catch {
+    // `source.allHeaders` может отсутствовать (напр. в тестовых фейках) —
+    // тогда вызов бросает СИНХРОННО ещё до входа в `withTimeout`.
+    return undefined;
+  }
+}
+
+/**
+ * Превью тела запроса (best-effort) — `request.postData()` синхронный и
+ * обычно не бросает, но фейки/нестандартные реализации `Request` — могут;
+ * `null`/пустая строка (тела нет) → `undefined`.
+ *
+ * @param request Запрос Playwright.
+ */
+function buildReqBodyPreview(request: Request): string | undefined {
+  try {
+    const raw = request.postData();
+    return raw !== null && raw !== "" ? buildBodyPreview(raw) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Превью тела ответа (best-effort) — вызывающая сторона уже проверила
+ * {@link isRespBodyPreviewEligible} по заголовкам; здесь — сам вызов
+ * `response.text()` В ТАЙМАУТЕ и try/catch (тело может быть недоступно/уже
+ * потреблено страницей — это НЕ ошибка, просто пропускаем).
+ *
+ * @param response Ответ Playwright.
+ */
+async function readRespBodyPreview(
+  response: Response,
+): Promise<string | undefined> {
+  let text: string | undefined;
+  try {
+    text = await withTimeout(response.text());
+  } catch {
+    return undefined;
+  }
+  return text !== undefined && text !== "" ? buildBodyPreview(text) : undefined;
+}
+
+/**
+ * Дозаполняет УЖЕ отправленный в буфер объект `target` (та же ссылка, что
+ * вернул `sink.pushNetwork`, см. {@link ObserverSink.pushNetwork}) F12-
+ * деталями: `reqHeaders`/`reqBodyPreview` всегда (есть `request`), `respHeaders`/
+ * `respBodyPreview` — только если был `response` (для записи из `requestfailed`
+ * без предшествующего ответа его нет). Мутация — потому что базовая запись
+ * сети уже синхронно лежит в буфере (порядок событий не меняется), а F12-
+ * детали дописываются в неё позже, как только асинхронное чтение завершится
+ * (см. F12-абзац в докстринге модуля). НИКОГДА не бросает.
+ *
+ * @param target Объект payload сетевого события (мутируется).
+ * @param request Запрос, породивший событие.
+ * @param response Ответ (если событие не из `requestfailed` без ответа).
+ */
+async function enrichNetworkPayload(
+  target: NetworkPayload,
+  request: Request,
+  response?: Response,
+): Promise<void> {
+  const reqHeaders = maskHeaders(await safeAllHeaders(request));
+  if (reqHeaders !== undefined) target.reqHeaders = reqHeaders;
+
+  const reqBodyPreview = buildReqBodyPreview(request);
+  if (reqBodyPreview !== undefined) target.reqBodyPreview = reqBodyPreview;
+
+  if (response === undefined) return;
+
+  const respHeaders = maskHeaders(await safeAllHeaders(response));
+  if (respHeaders !== undefined) target.respHeaders = respHeaders;
+
+  if (isRespBodyPreviewEligible(response.headers())) {
+    const respBodyPreview = await readRespBodyPreview(response);
+    if (respBodyPreview !== undefined) target.respBodyPreview = respBodyPreview;
+  }
 }
 
 // ── Подключение к странице теста ────────────────────────────────────────────
@@ -444,7 +821,10 @@ const NOOP_HANDLE: ObserverHandle = { stop: async () => {} };
  *    {@link shouldCaptureNetwork}). `durationMs` берётся из
  *    `request.timing().responseStart` (не блокирует — это уже случившиеся
  *    тайминги CDP), с фолбэком на wall-clock (`request`→`response`/
- *    `requestfailed`) — тайминг недоступен при отказе;
+ *    `requestfailed`) — тайминг недоступен при отказе. Дополнительно (#41,
+ *    F12-детали) асинхронно дозаполняются `reqHeaders`/`respHeaders`/
+ *    `reqBodyPreview`/`respBodyPreview` — см. {@link enrichNetworkPayload} и
+ *    F12-абзац в докстринге модуля;
  *  - `response` (по `content-type: text/event-stream`) → sse `open`;
  *    `requestfinished` того же запроса → sse `close` (+ `bytes` из
  *    `request.sizes()`, уже посчитанные CDP-метаданные — не блокирует и не
@@ -465,10 +845,12 @@ export function attachObserver(
   const sink = createObserverSink(env);
   const requestStartedAt = new WeakMap<Request, number>();
   const sseRequests = new WeakSet<Request>();
-  // Незавершённые lookups `request.sizes()` (см. `onRequestFinished`) — их
-  // нужно дождаться в `stop()`, иначе финальный флаш может уйти РАНЬШЕ, чем
-  // асинхронный `.then()` успеет положить sse `close` в буфер (реальная гонка:
-  // тест заканчивается сразу после того, как стрим долистал до конца).
+  // Незавершённые асинхронные хвосты — (а) lookups `request.sizes()` (см.
+  // `onRequestFinished`) для sse `close`, (б) обогащение F12-деталями сети
+  // (см. `enrichNetworkPayload`, задача #41). Их нужно дождаться в `stop()`,
+  // иначе финальный флаш может уйти РАНЬШЕ, чем они успеют доложить данные в
+  // буфер (реальная гонка: тест заканчивается сразу после того, как стрим
+  // долистал до конца / только что пришёл ответ).
   const pendingAsync: Promise<void>[] = [];
 
   function withScenario<T extends object>(payload: T): T & { scenarioId?: string } {
@@ -515,7 +897,7 @@ export function attachObserver(
           ? Date.now() - startedAt
           : undefined;
 
-    sink.pushNetwork(
+    const stored = sink.pushNetwork(
       withScenario({
         method: request.method(),
         url: response.url(),
@@ -524,6 +906,12 @@ export function attachObserver(
         ...(durationMs !== undefined ? { durationMs } : {}),
       }),
     );
+    // F12-детали (#41): дозаполняем ТУ ЖЕ запись асинхронно, см. докстринг
+    // `enrichNetworkPayload` — не блокирует обработчик и не меняет порядок
+    // событий (базовая запись уже синхронно легла в буфер строкой выше).
+    if (stored !== undefined) {
+      pendingAsync.push(enrichNetworkPayload(stored, request, response));
+    }
   };
 
   const onRequestFailed = (request: Request): void => {
@@ -551,7 +939,7 @@ export function attachObserver(
     // шлём вторую, отдельную сетевую запись (failed:true). Это два РАЗНЫХ
     // браузерных события с разницей во времени (как `open`/`close`/`error` в
     // канале sse), а не одна и та же запись — сознательно не дедуплицируем.
-    sink.pushNetwork(
+    const stored = sink.pushNetwork(
       withScenario({
         method: request.method(),
         url: request.url(),
@@ -563,6 +951,10 @@ export function attachObserver(
           : {}),
       }),
     );
+    // F12-детали (#41): для отказа ответа нет — только reqHeaders/reqBodyPreview.
+    if (stored !== undefined) {
+      pendingAsync.push(enrichNetworkPayload(stored, request));
+    }
   };
 
   // Только для закрытия SSE-потока (bytes+close), см. докстринг модуля про
