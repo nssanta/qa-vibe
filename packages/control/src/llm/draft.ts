@@ -31,18 +31,20 @@ export class DraftError extends Error {}
  * `@qa/catalog` + доп. шаблоны control-plane, сейчас — `eval_js`, задача #40).
  */
 export function stepsReference(): string {
-  return allStepTemplates().map((tpl) => {
-    const params =
-      tpl.params.length === 0
-        ? "    (без параметров)"
-        : tpl.params
-            .map(
-              (p) =>
-                `    - ${p.name} (${p.type}${p.required ? ", обязательный" : ", опциональный"}): ${p.description}`,
-            )
-            .join("\n");
-    return `- ${tpl.type}: ${tpl.description}\n${params}`;
-  }).join("\n");
+  return allStepTemplates()
+    .map((tpl) => {
+      const params =
+        tpl.params.length === 0
+          ? "    (без параметров)"
+          : tpl.params
+              .map(
+                (p) =>
+                  `    - ${p.name} (${p.type}${p.required ? ", обязательный" : ", опциональный"}): ${p.description}`,
+              )
+              .join("\n");
+      return `- ${tpl.type}: ${tpl.description}\n${params}`;
+    })
+    .join("\n");
 }
 
 /** Системный промпт: роль, белый список, требования к формату. */
@@ -188,14 +190,12 @@ export async function editScenario(
     "Инструкция по правке:",
     instruction,
   ].join("\n");
-  const messages = [
-    { role: "system" as const, content: editSystemPrompt() },
-    { role: "user" as const, content: userContent },
-  ];
+  const messages = [{ role: "user" as const, content: userContent }];
 
   let lastError = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const reply = await llm.complete({
+      instructions: editSystemPrompt(),
       messages:
         attempt === 0
           ? messages
@@ -248,14 +248,12 @@ export async function draftScenario(
   opts: { pro?: boolean; timeoutMs?: number } = {},
 ): Promise<DraftResult> {
   const warnings: string[] = [];
-  const messages = [
-    { role: "system" as const, content: systemPrompt() },
-    { role: "user" as const, content: description },
-  ];
+  const messages = [{ role: "user" as const, content: description }];
 
   let lastError = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const reply = await llm.complete({
+      instructions: systemPrompt(),
       messages:
         attempt === 0
           ? messages

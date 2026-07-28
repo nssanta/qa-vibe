@@ -6,7 +6,15 @@
 import { ObjectId } from "mongodb";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { generateText } from "ai";
+import {
+  APICallError,
+  InvalidPromptError,
+  generateText,
+  type LanguageModel,
+} from "ai";
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { createGoogle } from "@ai-sdk/google";
+import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { Store } from "../store/mongo.js";
 import type {
@@ -33,10 +41,14 @@ export class LlmUpstreamError extends LlmError {
     message: string,
     public readonly status?: number,
     public readonly retryAfterMs?: number,
+    public readonly retryable?: boolean,
   ) {
     super(message);
   }
 }
+
+/** Локально невалидный запрос: повтор и fallback не изменят результат. */
+export class LlmRequestError extends LlmError {}
 
 export class LlmSettingsError extends LlmError {
   constructor(
@@ -354,12 +366,32 @@ function safeError(status: number, headers?: Headers): LlmUpstreamError {
   );
 }
 
-function normalizeSdkError(error: unknown): LlmUpstreamError {
-  if (error instanceof LlmUpstreamError) return error;
+function normalizeSdkError(error: unknown): LlmError {
+  if (error instanceof LlmError) return error;
+  if (InvalidPromptError.isInstance(error)) {
+    return new LlmRequestError(`Невалидный LLM-запрос: ${error.message}`);
+  }
+  if (APICallError.isInstance(error)) {
+    return new LlmUpstreamError(
+      `LLM upstream не выполнил запрос: ${error.message}`,
+      error.statusCode,
+      retryAfterMs(error.responseHeaders),
+      error.isRetryable,
+    );
+  }
+  if ((error as Error | undefined)?.name === "AbortError") {
+    return new LlmUpstreamError(
+      "LLM-запрос превысил таймаут",
+      408,
+      undefined,
+      true,
+    );
+  }
   const value = error as {
     message?: unknown;
     statusCode?: unknown;
     responseHeaders?: unknown;
+    isRetryable?: unknown;
   };
   const status =
     typeof value.statusCode === "number" ? value.statusCode : undefined;
@@ -375,6 +407,7 @@ function normalizeSdkError(error: unknown): LlmUpstreamError {
     `LLM запрос не удался: ${message}`,
     status,
     retryAfterMs(headers),
+    typeof value.isRetryable === "boolean" ? value.isRetryable : undefined,
   );
 }
 
@@ -438,184 +471,149 @@ export async function fetchProviderModels(
     .filter((model) => model.modelId !== "");
 }
 
+export const LLM_PROBE_CONTRACT_VERSION = 2;
+const LLM_PROBE_TOKEN = "QA_SYSTEM_OK";
+
+export interface LlmProbeResult {
+  latencyMs: number;
+  requestedModelId: string;
+  resolvedModelId?: string;
+  contractVersion: number;
+}
+
 export async function probeProvider(
   connection: Pick<LlmConnectionDoc, "providerId" | "baseUrl">,
   secret: string,
   modelId: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ latencyMs: number }> {
-  const provider = endpoint(connection);
-  const base = connection.baseUrl.replace(/\/+$/, "");
+): Promise<LlmProbeResult> {
   const started = Date.now();
-  let url: string;
-  let headers: Record<string, string> = {
-    "content-type": "application/json",
-    ...authHeaders(provider, secret),
-  };
-  let body: unknown;
-  if (provider.protocol === "anthropic") {
-    url = `${base}/v1/messages`;
-    body = {
-      model: modelId,
-      max_tokens: 4,
-      messages: [{ role: "user", content: "Reply exactly OK" }],
-    };
-  } else if (provider.protocol === "google") {
-    url = `${base}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(secret)}`;
-    headers = { "content-type": "application/json" };
-    body = {
-      contents: [{ role: "user", parts: [{ text: "Reply exactly OK" }] }],
-      generationConfig: { maxOutputTokens: 4 },
-    };
-  } else {
-    url = `${base}/chat/completions`;
-    body = {
-      model: modelId,
-      max_tokens: 4,
+  const result = await completeProvider(
+    connection,
+    secret,
+    modelId,
+    {
+      instructions:
+        `Это проверка совместимости. Ответь только ${LLM_PROBE_TOKEN} ` +
+        "без пояснений и оформления.",
+      messages: [
+        { role: "user", content: "Выполни проверку системной инструкции." },
+      ],
       temperature: 0,
-      messages: [{ role: "user", content: "Reply exactly OK" }],
-    };
+      // У reasoning-моделей OpenRouter часть бюджета может уйти во внутренние
+      // токены до появления короткого видимого ответа.
+      maxOutputTokens: 128,
+      timeoutMs: 30_000,
+    },
+    fetchImpl,
+  );
+  if (result.text.trim() !== LLM_PROBE_TOKEN) {
+    throw new LlmRequestError(
+      "Модель ответила, но не выполнила системную инструкцию проверки",
+    );
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30_000);
-  try {
-    const res = await fetchImpl(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-      redirect: "error",
-    });
-    if (!res.ok) throw safeError(res.status, res.headers);
-    return { latencyMs: Date.now() - started };
-  } catch (error) {
-    if ((error as Error).name === "AbortError")
-      throw new LlmError("LLM probe timeout");
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
+  return {
+    latencyMs: Date.now() - started,
+    requestedModelId: modelId,
+    ...(result.resolvedModelId
+      ? { resolvedModelId: result.resolvedModelId }
+      : {}),
+    contractVersion: LLM_PROBE_CONTRACT_VERSION,
+  };
 }
 
 export interface ProviderCompletion {
   text: string;
   usage?: { inputTokens?: number; outputTokens?: number };
+  requestedModelId: string;
+  resolvedModelId?: string;
 }
 
-/** Единый text-only transport; native API оставлены там, где OpenAI-формат неприменим. */
+export interface ProviderCompletionRequest {
+  instructions?: string;
+  messages: Array<{ role: "user" | "assistant"; content: string }>;
+  temperature?: number;
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+}
+
+function providerLanguageModel(
+  connection: Pick<LlmConnectionDoc, "providerId" | "baseUrl">,
+  secret: string,
+  modelId: string,
+  fetchImpl: typeof fetch,
+): LanguageModel {
+  const baseURL = connection.baseUrl.replace(/\/+$/, "");
+  const safeFetch: typeof fetch = (input, init) =>
+    fetchImpl(input, { ...init, redirect: "error" });
+
+  if (connection.providerId === "openai") {
+    return createOpenAI({
+      apiKey: secret,
+      baseURL,
+      fetch: safeFetch,
+    }).chat(modelId);
+  }
+  if (connection.providerId === "anthropic") {
+    return createAnthropic({
+      apiKey: secret,
+      baseURL,
+      fetch: safeFetch,
+    })(modelId);
+  }
+  if (connection.providerId === "google") {
+    return createGoogle({
+      apiKey: secret,
+      baseURL,
+      fetch: safeFetch,
+    })(modelId);
+  }
+  return createOpenAICompatible({
+    name: connection.providerId,
+    apiKey: secret,
+    baseURL,
+    fetch: safeFetch,
+  })(modelId);
+}
+
+/** Единый text-only transport поверх provider-specific AI SDK adapters. */
 export async function completeProvider(
   connection: Pick<LlmConnectionDoc, "providerId" | "baseUrl">,
   secret: string,
   modelId: string,
-  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
-  temperature = 0,
+  request: ProviderCompletionRequest,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<ProviderCompletion> {
-  const provider = endpoint(connection);
-  const base = connection.baseUrl.replace(/\/+$/, "");
-  if (provider.protocol === "openai-compatible") {
-    try {
-      const client = createOpenAICompatible({
-        name: connection.providerId,
-        apiKey: secret,
-        baseURL: base,
-        fetch: (input, init) => fetch(input, { ...init, redirect: "error" }),
-      });
-      const result = await generateText({
-        model: client(modelId),
-        messages: messages.map((message) => ({
-          role: message.role,
-          content: message.content,
-        })),
-        temperature,
-      });
-      if (!result.text.trim()) throw new LlmError("LLM вернул пустой ответ");
-      return {
-        text: result.text,
-        ...(result.usage
-          ? {
-              usage: {
-                inputTokens: result.usage.inputTokens,
-                outputTokens: result.usage.outputTokens,
-              },
-            }
-          : {}),
-      };
-    } catch (error) {
-      if (error instanceof LlmError) throw error;
-      throw normalizeSdkError(error);
+  try {
+    const result = await generateText({
+      model: providerLanguageModel(connection, secret, modelId, fetchImpl),
+      ...(request.instructions ? { instructions: request.instructions } : {}),
+      messages: request.messages,
+      temperature: request.temperature ?? 0,
+      ...(request.maxOutputTokens !== undefined
+        ? { maxOutputTokens: request.maxOutputTokens }
+        : {}),
+      timeout: request.timeoutMs ?? 60_000,
+      maxRetries: 0,
+    });
+    if (result.rawFinishReason === "error" || result.finishReason === "error") {
+      throw new LlmUpstreamError("LLM upstream завершил генерацию с ошибкой");
     }
+    if (!result.text.trim()) throw new LlmError("LLM вернул пустой ответ");
+    return {
+      text: result.text,
+      requestedModelId: modelId,
+      ...(result.response.modelId
+        ? { resolvedModelId: result.response.modelId }
+        : {}),
+      usage: {
+        inputTokens: result.usage.inputTokens,
+        outputTokens: result.usage.outputTokens,
+      },
+    };
+  } catch (error) {
+    throw normalizeSdkError(error);
   }
-  let url: string;
-  let headers: Record<string, string> = {
-    "content-type": "application/json",
-    ...authHeaders(provider, secret),
-  };
-  let body: unknown;
-  if (provider.protocol === "anthropic") {
-    const system = messages
-      .filter((message) => message.role === "system")
-      .map((message) => message.content)
-      .join("\n\n");
-    url = `${base}/v1/messages`;
-    body = {
-      model: modelId,
-      max_tokens: 4096,
-      temperature,
-      ...(system ? { system } : {}),
-      messages: messages.filter((message) => message.role !== "system"),
-    };
-  } else {
-    url = `${base}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(secret)}`;
-    headers = { "content-type": "application/json" };
-    body = {
-      contents: messages
-        .filter((message) => message.role !== "system")
-        .map((message) => ({
-          role: message.role === "assistant" ? "model" : "user",
-          parts: [{ text: message.content }],
-        })),
-      generationConfig: { temperature },
-    };
-  }
-  const res = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-    redirect: "error",
-  });
-  if (!res.ok) throw safeError(res.status, res.headers);
-  const data = (await res.json()) as {
-    content?: Array<{ text?: string }>;
-    usage?: { input_tokens?: number; output_tokens?: number };
-    usageMetadata?: {
-      promptTokenCount?: number;
-      candidatesTokenCount?: number;
-    };
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  const text =
-    provider.protocol === "anthropic"
-      ? (data.content?.map((part) => part.text ?? "").join("") ?? "")
-      : (data.candidates?.[0]?.content?.parts
-          ?.map((part) => part.text ?? "")
-          .join("") ?? "");
-  if (!text.trim()) throw new LlmError("LLM вернул пустой ответ");
-  return {
-    text,
-    ...(provider.protocol === "anthropic"
-      ? {
-          usage: {
-            inputTokens: data.usage?.input_tokens,
-            outputTokens: data.usage?.output_tokens,
-          },
-        }
-      : {
-          usage: {
-            inputTokens: data.usageMetadata?.promptTokenCount,
-            outputTokens: data.usageMetadata?.candidatesTokenCount,
-          },
-        }),
-  };
 }
 
 export interface MaskedLlmConnection {
@@ -926,7 +924,7 @@ export class LlmSettingsStore {
   async probe(
     id: string,
     modelId: string,
-  ): Promise<{ ok: true; latencyMs: number }> {
+  ): Promise<{ ok: true } & LlmProbeResult> {
     this.requireKey();
     if (!ObjectId.isValid(id) || !modelId.trim())
       throw new LlmError("Нужны корректные connectionId и modelId");
@@ -934,32 +932,57 @@ export class LlmSettingsStore {
       await this.visibleConnectionFilter(id),
     );
     if (!connection) throw new LlmError("LLM-подключение не найдено");
-    if (providerById(connection.providerId).customBaseUrl) {
-      await assertCustomEndpointAllowed(
-        connection.baseUrl,
-        this.customHostAllowlist,
+    const requestedModelId = modelId.trim();
+    try {
+      if (providerById(connection.providerId).customBaseUrl) {
+        await assertCustomEndpointAllowed(
+          connection.baseUrl,
+          this.customHostAllowlist,
+        );
+      }
+      const result = await probeProvider(
+        connection,
+        decrypt(connection.secretEnc, this.key),
+        requestedModelId,
       );
-    }
-    const result = await probeProvider(
-      connection,
-      decrypt(connection.secretEnc, this.key),
-      modelId.trim(),
-    );
-    await this.store.llmConnections.updateOne(
-      { _id: connection._id },
-      {
-        $set: {
-          lastCheckedAt: new Date(),
-          lastCheck: {
-            ok: true,
-            message: "ok",
-            modelId: modelId.trim(),
-            latencyMs: result.latencyMs,
+      await this.store.llmConnections.updateOne(
+        { _id: connection._id },
+        {
+          $set: {
+            lastCheckedAt: new Date(),
+            lastCheck: {
+              ok: true,
+              message: "Совместимость системной инструкции проверена",
+              modelId: requestedModelId,
+              ...(result.resolvedModelId
+                ? { resolvedModelId: result.resolvedModelId }
+                : {}),
+              latencyMs: result.latencyMs,
+              contractVersion: result.contractVersion,
+            },
           },
         },
-      },
-    );
-    return { ok: true, latencyMs: result.latencyMs };
+      );
+      return { ok: true, ...result };
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Проверка модели не удалась";
+      await this.store.llmConnections.updateOne(
+        { _id: connection._id },
+        {
+          $set: {
+            lastCheckedAt: new Date(),
+            lastCheck: {
+              ok: false,
+              message,
+              modelId: requestedModelId,
+              contractVersion: LLM_PROBE_CONTRACT_VERSION,
+            },
+          },
+        },
+      );
+      throw error;
+    }
   }
 
   async listPolicies(): Promise<LlmPolicyDoc[]> {

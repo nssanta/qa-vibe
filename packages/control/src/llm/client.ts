@@ -8,8 +8,8 @@
 
 import type { LlmConfig } from "../config.js";
 
-/** Роль сообщения в чат-комплишене. */
-export type LlmRole = "system" | "user" | "assistant";
+/** Роль сообщения истории. Доверенная системная инструкция хранится отдельно. */
+export type LlmRole = "user" | "assistant";
 
 /** Одно сообщение диалога. */
 export interface LlmMessage {
@@ -19,6 +19,8 @@ export interface LlmMessage {
 
 /** Параметры одного вызова LLM. */
 export interface LlmCompleteOpts {
+  /** Доверенная серверная инструкция модели (AI SDK 7: top-level instructions). */
+  instructions?: string;
   messages: LlmMessage[];
   /** Температура сэмплирования (для строгого JSON — 0). */
   temperature?: number;
@@ -92,7 +94,12 @@ export class HttpLlmClient implements LlmClient {
         },
         body: JSON.stringify({
           model,
-          messages: opts.messages,
+          messages: [
+            ...(opts.instructions
+              ? [{ role: "system", content: opts.instructions }]
+              : []),
+            ...opts.messages,
+          ],
           temperature: opts.temperature ?? 0,
         }),
         signal: controller.signal,

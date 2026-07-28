@@ -41,6 +41,7 @@ const TIERS: Array<{ value: LlmTier; label: string }> = [
   { value: "advanced", label: "Продвинутая" },
 ];
 type PickerTarget = "main" | "route" | "compare";
+const PROBE_CONTRACT_VERSION = 2;
 
 function routeKey(route: LlmRoute): string {
   return `${route.connectionId}:${route.modelId}`;
@@ -63,6 +64,7 @@ export function LlmSettingsSection(): JSX.Element {
   const connections = useFetch((signal) => listLlmConnections(signal));
   const policies = useFetch((signal) => listLlmPolicies(signal));
   const [models, setModels] = useState<Record<string, LlmModel[]>>({});
+  const [modelErrors, setModelErrors] = useState<Record<string, string>>({});
   const [modelsLoading, setModelsLoading] = useState(false);
   const [connectionModal, setConnectionModal] = useState<
     "new" | LlmConnection | null
@@ -72,6 +74,7 @@ export function LlmSettingsSection(): JSX.Element {
   const [probeState, setProbeState] = useState<{
     key: string;
     latencyMs: number;
+    resolvedModelId?: string;
   } | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
@@ -125,11 +128,21 @@ export function LlmSettingsSection(): JSX.Element {
     (connection) => connection.id === mainCandidate?.connectionId,
   );
   const mainModel = modelForRoute(mainCandidate, modelOptions);
+  const persistedCheck =
+    mainConnection?.lastCheck?.ok === true &&
+    mainConnection.lastCheck.contractVersion === PROBE_CONTRACT_VERSION &&
+    mainConnection.lastCheck.modelId === mainCandidate?.modelId
+      ? mainConnection.lastCheck
+      : undefined;
   const mainVerified =
     mainCandidate !== null &&
+    probeError === null &&
     (probeState?.key === routeKey(mainCandidate) ||
-      (mainConnection?.lastCheck?.ok === true &&
-        mainConnection.lastCheck.modelId === mainCandidate.modelId));
+      persistedCheck !== undefined);
+  const verifiedResolvedModel =
+    probeState?.key === (mainCandidate === null ? "" : routeKey(mainCandidate))
+      ? probeState.resolvedModelId
+      : persistedCheck?.resolvedModelId;
   const isMainActive =
     mainCandidate !== null &&
     activeMainRoute !== null &&
@@ -152,17 +165,30 @@ export function LlmSettingsSection(): JSX.Element {
     );
     if (missing.length === 0) return;
     setModelsLoading(true);
-    void Promise.all(
+    void Promise.allSettled(
       missing.map(async (connection) => {
         const response = await listLlmModels(connection.id);
         return [connection.id, response.models] as const;
       }),
     )
-      .then((entries) =>
-        setModels((old) => ({ ...old, ...Object.fromEntries(entries) })),
-      )
-      .catch(() => {
-        // Ошибка конкретного каталога будет показана после явного обновления.
+      .then((results) => {
+        const nextModels: Record<string, LlmModel[]> = {};
+        const nextErrors: Record<string, string> = {};
+        results.forEach((result, index) => {
+          const connection = missing[index];
+          if (connection === undefined) return;
+          if (result.status === "fulfilled") {
+            nextModels[result.value[0]] = result.value[1];
+          } else {
+            nextModels[connection.id] = [];
+            nextErrors[connection.id] =
+              result.reason instanceof Error
+                ? result.reason.message
+                : "Каталог моделей недоступен";
+          }
+        });
+        setModels((old) => ({ ...old, ...nextModels }));
+        setModelErrors((old) => ({ ...old, ...nextErrors }));
       })
       .finally(() => setModelsLoading(false));
   }, [enabledConnections, models]);
@@ -174,11 +200,17 @@ export function LlmSettingsSection(): JSX.Element {
     try {
       const response = await refreshLlmModels(connection.id);
       setModels((old) => ({ ...old, [connection.id]: response.models }));
+      setModelErrors((old) => {
+        const next = { ...old };
+        delete next[connection.id];
+        return next;
+      });
       pushSuccessToast(`Загружено моделей: ${response.models.length}`);
     } catch (error) {
-      pushErrorToast(
-        error instanceof Error ? error.message : "Не удалось обновить модели",
-      );
+      const message =
+        error instanceof Error ? error.message : "Не удалось обновить модели";
+      setModelErrors((old) => ({ ...old, [connection.id]: message }));
+      pushErrorToast(message);
     } finally {
       setModelsLoading(false);
     }
@@ -237,9 +269,12 @@ export function LlmSettingsSection(): JSX.Element {
       setProbeState({
         key: routeKey(mainCandidate),
         latencyMs: result.latencyMs,
+        ...(result.resolvedModelId
+          ? { resolvedModelId: result.resolvedModelId }
+          : {}),
       });
       connections.refresh();
-      pushSuccessToast(`Модель отвечает · ${result.latencyMs} мс`);
+      pushSuccessToast(`Проверка прошла · ${result.latencyMs} мс`);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Модель не ответила";
@@ -444,7 +479,7 @@ export function LlmSettingsSection(): JSX.Element {
                   </strong>
                   <span>API-ключ сохранён и зашифрован</span>
                 </div>
-                <span className="llm-ok-badge">Готово</span>
+                <span className="llm-ok-badge">Ключ сохранён</span>
               </div>
             )}
           </SetupStep>
@@ -466,12 +501,21 @@ export function LlmSettingsSection(): JSX.Element {
                 </button>
               </>
             ) : (
-              <SelectedModel
-                route={mainCandidate}
-                model={mainModel}
-                connection={mainConnection}
-                onChange={() => setPickerTarget("main")}
-              />
+              <>
+                <SelectedModel
+                  route={mainCandidate}
+                  model={mainModel}
+                  connection={mainConnection}
+                  onChange={() => setPickerTarget("main")}
+                />
+                {mainCandidate.modelId === "openrouter/free" && (
+                  <p className="llm-router-note">
+                    AUTO выбирает случайную бесплатную модель для каждого
+                    запроса. Для повторяемого результата выберите конкретную
+                    модель с суффиксом :free.
+                  </p>
+                )}
+              </>
             )}
           </SetupStep>
 
@@ -481,7 +525,8 @@ export function LlmSettingsSection(): JSX.Element {
             ) : (
               <>
                 <p>
-                  Отправим короткий запрос до четырёх токенов и проверим ответ.
+                  Отправим один короткий реальный запрос с системной инструкцией
+                  и проверим точный ответ.
                   {mainModel?.free === true
                     ? " Эта модель отмечена как FREE."
                     : " У платной модели возможна минимальная тарификация."}
@@ -501,7 +546,7 @@ export function LlmSettingsSection(): JSX.Element {
                   </button>
                   {mainVerified && (
                     <span className="llm-probe-ok">
-                      ✓ Модель отвечает
+                      ✓ Системная инструкция работает
                       {probeState?.latencyMs !== undefined
                         ? ` · ${probeState.latencyMs} мс`
                         : mainConnection?.lastCheck?.latencyMs !== undefined
@@ -510,6 +555,11 @@ export function LlmSettingsSection(): JSX.Element {
                     </span>
                   )}
                 </div>
+                {mainVerified && verifiedResolvedModel && (
+                  <div className="llm-probe-model">
+                    Фактически ответила: <code>{verifiedResolvedModel}</code>
+                  </div>
+                )}
                 {probeError !== null && (
                   <div className="llm-inline-error">{probeError}</div>
                 )}
@@ -541,11 +591,18 @@ export function LlmSettingsSection(): JSX.Element {
 
       <details className="panel llm-advanced">
         <summary>
-          <span>
-            <strong>Дополнительные настройки</strong>
+          <span className="llm-advanced__summary-copy">
+            <strong>Расширенные настройки</strong>
             <small>
-              Несколько провайдеров, fallback, отдельные функции и сравнение
+              Необязательно: резервные модели, разные модели для функций и
+              сравнение
             </small>
+          </span>
+          <span className="llm-advanced__toggle" aria-hidden="true">
+            <span className="llm-advanced__open-label">
+              Открыть настройки ↓
+            </span>
+            <span className="llm-advanced__close-label">Свернуть ↑</span>
           </span>
         </summary>
 
@@ -575,6 +632,20 @@ export function LlmSettingsSection(): JSX.Element {
                       {connection.providerId} · {connection.secretMask} ·{" "}
                       {models[connection.id]?.length ?? 0} моделей
                     </span>
+                    {modelErrors[connection.id] !== undefined && (
+                      <span className="llm-catalog-error">
+                        Каталог недоступен.{" "}
+                        <button
+                          type="button"
+                          className="link-button"
+                          onClick={() =>
+                            void refreshConnectionModels(connection)
+                          }
+                        >
+                          Повторить
+                        </button>
+                      </span>
+                    )}
                   </div>
                   <div className="llm-actions">
                     <button
@@ -734,7 +805,12 @@ export function LlmSettingsSection(): JSX.Element {
           {compareResult?.map((result) => (
             <div className="llm-result" key={routeKey(result)}>
               <strong>
-                {result.modelId} · {result.latencyMs} мс
+                {result.modelId}
+                {result.resolvedModelId &&
+                result.resolvedModelId !== result.modelId
+                  ? ` → ${result.resolvedModelId}`
+                  : ""}{" "}
+                · {result.latencyMs} мс
               </strong>
               <p>{result.ok ? result.text : `Ошибка: ${result.error}`}</p>
             </div>
@@ -847,7 +923,10 @@ function SelectedModel({
         <code>{route.modelId}</code>
         <span>{connection?.name ?? "Провайдер"}</span>
       </div>
-      {model?.free === true && <em>FREE</em>}
+      <span className="llm-selected-model__badges">
+        {route.modelId === "openrouter/free" && <em>AUTO</em>}
+        {model?.free === true && <em>FREE</em>}
+      </span>
       <button type="button" className="btn" onClick={onChange}>
         Сменить
       </button>

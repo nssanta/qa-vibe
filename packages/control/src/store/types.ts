@@ -309,12 +309,7 @@ export type RunEvent =
  * `network`/`sse` — браузерная наблюдаемость (см. RunEvent).
  */
 export type RunEventLogType =
-  | "test-begin"
-  | "test-end"
-  | "step-end"
-  | "console"
-  | "network"
-  | "sse";
+  "test-begin" | "test-end" | "step-end" | "console" | "network" | "sse";
 
 /** Запись полного журнала шагов прогона (qa_db.run_events). */
 export interface RunEventLogDoc {
@@ -604,7 +599,14 @@ export interface LlmConnectionDoc {
   createdAt: Date;
   updatedAt: Date;
   lastCheckedAt?: Date;
-  lastCheck?: { ok: boolean; message: string; modelId?: string; latencyMs?: number };
+  lastCheck?: {
+    ok: boolean;
+    message: string;
+    modelId?: string;
+    resolvedModelId?: string;
+    latencyMs?: number;
+    contractVersion?: number;
+  };
 }
 
 /** Снимок каталога моделей одного подключения. */

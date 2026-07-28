@@ -533,8 +533,8 @@ export async function runAgentSession(
   // здесь достаточно чего-то уникального на процесс сессии.
   const sessionId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
+  const instructions = systemPrompt();
   const messages: LlmMessage[] = [
-    { role: "system", content: systemPrompt() },
     { role: "user", content: initialUserPrompt(input, env) },
   ];
 
@@ -561,6 +561,7 @@ export async function runAgentSession(
     let lastError = "";
     for (let attempt = 0; attempt < 2; attempt++) {
       const reply = await deps.llm.complete({
+        instructions,
         messages:
           attempt === 0
             ? messages
