@@ -33,16 +33,6 @@ import type {
 const API_BASE =
   (import.meta.env.VITE_QA_API_URL as string | undefined) ?? "/api/v1/qa";
 
-/**
- * Внутренний секрет для заголовка `X-Internal-Secret`.
- *
- * В dev задаётся через `VITE_QA_API_SECRET`. В проде same-origin запросы
- * идут через прокси control-plane, который сам подставляет секрет —
- * панели он не нужен (пусто).
- */
-const API_SECRET =
-  (import.meta.env.VITE_QA_API_SECRET as string | undefined) ?? "";
-
 /** Пункт списка ошибок валидации (`issues[]`) из ответа control-plane (400). */
 export interface ApiIssue {
   path: string;
@@ -85,10 +75,6 @@ export async function apiFetch<T>(
 ): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set("Content-Type", "application/json");
-  if (API_SECRET !== "") {
-    headers.set("X-Internal-Secret", API_SECRET);
-  }
-
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, { ...init, headers });
@@ -276,9 +262,12 @@ export function getRunEvents(
   if (opts.after !== undefined && opts.after !== "")
     params.set("after", opts.after);
   if (opts.limit !== undefined) params.set("limit", String(opts.limit));
-  return apiFetch<RunEventsResponse>(`/runs/${seq}/events?${params.toString()}`, {
-    signal,
-  });
+  return apiFetch<RunEventsResponse>(
+    `/runs/${seq}/events?${params.toString()}`,
+    {
+      signal,
+    },
+  );
 }
 
 /**
@@ -390,9 +379,8 @@ export function artifactsRootUrl(seq: number): string {
  * `path` уже релятивен к корню артефактов (control-plane релятивизирует его к
  * artifactsDir — см. docs/ARCHITECTURE.md, «Медиа в результатах»), поэтому строим
  * от корня origin, как htmlReportUrl/artifactsRootUrl (в dev Vite проксирует
- * `/artifacts`). Если задан внутренний секрет — прокидываем его query-параметром
- * `?token=` (браузерная навигация/`<video>`/`<img>` не умеют слать заголовки;
- * см. internalAuth control-plane). В проде секрет пуст — same-origin без токена.
+ * `/artifacts`). В local-режиме доступ ограничен loopback, в proxy-режиме
+ * авторизацию server-side выполняет gateway; секрет в URL не попадает.
  *
  * @param path Путь артефакта из RunTestAttachment.path.
  * @returns URL для `href`/`src`.
@@ -400,9 +388,7 @@ export function artifactsRootUrl(seq: number): string {
 export function artifactUrl(path: string): string {
   const clean = path.replace(/^\/+/, "");
   const base = `/artifacts/${clean}`;
-  return API_SECRET !== ""
-    ? `${base}?token=${encodeURIComponent(API_SECRET)}`
-    : base;
+  return base;
 }
 
 /**
@@ -410,18 +396,15 @@ export function artifactUrl(path: string): string {
  *
  * Открывается через `EventSource` (см. RunDetailSection) — события `frame`
  * (JSON `{frameNo, ts, dataBase64}`, base64 JPEG) и `end` (поток закрыт,
- * тест завершился). `EventSource` не умеет слать заголовки, поэтому секрет —
- * тем же приёмом, что и artifactUrl: query-параметром `?token=`. В проде
- * секрет пуст — same-origin без токена.
+ * тест завершился). Авторизация соответствует artifactUrl и не требует
+ * браузерного service-token.
  *
  * @param seq Номер прогона.
  * @returns URL для `new EventSource(...)`.
  */
 export function liveStreamUrl(seq: number): string {
   const base = `${API_BASE}/runs/${seq}/live`;
-  return API_SECRET !== ""
-    ? `${base}?token=${encodeURIComponent(API_SECRET)}`
-    : base;
+  return base;
 }
 
 // ── Кастомные сценарии и LLM-ассистент (Фаза 5) ──────────────────────────────
@@ -444,6 +427,36 @@ export function aiDraft(description: string): Promise<AiDraftResponse> {
     method: "POST",
     body: JSON.stringify({ description }),
   });
+}
+
+export interface AiAgentSessionResponse {
+  session: {
+    sessionId: string;
+    status: "running" | "done" | "stopped" | "error";
+    steps?: DraftStep[];
+    summary?: string;
+    detail?: string;
+    errorMessage?: string;
+  };
+}
+
+/** Запускает браузерный tool-loop: сначала реальная страница, затем dry-run. */
+export function startAiAgent(body: {
+  description: string;
+  env: string;
+  accountId?: string;
+  accountRole?: "user" | "admin";
+}): Promise<{ sessionId: string }> {
+  return apiFetch<{ sessionId: string }>("/ai/agent", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function getAiAgent(sessionId: string): Promise<AiAgentSessionResponse> {
+  return apiFetch<AiAgentSessionResponse>(
+    `/ai/agent/${encodeURIComponent(sessionId)}`,
+  );
 }
 
 /**

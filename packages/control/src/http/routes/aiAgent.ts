@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { Store } from "../../store/mongo.js";
 import type { LlmClient } from "../../llm/client.js";
 import type { WebFetchClient } from "../../llm/webFetch.js";
+import type { VaultRole } from "../../store/types.js";
 import {
   runAgentSession,
   type AgentEvent,
@@ -123,11 +124,14 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
       res.status(503).json({ error: "LLM не сконфигурирован" });
       return;
     }
-    const { description, url, pro, env } = req.body as {
+    const { description, url, pro, env, accountId, accountRole, sessionName } = req.body as {
       description?: string;
       url?: string;
       pro?: boolean;
       env?: string;
+      accountId?: string;
+      accountRole?: VaultRole;
+      sessionName?: string;
     };
     const hasDescription =
       typeof description === "string" && description.trim() !== "";
@@ -138,6 +142,14 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
     }
     const resolvedEnv =
       typeof env === "string" && env.trim() !== "" ? env.trim() : "dev";
+    if (accountId !== undefined && (typeof accountId !== "string" || accountId.trim() === "")) {
+      res.status(400).json({ error: "accountId должен быть непустой строкой" });
+      return;
+    }
+    if (accountRole !== undefined && accountRole !== "user" && accountRole !== "admin") {
+      res.status(400).json({ error: "accountRole должен быть user или admin" });
+      return;
+    }
     const sessionId = randomUUID();
     const now = new Date();
 
@@ -149,6 +161,9 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         ...(hasUrl ? { url: url!.trim() } : {}),
         env: resolvedEnv,
         pro: pro === true,
+        ...(typeof accountId === "string" ? { accountId: accountId.trim() } : {}),
+        ...(accountRole ? { accountRole } : {}),
+        ...(typeof sessionName === "string" ? { sessionName } : {}),
         createdAt: now,
         updatedAt: now,
       });
@@ -174,7 +189,7 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
           : {}),
       },
       sessionId,
-      { description, url, pro, env: resolvedEnv },
+      { description, url, pro, env: resolvedEnv, ...(typeof accountId === "string" ? { accountId: accountId.trim() } : {}), ...(accountRole ? { accountRole } : {}), ...(typeof sessionName === "string" ? { sessionName } : {}) },
     );
   });
 

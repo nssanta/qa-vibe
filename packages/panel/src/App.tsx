@@ -21,6 +21,7 @@ import { AnalyticsSection } from "./sections/AnalyticsSection";
 import { SchedulesSection } from "./sections/SchedulesSection";
 import { ProjectsSection } from "./sections/ProjectsSection";
 import { TemplateGallerySection } from "./sections/TemplateGallerySection";
+import { LlmSettingsSection } from "./sections/LlmSettingsSection";
 
 /** Флаг «онбординг-тур уже показывали» — чтобы не открывать его при каждом входе. */
 const TOUR_DONE_KEY = "qa-panel-tour-done";
@@ -177,6 +178,7 @@ export function App(): JSX.Element {
           {route.name === "accounts" && <AccountsSection />}
           {route.name === "analytics" && <AnalyticsSection />}
           {route.name === "schedules" && <SchedulesSection />}
+          {route.name === "llm" && <LlmSettingsSection />}
           {route.name === "projects" && <ProjectsSection />}
         </main>
       </div>

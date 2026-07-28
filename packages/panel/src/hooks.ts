@@ -154,6 +154,7 @@ export type Route =
   | { name: "accounts" }
   | { name: "analytics" }
   | { name: "schedules" }
+  | { name: "llm" }
   /** Управление проектами и их целями (сайт + креды). */
   | { name: "projects" }
   /** Галерея готовых тест-заготовок («взять как свой»). */
@@ -291,6 +292,7 @@ function parseHash(hash: string): Route {
   if (parts[0] === "accounts") return { name: "accounts" };
   if (parts[0] === "analytics") return { name: "analytics" };
   if (parts[0] === "schedules") return { name: "schedules" };
+  if (parts[0] === "llm") return { name: "llm" };
   if (parts[0] === "projects") return { name: "projects" };
   if (parts[0] === "gallery") return { name: "gallery" };
   if (parts[0] === "create") {
@@ -322,6 +324,8 @@ export function routeToHash(route: Route): string {
       return "#/analytics";
     case "schedules":
       return "#/schedules";
+    case "llm":
+      return "#/llm";
     case "projects":
       return "#/projects";
     case "gallery":

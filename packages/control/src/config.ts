@@ -27,10 +27,17 @@ export interface Config {
   hitlTimeoutMs: number;
   /** Каталог собранной веб-панели (dist @qa/panel); пусто = не раздавать. */
   panelDir: string;
+  /**
+   * local: панель/API доступны только через loopback и без браузерного секрета.
+   * proxy: внешний gateway обязан server-side подставлять INTERNAL_SECRET.
+   */
+  panelAccessMode: "local" | "proxy";
   /** Максимум одновременных прогонов раннера (параллельность; default 1). */
   maxConcurrentRuns: number;
   /** LLM для QA-фич (черновик сценария, диагноз падений). */
   llm: LlmConfig;
+  /** Точные hostname, разрешённые для Custom OpenAI-compatible endpoint. */
+  llmCustomHostAllowlist: string[];
   /**
    * Авто-диагноз LLM упавших тестов при завершении прогона со статусом failed
    * (см. llm/autoDiagnose.ts) — фоновый, без нажатия кнопки. Default true;
@@ -82,7 +89,11 @@ function str(env: NodeJS.ProcessEnv, name: string, fallback: string): string {
  * Прочитать булево значение с дефолтом. Ложь: "0"/"false"/"no"/"off"
  * (регистр не важен); всё остальное непустое трактуется как истина.
  */
-function bool(env: NodeJS.ProcessEnv, name: string, fallback: boolean): boolean {
+function bool(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  fallback: boolean,
+): boolean {
   const v = env[name];
   if (v === undefined || v.trim() === "") return fallback;
   return !["0", "false", "no", "off"].includes(v.trim().toLowerCase());
@@ -100,11 +111,30 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     throw new Error(`Невалидный PORT: ${env.PORT}`);
   }
+  const internalSecret = str(env, "INTERNAL_SECRET", "");
+  const panelAccessMode = str(
+    env,
+    "QA_PANEL_ACCESS_MODE",
+    "local",
+  ).toLowerCase();
+  if (panelAccessMode !== "local" && panelAccessMode !== "proxy") {
+    throw new Error(`Невалидный QA_PANEL_ACCESS_MODE: ${panelAccessMode}`);
+  }
+  if (panelAccessMode === "local" && internalSecret !== "") {
+    throw new Error(
+      "QA_PANEL_ACCESS_MODE=local требует пустой INTERNAL_SECRET; доступ ограничивается loopback",
+    );
+  }
+  if (panelAccessMode === "proxy" && internalSecret === "") {
+    throw new Error(
+      "QA_PANEL_ACCESS_MODE=proxy требует непустой INTERNAL_SECRET",
+    );
+  }
   return {
     port,
     mongoUri: str(env, "QA_MONGO_URI", "mongodb://127.0.0.1:27017"),
     dbName: str(env, "QA_DB_NAME", "qa_db"),
-    internalSecret: str(env, "INTERNAL_SECRET", ""),
+    internalSecret,
     artifactsDir: str(env, "QA_ARTIFACTS_DIR", "./artifacts"),
     e2eDir: str(env, "QA_E2E_DIR", "../e2e"),
     retentionRuns: Number(str(env, "QA_RETENTION_RUNS", "30")),
@@ -113,6 +143,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     vaultKey: str(env, "QA_VAULT_KEY", ""),
     hitlTimeoutMs: Number(str(env, "QA_HITL_TIMEOUT_MS", "300000")),
     panelDir: str(env, "QA_PANEL_DIR", "../panel/dist"),
+    panelAccessMode,
     maxConcurrentRuns: Number(str(env, "QA_MAX_CONCURRENT_RUNS", "1")),
     llm: {
       baseUrl: str(env, "QA_LLM_BASE_URL", ""),
@@ -122,6 +153,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       proApiKey: str(env, "QA_LLM_PRO_API_KEY", ""),
       proModel: str(env, "QA_LLM_PRO_MODEL", ""),
     },
+    llmCustomHostAllowlist: str(env, "QA_LLM_CUSTOM_HOST_ALLOWLIST", "")
+      .split(",")
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean),
     autoDiagnose: bool(env, "QA_AUTO_DIAGNOSE", true),
     webFetch: {
       baseUrl: str(env, "QA_WEB_FETCH_URL", ""),
