@@ -2,6 +2,10 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import "../styles/llm-settings.css";
 import { ApiErrorBanner, EmptyState } from "../components/Banner";
 import { confirmDialog } from "../components/ConfirmModal";
+import {
+  LlmModelPickerModal,
+  type LlmModelOption,
+} from "../components/LlmModelPickerModal";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { emitGlobalRefresh, useFetch } from "../hooks";
 import {
@@ -14,30 +18,44 @@ import {
   probeLlmConnection,
   refreshLlmModels,
   removeLlmConnection,
-  saveLlmConnection,
   removeLlmPolicy,
+  saveLlmConnection,
   saveLlmPolicy,
   type LlmConnection,
   type LlmFeature,
   type LlmModel,
+  type LlmProvider,
   type LlmRoute,
   type LlmScope,
   type LlmTier,
 } from "../api/llm";
 
 const FEATURES: Array<{ value: LlmFeature; label: string }> = [
-  { value: "default", label: "По умолчанию" },
+  { value: "default", label: "Все обычные задачи" },
   { value: "draft", label: "Создание теста" },
   { value: "agent", label: "AI-агент" },
   { value: "diagnose", label: "Диагностика" },
 ];
 const TIERS: Array<{ value: LlmTier; label: string }> = [
-  { value: "standard", label: "Обычная" },
+  { value: "standard", label: "Стандартная" },
   { value: "advanced", label: "Продвинутая" },
 ];
+type PickerTarget = "main" | "route" | "compare";
 
 function routeKey(route: LlmRoute): string {
   return `${route.connectionId}:${route.modelId}`;
+}
+
+function modelForRoute(
+  route: LlmRoute | null | undefined,
+  options: LlmModelOption[],
+): LlmModel | undefined {
+  if (route === null || route === undefined) return undefined;
+  return options.find(
+    (option) =>
+      option.connectionId === route.connectionId &&
+      option.model.modelId === route.modelId,
+  )?.model;
 }
 
 export function LlmSettingsSection(): JSX.Element {
@@ -45,14 +63,20 @@ export function LlmSettingsSection(): JSX.Element {
   const connections = useFetch((signal) => listLlmConnections(signal));
   const policies = useFetch((signal) => listLlmPolicies(signal));
   const [models, setModels] = useState<Record<string, LlmModel[]>>({});
-  const [formOpen, setFormOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [scope, setScope] = useState<LlmScope>("project");
-  const [providerId, setProviderId] = useState("");
-  const [name, setName] = useState("");
-  const [secret, setSecret] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [connectionModal, setConnectionModal] = useState<
+    "new" | LlmConnection | null
+  >(null);
+  const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
+  const [mainCandidate, setMainCandidate] = useState<LlmRoute | null>(null);
+  const [probeState, setProbeState] = useState<{
+    key: string;
+    latencyMs: number;
+  } | null>(null);
+  const [probeError, setProbeError] = useState<string | null>(null);
+  const [probing, setProbing] = useState(false);
+  const [activating, setActivating] = useState(false);
+
   const [policyScope, setPolicyScope] = useState<LlmScope>("project");
   const [feature, setFeature] = useState<LlmFeature>("default");
   const [tier, setTier] = useState<LlmTier>("standard");
@@ -66,114 +90,188 @@ export function LlmSettingsSection(): JSX.Element {
   >(null);
   const [comparing, setComparing] = useState(false);
 
-  const selectedProvider = providers.data?.providers.find(
-    (provider) => provider.id === providerId,
+  const allConnections = connections.data?.connections ?? [];
+  const enabledConnections = useMemo(
+    () => allConnections.filter((connection) => connection.enabled),
+    [allConnections],
   );
   const enabledConnectionIds = useMemo(
-    () =>
-      new Set(
-        connections.data?.connections
-          .filter((connection) => connection.enabled)
-          .map((connection) => connection.id) ?? [],
-      ),
-    [connections.data],
+    () => new Set(enabledConnections.map((connection) => connection.id)),
+    [enabledConnections],
   );
-  const routeOptions = useMemo(
+  const modelOptions = useMemo<LlmModelOption[]>(
     () =>
       Object.entries(models)
         .filter(([connectionId]) => enabledConnectionIds.has(connectionId))
         .flatMap(([connectionId, list]) =>
           list.map((model) => ({ connectionId, model })),
         ),
-    [models, enabledConnectionIds],
+    [enabledConnectionIds, models],
   );
-  const pageError = providers.error ?? connections.error ?? policies.error;
+  const mainPolicy = policies.data?.policies.find(
+    (policy) =>
+      policy.scope === "project" &&
+      policy.feature === "default" &&
+      policy.tier === "standard",
+  );
+  const activeMainRoute = mainPolicy?.routes[0] ?? null;
   const selectedPolicy = policies.data?.policies.find(
     (policy) =>
       policy.scope === policyScope &&
       policy.feature === feature &&
       policy.tier === tier,
   );
+  const mainConnection = allConnections.find(
+    (connection) => connection.id === mainCandidate?.connectionId,
+  );
+  const mainModel = modelForRoute(mainCandidate, modelOptions);
+  const mainVerified =
+    mainCandidate !== null &&
+    (probeState?.key === routeKey(mainCandidate) ||
+      (mainConnection?.lastCheck?.ok === true &&
+        mainConnection.lastCheck.modelId === mainCandidate.modelId));
+  const isMainActive =
+    mainCandidate !== null &&
+    activeMainRoute !== null &&
+    routeKey(mainCandidate) === routeKey(activeMainRoute);
+  const pageError = providers.error ?? connections.error ?? policies.error;
+
+  useEffect(() => {
+    if (mainCandidate === null && activeMainRoute !== null) {
+      setMainCandidate(activeMainRoute);
+    }
+  }, [activeMainRoute, mainCandidate]);
 
   useEffect(() => {
     setRoutes(selectedPolicy?.routes ?? []);
   }, [selectedPolicy]);
 
-  const resetConnectionForm = (): void => {
-    setFormOpen(false);
-    setEditingId(null);
-    setScope("project");
-    setProviderId("");
-    setName("");
-    setSecret("");
-    setBaseUrl("");
-  };
-  const editConnection = (connection: LlmConnection): void => {
-    setEditingId(connection.id);
-    setScope(connection.scope);
-    setProviderId(connection.providerId);
-    setName(connection.name);
-    setSecret("");
-    setBaseUrl(connection.baseUrl);
-    setFormOpen(true);
-  };
+  useEffect(() => {
+    const missing = enabledConnections.filter(
+      (connection) => models[connection.id] === undefined,
+    );
+    if (missing.length === 0) return;
+    setModelsLoading(true);
+    void Promise.all(
+      missing.map(async (connection) => {
+        const response = await listLlmModels(connection.id);
+        return [connection.id, response.models] as const;
+      }),
+    )
+      .then((entries) =>
+        setModels((old) => ({ ...old, ...Object.fromEntries(entries) })),
+      )
+      .catch(() => {
+        // Ошибка конкретного каталога будет показана после явного обновления.
+      })
+      .finally(() => setModelsLoading(false));
+  }, [enabledConnections, models]);
 
-  const loadModels = async (
+  const refreshConnectionModels = async (
     connection: LlmConnection,
-    force = false,
   ): Promise<void> => {
+    setModelsLoading(true);
     try {
-      const response = force
-        ? await refreshLlmModels(connection.id)
-        : await listLlmModels(connection.id);
+      const response = await refreshLlmModels(connection.id);
       setModels((old) => ({ ...old, [connection.id]: response.models }));
+      pushSuccessToast(`Загружено моделей: ${response.models.length}`);
     } catch (error) {
       pushErrorToast(
-        `Не удалось получить модели: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  };
-  const saveConnection = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
-    if (!providerId || !name.trim() || (!editingId && !secret.trim()) || saving)
-      return;
-    setSaving(true);
-    try {
-      await saveLlmConnection(
-        editingId
-          ? {
-              id: editingId,
-              name: name.trim(),
-              ...(secret.trim() ? { secret: secret.trim() } : {}),
-              ...(selectedProvider?.customBaseUrl
-                ? { baseUrl: baseUrl.trim() }
-                : {}),
-            }
-          : {
-              scope,
-              providerId,
-              name: name.trim(),
-              secret: secret.trim(),
-              ...(selectedProvider?.customBaseUrl
-                ? { baseUrl: baseUrl.trim() }
-                : {}),
-            },
-      );
-      pushSuccessToast(
-        editingId
-          ? "LLM-подключение обновлено"
-          : "LLM-подключение сохранено; ключ больше не показывается",
-      );
-      resetConnectionForm();
-      connections.refresh();
-    } catch (error) {
-      pushErrorToast(
-        `Не удалось сохранить: ${error instanceof Error ? error.message : String(error)}`,
+        error instanceof Error ? error.message : "Не удалось обновить модели",
       );
     } finally {
-      setSaving(false);
+      setModelsLoading(false);
     }
   };
+
+  const selectModel = (route: LlmRoute): void => {
+    if (pickerTarget === "main") {
+      setMainCandidate(route);
+      setProbeState(null);
+      setProbeError(null);
+    } else if (pickerTarget === "route") {
+      setRoutes((old) =>
+        old.length >= 5 ||
+        old.some((item) => routeKey(item) === routeKey(route))
+          ? old
+          : [...old, route],
+      );
+    } else if (pickerTarget === "compare") {
+      setCompareRoutes((old) =>
+        old.length >= 5 ||
+        old.some((item) => routeKey(item) === routeKey(route))
+          ? old
+          : [...old, route],
+      );
+    }
+    setPickerTarget(null);
+  };
+
+  const addManualModel = async (
+    connectionId: string,
+    modelId: string,
+  ): Promise<void> => {
+    try {
+      await addManualLlmModel(connectionId, modelId);
+      const response = await listLlmModels(connectionId);
+      setModels((old) => ({ ...old, [connectionId]: response.models }));
+      pushSuccessToast("Модель добавлена");
+    } catch (error) {
+      pushErrorToast(
+        error instanceof Error ? error.message : "Не удалось добавить модель",
+      );
+      throw error;
+    }
+  };
+
+  const probeMain = async (): Promise<void> => {
+    if (mainCandidate === null || probing) return;
+    setProbing(true);
+    setProbeState(null);
+    setProbeError(null);
+    try {
+      const result = await probeLlmConnection(
+        mainCandidate.connectionId,
+        mainCandidate.modelId,
+      );
+      setProbeState({
+        key: routeKey(mainCandidate),
+        latencyMs: result.latencyMs,
+      });
+      connections.refresh();
+      pushSuccessToast(`Модель отвечает · ${result.latencyMs} мс`);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Модель не ответила";
+      setProbeError(message);
+      pushErrorToast(message);
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  const activateMain = async (): Promise<void> => {
+    if (mainCandidate === null || !mainVerified || activating) return;
+    setActivating(true);
+    try {
+      await saveLlmPolicy({
+        scope: "project",
+        feature: "default",
+        tier: "standard",
+        routes: [mainCandidate],
+      });
+      policies.refresh();
+      emitGlobalRefresh();
+      pushSuccessToast("Модель используется как основная");
+    } catch (error) {
+      pushErrorToast(
+        error instanceof Error ? error.message : "Не удалось включить модель",
+      );
+    } finally {
+      setActivating(false);
+    }
+  };
+
   const toggleConnection = async (connection: LlmConnection): Promise<void> => {
     const referenced =
       policies.data?.policies.filter((policy) =>
@@ -181,8 +279,8 @@ export function LlmSettingsSection(): JSX.Element {
       ) ?? [];
     if (connection.enabled && referenced.length > 0) {
       const ok = await confirmDialog({
-        title: "Отключить LLM-подключение?",
-        message: `Оно используется в ${referenced.length} маршруте(ах). Эти маршруты будут пропускать подключение до повторного включения.`,
+        title: "Отключить провайдера?",
+        message: `Подключение используется в ${referenced.length} настройках. Они временно перестанут работать.`,
         confirmLabel: "Отключить",
         danger: true,
       });
@@ -193,10 +291,10 @@ export function LlmSettingsSection(): JSX.Element {
         id: connection.id,
         enabled: !connection.enabled,
       });
-      pushSuccessToast(
-        connection.enabled ? "Подключение отключено" : "Подключение включено",
-      );
       connections.refresh();
+      pushSuccessToast(
+        connection.enabled ? "Провайдер отключён" : "Провайдер включён",
+      );
     } catch (error) {
       pushErrorToast(
         error instanceof Error
@@ -205,78 +303,54 @@ export function LlmSettingsSection(): JSX.Element {
       );
     }
   };
+
   const deleteConnection = async (connection: LlmConnection): Promise<void> => {
     const ok = await confirmDialog({
-      title: "Удалить LLM-подключение?",
-      message: `«${connection.name}» и его кэш моделей будут удалены. Маршруты сначала нужно освободить.`,
+      title: "Удалить подключение?",
+      message: `«${connection.name}», ключ и кэш моделей будут удалены.`,
       confirmLabel: "Удалить",
       danger: true,
     });
     if (!ok) return;
     try {
       await removeLlmConnection(connection.id);
-      pushSuccessToast("Подключение удалено");
+      setModels((old) => {
+        const next = { ...old };
+        delete next[connection.id];
+        return next;
+      });
       connections.refresh();
+      pushSuccessToast("Подключение удалено");
     } catch (error) {
       pushErrorToast(
-        error instanceof Error
-          ? error.message
-          : "Не удалось удалить подключение",
+        error instanceof Error ? error.message : "Не удалось удалить",
       );
     }
   };
-  const addManualModel = async (connection: LlmConnection): Promise<void> => {
-    const modelId = window.prompt(
-      "ID модели (используй только если upstream пока её не отдаёт):",
-    );
-    if (!modelId?.trim()) return;
-    try {
-      await addManualLlmModel(connection.id, modelId.trim());
-      await loadModels(connection);
-      pushSuccessToast("Ручной ID модели добавлен");
-    } catch (error) {
-      pushErrorToast(
-        error instanceof Error ? error.message : "Не удалось добавить модель",
-      );
-    }
-  };
-  const addRoute = (value: string, target: "policy" | "compare"): void => {
-    const [connectionId, ...rest] = value.split(":");
-    const modelId = rest.join(":");
-    if (!connectionId || !modelId) return;
-    const route = { connectionId, modelId };
-    const current = target === "policy" ? routes : compareRoutes;
-    if (
-      current.some((item) => routeKey(item) === routeKey(route)) ||
-      current.length >= 5
-    )
-      return;
-    target === "policy"
-      ? setRoutes([...current, route])
-      : setCompareRoutes([...current, route]);
-  };
-  const savePolicy = async (): Promise<void> => {
+
+  const saveAdvancedPolicy = async (): Promise<void> => {
     if (routes.length === 0) {
-      pushErrorToast("Добавь хотя бы одну модель в маршрут");
+      pushErrorToast("Добавьте хотя бы одну модель");
       return;
     }
     try {
       await saveLlmPolicy({ scope: policyScope, feature, tier, routes });
-      pushSuccessToast("Маршрут сохранён");
       policies.refresh();
       emitGlobalRefresh();
+      pushSuccessToast("Расширенная настройка сохранена");
     } catch (error) {
       pushErrorToast(
-        error instanceof Error ? error.message : "Не удалось сохранить маршрут",
+        error instanceof Error ? error.message : "Не удалось сохранить",
       );
     }
   };
-  const clearPolicy = async (): Promise<void> => {
-    if (!selectedPolicy) return;
+
+  const clearAdvancedPolicy = async (): Promise<void> => {
+    if (selectedPolicy === undefined) return;
     const ok = await confirmDialog({
-      title: "Очистить LLM-маршрут?",
-      message: `${policyScope} · ${feature} · ${tier}`,
-      confirmLabel: "Очистить",
+      title: "Удалить эту настройку?",
+      message: "Для функции снова начнёт действовать общая основная модель.",
+      confirmLabel: "Удалить",
       danger: true,
     });
     if (!ok) return;
@@ -285,15 +359,16 @@ export function LlmSettingsSection(): JSX.Element {
       setRoutes([]);
       policies.refresh();
       emitGlobalRefresh();
-      pushSuccessToast("Маршрут очищен");
+      pushSuccessToast("Настройка удалена");
     } catch (error) {
       pushErrorToast(
-        error instanceof Error ? error.message : "Не удалось очистить маршрут",
+        error instanceof Error ? error.message : "Не удалось удалить",
       );
     }
   };
+
   const runCompare = async (): Promise<void> => {
-    if (!prompt.trim() || compareRoutes.length === 0) {
+    if (!prompt.trim() || compareRoutes.length === 0 || comparing) {
       pushErrorToast("Нужны запрос и хотя бы одна модель");
       return;
     }
@@ -314,210 +389,259 @@ export function LlmSettingsSection(): JSX.Element {
 
   return (
     <section className="section llm-settings">
-      <header className="section__header">
+      <header className="section__header llm-header">
         <div>
-          <h1>Настройки LLM</h1>
-          <p>
-            Подключения, модели, приоритеты и безопасная проверка — в одном
-            месте.
-          </p>
+          <h1>Настройка LLM</h1>
+          <p>Подключите провайдера, выберите модель и проверьте её.</p>
         </div>
-        <button
-          className="btn btn--primary"
-          onClick={() => {
-            if (formOpen) resetConnectionForm();
-            else setFormOpen(true);
-          }}
-        >
-          {formOpen ? "Отмена" : "+ Подключение"}
-        </button>
       </header>
       {pageError !== null && <ApiErrorBanner error={pageError} />}
-      {formOpen && (
-        <form
-          className="run-form llm-form"
-          onSubmit={(event) => void saveConnection(event)}
-        >
-          <label>
-            Область
-            <select
-              disabled={editingId !== null}
-              value={scope}
-              onChange={(e) => setScope(e.target.value as LlmScope)}
-            >
-              <option value="project">Этот проект</option>
-              <option value="platform">Вся платформа</option>
-            </select>
-          </label>
-          <label>
-            Провайдер
-            <select
-              disabled={editingId !== null}
-              required
-              value={providerId}
-              onChange={(e) => setProviderId(e.target.value)}
-            >
-              <option value="">Выбери провайдера</option>
-              {providers.data?.providers.map((provider) => (
-                <option key={provider.id} value={provider.id}>
-                  {provider.category === "aggregator" ? "Агрегатор · " : ""}
-                  {provider.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Название
-            <input
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Например, OpenRouter team"
-            />
-          </label>
-          {selectedProvider?.customBaseUrl && (
-            <label>
-              HTTPS endpoint
-              <input
-                required
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://llm.example.com/v1"
-              />
-            </label>
-          )}
-          <label>
-            API-ключ
-            <input
-              required={!editingId}
-              type="password"
-              autoComplete="new-password"
-              value={secret}
-              onChange={(e) => setSecret(e.target.value)}
-              placeholder={
-                editingId
-                  ? "Оставь пустым, чтобы не менять"
-                  : "Не сохраняется в браузере"
-              }
-            />
-          </label>
-          <button className="btn btn--primary" disabled={saving}>
-            {saving
-              ? "Сохраняю…"
-              : editingId
-                ? "Сохранить изменения"
-                : "Сохранить"}
-          </button>
-        </form>
-      )}
-      <div className="llm-grid">
-        <article className="panel llm-panel">
-          <h2>1. Подключения</h2>
-          <p className="muted">
-            Ключи шифруются на сервере и возвращаются только маской.
-          </p>
-          {connections.loading && <p>Загрузка…</p>}
-          {connections.data?.connections.length === 0 && (
-            <EmptyState>
-              Добавь первое подключение: OpenRouter, Groq, китайский провайдер
-              или свой OpenAI-совместимый endpoint.
-            </EmptyState>
-          )}
-          {connections.data?.connections.map((connection) => (
-            <div className="llm-connection" key={connection.id}>
-              <strong>{connection.name}</strong>
-              <span>
-                {connection.providerId} ·{" "}
-                {connection.scope === "project" ? "проект" : "платформа"} ·{" "}
-                {connection.secretMask} ·{" "}
-                {connection.enabled ? "включено" : "отключено"}
-              </span>
-              <div className="llm-actions">
+
+      <article className="panel llm-setup" aria-label="Основная модель LLM">
+        <div className="llm-setup__intro">
+          <div>
+            <span className="llm-eyebrow">Основная модель проекта</span>
+            <h2>
+              {isMainActive
+                ? "LLM настроена и готова"
+                : "Настройте LLM за несколько шагов"}
+            </h2>
+          </div>
+          <SetupProgress
+            connected={enabledConnections.length > 0}
+            selected={mainCandidate !== null}
+            verified={mainVerified}
+            active={isMainActive}
+          />
+        </div>
+
+        <div className="llm-setup__steps">
+          <SetupStep
+            number="1"
+            title="Подключение"
+            done={enabledConnections.length > 0}
+          >
+            {enabledConnections.length === 0 ? (
+              <>
+                <p>
+                  Добавьте API-ключ провайдера. В браузере он не сохраняется.
+                </p>
                 <button
-                  className="btn"
-                  onClick={() => editConnection(connection)}
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => setConnectionModal("new")}
                 >
-                  Изменить
+                  Подключить провайдера
                 </button>
-                <button
-                  className="btn"
-                  onClick={() => void toggleConnection(connection)}
-                >
-                  {connection.enabled ? "Отключить" : "Включить"}
-                </button>
-                <button
-                  className="btn"
-                  onClick={() => void loadModels(connection, true)}
-                >
-                  ↻ Модели
-                </button>
-                <button
-                  className="btn"
-                  onClick={() => void addManualModel(connection)}
-                >
-                  + ID вручную
-                </button>
-                <button
-                  className="btn"
-                  onClick={() => void deleteConnection(connection)}
-                >
-                  Удалить
-                </button>
-              </div>
-              {(models[connection.id] ?? []).length > 0 && (
-                <div className="llm-models">
-                  {models[connection.id]?.map((model) => (
-                    <button
-                      key={model.modelId}
-                      className="chip"
-                      title={model.modelId}
-                      onClick={() =>
-                        void probeLlmConnection(connection.id, model.modelId)
-                          .then((r) =>
-                            pushSuccessToast(
-                              `${model.name}: ${r.latencyMs} мс`,
-                            ),
-                          )
-                          .catch((e) =>
-                            pushErrorToast(
-                              e instanceof Error
-                                ? e.message
-                                : "Probe не удался",
-                            ),
-                          )
-                      }
-                    >
-                      {model.name}
-                      {model.free ? " · free" : ""}
-                    </button>
-                  ))}
+              </>
+            ) : (
+              <div className="llm-ready-row">
+                <div>
+                  <strong>
+                    {enabledConnections.length === 1
+                      ? enabledConnections[0]?.name
+                      : `${enabledConnections.length} провайдера подключено`}
+                  </strong>
+                  <span>API-ключ сохранён и зашифрован</span>
                 </div>
-              )}
+                <span className="llm-ok-badge">Готово</span>
+              </div>
+            )}
+          </SetupStep>
+
+          <SetupStep number="2" title="Модель" done={mainCandidate !== null}>
+            {mainCandidate === null ? (
+              <>
+                <p>
+                  Выберите модель из каталога. Бесплатные варианты показаны
+                  первыми.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={enabledConnections.length === 0 || modelsLoading}
+                  onClick={() => setPickerTarget("main")}
+                >
+                  {modelsLoading ? "Загружаю модели…" : "Выбрать модель"}
+                </button>
+              </>
+            ) : (
+              <SelectedModel
+                route={mainCandidate}
+                model={mainModel}
+                connection={mainConnection}
+                onChange={() => setPickerTarget("main")}
+              />
+            )}
+          </SetupStep>
+
+          <SetupStep number="3" title="Проверка" done={mainVerified}>
+            {mainCandidate === null ? (
+              <p>Сначала выберите модель.</p>
+            ) : (
+              <>
+                <p>
+                  Отправим короткий запрос до четырёх токенов и проверим ответ.
+                  {mainModel?.free === true
+                    ? " Эта модель отмечена как FREE."
+                    : " У платной модели возможна минимальная тарификация."}
+                </p>
+                <div className="llm-step-actions">
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    disabled={probing}
+                    onClick={() => void probeMain()}
+                  >
+                    {probing
+                      ? "Проверяю…"
+                      : mainVerified
+                        ? "Проверить снова"
+                        : "Проверить модель"}
+                  </button>
+                  {mainVerified && (
+                    <span className="llm-probe-ok">
+                      ✓ Модель отвечает
+                      {probeState?.latencyMs !== undefined
+                        ? ` · ${probeState.latencyMs} мс`
+                        : mainConnection?.lastCheck?.latencyMs !== undefined
+                          ? ` · ${mainConnection.lastCheck.latencyMs} мс`
+                          : ""}
+                    </span>
+                  )}
+                </div>
+                {probeError !== null && (
+                  <div className="llm-inline-error">{probeError}</div>
+                )}
+              </>
+            )}
+          </SetupStep>
+
+          <SetupStep number="4" title="Использование" done={isMainActive}>
+            <p>
+              {isMainActive
+                ? "Эта модель используется для обычных LLM-задач текущего проекта."
+                : "После успешной проверки назначьте модель основной для текущего проекта."}
+            </p>
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled={!mainVerified || isMainActive || activating}
+              onClick={() => void activateMain()}
+            >
+              {isMainActive
+                ? "Используется как основная"
+                : activating
+                  ? "Сохраняю…"
+                  : "Использовать как основную"}
+            </button>
+          </SetupStep>
+        </div>
+      </article>
+
+      <details className="panel llm-advanced">
+        <summary>
+          <span>
+            <strong>Дополнительные настройки</strong>
+            <small>
+              Несколько провайдеров, fallback, отдельные функции и сравнение
+            </small>
+          </span>
+        </summary>
+
+        <section className="llm-advanced__section">
+          <header className="llm-advanced__header">
+            <div>
+              <h2>Подключения</h2>
+              <p>Управление ключами и каталогами моделей.</p>
             </div>
-          ))}
-        </article>
-        <article className="panel llm-panel">
-          <h2>2. Маршруты</h2>
-          <p className="muted">
-            Первый маршрут основной; следующие — явный fallback. Переключений на
-            платные модели автоматически не будет.
-          </p>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setConnectionModal("new")}
+            >
+              + Провайдер
+            </button>
+          </header>
+          {allConnections.length === 0 ? (
+            <EmptyState>Подключений пока нет.</EmptyState>
+          ) : (
+            <div className="llm-connections">
+              {allConnections.map((connection) => (
+                <div className="llm-connection" key={connection.id}>
+                  <div>
+                    <strong>{connection.name}</strong>
+                    <span>
+                      {connection.providerId} · {connection.secretMask} ·{" "}
+                      {models[connection.id]?.length ?? 0} моделей
+                    </span>
+                  </div>
+                  <div className="llm-actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => setConnectionModal(connection)}
+                    >
+                      Изменить
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={modelsLoading}
+                      onClick={() => void refreshConnectionModels(connection)}
+                    >
+                      Обновить модели
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void toggleConnection(connection)}
+                    >
+                      {connection.enabled ? "Отключить" : "Включить"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void deleteConnection(connection)}
+                    >
+                      Удалить
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="llm-advanced__section">
+          <header className="llm-advanced__header">
+            <div>
+              <h2>Маршрутизация и fallback</h2>
+              <p>
+                Необязательно: отдельные модели для функций и резервная цепочка.
+              </p>
+            </div>
+          </header>
           <div className="llm-policy-controls">
             <label>
-              Область
+              Где действует
               <select
                 value={policyScope}
-                onChange={(e) => setPolicyScope(e.target.value as LlmScope)}
+                onChange={(event) =>
+                  setPolicyScope(event.target.value as LlmScope)
+                }
               >
-                <option value="project">Проект</option>
-                <option value="platform">Платформа</option>
+                <option value="project">Текущий проект</option>
+                <option value="platform">Вся платформа</option>
               </select>
             </label>
             <label>
-              Функция
+              Для чего
               <select
                 value={feature}
-                onChange={(e) => setFeature(e.target.value as LlmFeature)}
+                onChange={(event) =>
+                  setFeature(event.target.value as LlmFeature)
+                }
               >
                 {FEATURES.map((item) => (
                   <option key={item.value} value={item.value}>
@@ -527,10 +651,10 @@ export function LlmSettingsSection(): JSX.Element {
               </select>
             </label>
             <label>
-              Класс
+              Уровень
               <select
                 value={tier}
-                onChange={(e) => setTier(e.target.value as LlmTier)}
+                onChange={(event) => setTier(event.target.value as LlmTier)}
               >
                 {TIERS.map((item) => (
                   <option key={item.value} value={item.value}>
@@ -540,97 +664,69 @@ export function LlmSettingsSection(): JSX.Element {
               </select>
             </label>
           </div>
-          <label>
-            Добавить модель
-            <select
-              value=""
-              onChange={(e) => {
-                addRoute(e.target.value, "policy");
-                e.currentTarget.value = "";
-              }}
-            >
-              <option value="">Сначала обнови модели подключения</option>
-              {routeOptions.map(({ connectionId, model }) => (
-                <option
-                  key={`${connectionId}:${model.modelId}`}
-                  value={`${connectionId}:${model.modelId}`}
-                >
-                  {model.name}
-                  {model.free ? " · free" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-          <RouteList
+          <button
+            type="button"
+            className="btn"
+            disabled={enabledConnections.length === 0}
+            onClick={() => setPickerTarget("route")}
+          >
+            + Добавить модель в цепочку
+          </button>
+          <RouteChain
             routes={routes}
-            onRemove={(index) =>
-              setRoutes(routes.filter((_, i) => i !== index))
-            }
+            connections={allConnections}
+            onChange={setRoutes}
           />
           <div className="llm-actions">
             <button
+              type="button"
               className="btn btn--primary"
-              onClick={() => void savePolicy()}
+              onClick={() => void saveAdvancedPolicy()}
             >
-              Сохранить маршрут
+              Сохранить настройку
             </button>
-            {selectedPolicy && (
-              <button className="btn" onClick={() => void clearPolicy()}>
-                Очистить маршрут
+            {selectedPolicy !== undefined && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void clearAdvancedPolicy()}
+              >
+                Удалить настройку
               </button>
             )}
           </div>
-          {policies.data?.policies.length ? (
-            <details>
-              <summary>
-                Сохранённые маршруты ({policies.data.policies.length})
-              </summary>
-              {policies.data.policies.map((policy) => (
-                <p key={`${policy.scope}:${policy.feature}:${policy.tier}`}>
-                  {policy.scope} · {policy.feature} · {policy.tier}:{" "}
-                  {policy.routes.map((route) => route.modelId).join(" → ")}
-                </p>
-              ))}
-            </details>
-          ) : null}
-        </article>
-        <article className="panel llm-panel">
-          <h2>3. Тест-студия</h2>
+        </section>
+
+        <section className="llm-advanced__section">
+          <header className="llm-advanced__header">
+            <div>
+              <h2>Сравнение моделей</h2>
+              <p>Один запрос отправляется выбранным моделям.</p>
+            </div>
+          </header>
           <textarea
             value={prompt}
             maxLength={4000}
-            onChange={(e) => setPrompt(e.target.value)}
             aria-label="Запрос для сравнения"
-          />
-          <label>
-            Добавить в сравнение
-            <select
-              value=""
-              onChange={(e) => {
-                addRoute(e.target.value, "compare");
-                e.currentTarget.value = "";
-              }}
-            >
-              <option value="">Выбери модель</option>
-              {routeOptions.map(({ connectionId, model }) => (
-                <option
-                  key={`${connectionId}:${model.modelId}`}
-                  value={`${connectionId}:${model.modelId}`}
-                >
-                  {model.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <RouteList
-            routes={compareRoutes}
-            onRemove={(index) =>
-              setCompareRoutes(compareRoutes.filter((_, i) => i !== index))
-            }
+            onChange={(event) => setPrompt(event.target.value)}
           />
           <button
+            type="button"
+            className="btn"
+            onClick={() => setPickerTarget("compare")}
+          >
+            + Добавить модель
+          </button>
+          <RouteChain
+            routes={compareRoutes}
+            connections={allConnections}
+            onChange={setCompareRoutes}
+            compact
+          />
+          <button
+            type="button"
             className="btn btn--primary"
-            disabled={comparing}
+            disabled={comparing || compareRoutes.length === 0}
             onClick={() => void runCompare()}
           >
             {comparing ? "Сравниваю…" : "Сравнить модели"}
@@ -643,29 +739,372 @@ export function LlmSettingsSection(): JSX.Element {
               <p>{result.ok ? result.text : `Ошибка: ${result.error}`}</p>
             </div>
           ))}
-        </article>
+        </section>
+      </details>
+
+      {connectionModal !== null && (
+        <ConnectionModal
+          providers={providers.data?.providers ?? []}
+          connections={allConnections}
+          editing={connectionModal === "new" ? undefined : connectionModal}
+          onClose={() => setConnectionModal(null)}
+          onSaved={(connection) => {
+            setConnectionModal(null);
+            connections.refresh();
+            void refreshConnectionModels(connection);
+          }}
+        />
+      )}
+      {pickerTarget !== null && (
+        <LlmModelPickerModal
+          title={
+            pickerTarget === "main"
+              ? "Выберите основную модель"
+              : pickerTarget === "route"
+                ? "Добавьте модель в fallback"
+                : "Добавьте модель в сравнение"
+          }
+          options={modelOptions}
+          connections={allConnections}
+          selected={
+            pickerTarget === "main" ? (mainCandidate ?? undefined) : undefined
+          }
+          onClose={() => setPickerTarget(null)}
+          onSelect={selectModel}
+          onManual={addManualModel}
+        />
+      )}
+    </section>
+  );
+}
+
+function SetupProgress({
+  connected,
+  selected,
+  verified,
+  active,
+}: {
+  connected: boolean;
+  selected: boolean;
+  verified: boolean;
+  active: boolean;
+}): JSX.Element {
+  const steps = [
+    ["Ключ", connected],
+    ["Модель", selected],
+    ["Проверка", verified],
+    ["Готово", active],
+  ] as const;
+  return (
+    <div className="llm-progress" aria-label="Прогресс настройки">
+      {steps.map(([label, done], index) => (
+        <span className={done ? "is-done" : ""} key={label}>
+          <b>{done ? "✓" : index + 1}</b>
+          {label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function SetupStep({
+  number,
+  title,
+  done,
+  children,
+}: {
+  number: string;
+  title: string;
+  done: boolean;
+  children: React.ReactNode;
+}): JSX.Element {
+  return (
+    <section className={`llm-step${done ? " is-done" : ""}`}>
+      <div className="llm-step__number">{done ? "✓" : number}</div>
+      <div className="llm-step__body">
+        <h3>{title}</h3>
+        {children}
       </div>
     </section>
   );
 }
 
-function RouteList({
-  routes,
-  onRemove,
+function SelectedModel({
+  route,
+  model,
+  connection,
+  onChange,
 }: {
-  routes: LlmRoute[];
-  onRemove: (index: number) => void;
+  route: LlmRoute;
+  model?: LlmModel;
+  connection?: LlmConnection;
+  onChange: () => void;
 }): JSX.Element {
   return (
-    <ol className="llm-routes">
+    <div className="llm-selected-model">
+      <div>
+        <strong>{model?.name ?? route.modelId}</strong>
+        <code>{route.modelId}</code>
+        <span>{connection?.name ?? "Провайдер"}</span>
+      </div>
+      {model?.free === true && <em>FREE</em>}
+      <button type="button" className="btn" onClick={onChange}>
+        Сменить
+      </button>
+    </div>
+  );
+}
+
+function RouteChain({
+  routes,
+  connections,
+  onChange,
+  compact = false,
+}: {
+  routes: LlmRoute[];
+  connections: LlmConnection[];
+  onChange: (routes: LlmRoute[]) => void;
+  compact?: boolean;
+}): JSX.Element {
+  if (routes.length === 0) {
+    return <div className="llm-route-empty">Модели ещё не добавлены.</div>;
+  }
+  return (
+    <ol className={`llm-routes${compact ? " llm-routes--compact" : ""}`}>
       {routes.map((route, index) => (
         <li key={routeKey(route)}>
-          <code>{route.modelId}</code>
-          <button className="link-button" onClick={() => onRemove(index)}>
-            убрать
-          </button>
+          <span className="llm-route__order">
+            {compact
+              ? index + 1
+              : index === 0
+                ? "Основная"
+                : `Fallback ${index}`}
+          </span>
+          <span className="llm-route__model">
+            <strong>{route.modelId}</strong>
+            <small>
+              {connections.find((item) => item.id === route.connectionId)
+                ?.name ?? "Подключение"}
+            </small>
+          </span>
+          <span className="llm-route__actions">
+            {!compact && (
+              <>
+                <button
+                  type="button"
+                  className="link-button"
+                  disabled={index === 0}
+                  aria-label="Поднять модель"
+                  onClick={() => {
+                    const next = [...routes];
+                    const previous = next[index - 1];
+                    const current = next[index];
+                    if (previous === undefined || current === undefined) return;
+                    next[index - 1] = current;
+                    next[index] = previous;
+                    onChange(next);
+                  }}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  className="link-button"
+                  disabled={index === routes.length - 1}
+                  aria-label="Опустить модель"
+                  onClick={() => {
+                    const next = [...routes];
+                    const following = next[index + 1];
+                    const current = next[index];
+                    if (following === undefined || current === undefined)
+                      return;
+                    next[index + 1] = current;
+                    next[index] = following;
+                    onChange(next);
+                  }}
+                >
+                  ↓
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="link-button"
+              onClick={() =>
+                onChange(routes.filter((_, item) => item !== index))
+              }
+            >
+              Убрать
+            </button>
+          </span>
         </li>
       ))}
     </ol>
+  );
+}
+
+function ConnectionModal({
+  providers,
+  connections,
+  editing,
+  onClose,
+  onSaved,
+}: {
+  providers: LlmProvider[];
+  connections: LlmConnection[];
+  editing?: LlmConnection;
+  onClose: () => void;
+  onSaved: (connection: LlmConnection) => void;
+}): JSX.Element {
+  const [providerId, setProviderId] = useState(editing?.providerId ?? "");
+  const [secret, setSecret] = useState("");
+  const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? "");
+  const [name, setName] = useState(editing?.name ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const provider = providers.find((item) => item.id === providerId);
+
+  const generatedName = (): string => {
+    if (name.trim()) return name.trim();
+    const base = provider?.title ?? providerId;
+    const used = new Set(connections.map((connection) => connection.name));
+    if (!used.has(base)) return base;
+    let suffix = 2;
+    while (used.has(`${base} ${suffix}`)) suffix += 1;
+    return `${base} ${suffix}`;
+  };
+
+  const submit = async (event: FormEvent): Promise<void> => {
+    event.preventDefault();
+    if (!providerId || (!editing && !secret.trim()) || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const result = await saveLlmConnection(
+        editing
+          ? {
+              id: editing.id,
+              name: generatedName(),
+              ...(secret.trim() ? { secret: secret.trim() } : {}),
+              ...(provider?.customBaseUrl ? { baseUrl: baseUrl.trim() } : {}),
+            }
+          : {
+              scope: "project",
+              providerId,
+              name: generatedName(),
+              secret: secret.trim(),
+              ...(provider?.customBaseUrl ? { baseUrl: baseUrl.trim() } : {}),
+            },
+      );
+      pushSuccessToast(
+        editing
+          ? "Подключение обновлено"
+          : "API-ключ сохранён и больше не показывается",
+      );
+      onSaved(result.connection);
+    } catch (caught) {
+      const message =
+        caught instanceof Error ? caught.message : "Не удалось сохранить";
+      setError(message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="modal-scrim"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <form
+        className="modal llm-connection-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="llm-connection-title"
+        data-augmented-ui="tl-clip br-clip border"
+        onSubmit={(event) => void submit(event)}
+      >
+        <div className="modal__title" id="llm-connection-title">
+          {editing ? "Изменить подключение" : "Подключить провайдера"}
+        </div>
+        <p className="modal__body">
+          Ключ отправляется прямо на локальный сервер, шифруется и не хранится в
+          браузере.
+        </p>
+        <label>
+          Провайдер
+          <select
+            required
+            disabled={editing !== undefined}
+            value={providerId}
+            onChange={(event) => {
+              setProviderId(event.target.value);
+              const next = providers.find(
+                (item) => item.id === event.target.value,
+              );
+              setBaseUrl(next?.baseUrl ?? "");
+            }}
+          >
+            <option value="">Выберите провайдера</option>
+            {providers.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        {provider?.customBaseUrl === true && (
+          <label>
+            HTTPS endpoint
+            <input
+              required
+              value={baseUrl}
+              placeholder="https://llm.example.com/v1"
+              onChange={(event) => setBaseUrl(event.target.value)}
+            />
+          </label>
+        )}
+        <label>
+          API-ключ
+          <input
+            required={editing === undefined}
+            type="password"
+            autoComplete="new-password"
+            value={secret}
+            placeholder={
+              editing
+                ? "Оставьте пустым, чтобы сохранить текущий"
+                : "Вставьте ключ провайдера"
+            }
+            onChange={(event) => setSecret(event.target.value)}
+          />
+        </label>
+        <details className="llm-connection-modal__extra">
+          <summary>Дополнительно</summary>
+          <label>
+            Название подключения
+            <input
+              value={name}
+              placeholder={provider?.title ?? "Создаётся автоматически"}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+        </details>
+        {error !== null && <div className="llm-inline-error">{error}</div>}
+        <div className="modal__actions">
+          <button type="button" className="modal__btn-ghost" onClick={onClose}>
+            Отмена
+          </button>
+          <button
+            type="submit"
+            disabled={!providerId || (!editing && !secret.trim()) || saving}
+          >
+            {saving ? "Сохраняю…" : editing ? "Сохранить" : "Сохранить ключ"}
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }
