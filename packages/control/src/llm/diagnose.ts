@@ -180,7 +180,10 @@ function buildUserPrompt(ctx: DiagnoseContext): string {
     lines.push(`Описание сценария: ${ctx.scenarioDescription}`);
 
   if (ctx.regression) {
-    lines.push("", `Сравнение с прошлым прогоном: ${formatRegression(ctx.regression)}`);
+    lines.push(
+      "",
+      `Сравнение с прошлым прогоном: ${formatRegression(ctx.regression)}`,
+    );
   }
 
   if (ctx.knownIssue) {
@@ -263,8 +266,10 @@ function parseStructured(raw: unknown): StructuredDiagnosis | null {
   if (raw === null || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
   const cause = typeof o.cause === "string" ? o.cause.trim() : "";
-  const failedStep = typeof o.failedStep === "string" ? o.failedStep.trim() : "";
-  const suggestion = typeof o.suggestion === "string" ? o.suggestion.trim() : "";
+  const failedStep =
+    typeof o.failedStep === "string" ? o.failedStep.trim() : "";
+  const suggestion =
+    typeof o.suggestion === "string" ? o.suggestion.trim() : "";
   const confidence = CONFIDENCE_VALUES.includes(
     o.confidence as DiagnoseConfidence,
   )
@@ -273,7 +278,12 @@ function parseStructured(raw: unknown): StructuredDiagnosis | null {
   const likelyKnownIssue =
     typeof o.likelyKnownIssue === "boolean" ? o.likelyKnownIssue : null;
 
-  if (cause === "" || suggestion === "" || confidence === null || likelyKnownIssue === null) {
+  if (
+    cause === "" ||
+    suggestion === "" ||
+    confidence === null ||
+    likelyKnownIssue === null
+  ) {
     return null;
   }
   return { cause, failedStep, suggestion, confidence, likelyKnownIssue };
@@ -307,15 +317,13 @@ export async function diagnoseTest(
   ctx: DiagnoseContext,
   opts: { pro?: boolean; timeoutMs?: number } = {},
 ): Promise<DiagnosisResult> {
-  const messages = [
-    { role: "system" as const, content: SYSTEM_PROMPT },
-    { role: "user" as const, content: buildUserPrompt(ctx) },
-  ];
+  const messages = [{ role: "user" as const, content: buildUserPrompt(ctx) }];
 
   let lastRaw = "";
   let lastError = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const reply = await llm.complete({
+      instructions: SYSTEM_PROMPT,
       messages:
         attempt === 0
           ? messages

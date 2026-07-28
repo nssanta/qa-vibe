@@ -51,7 +51,12 @@ test("allStepTemplates: содержит весь @qa/catalog STEP_TEMPLATES + �
   const evalJs = all.find((t) => t.type === "eval_js");
   assert.ok(evalJs, "eval_js должен быть в словаре");
   const paramNames = evalJs!.params.map((p) => p.name).sort();
-  assert.deepEqual(paramNames, ["expectEquals", "expectTruthy", "expression", "label"]);
+  assert.deepEqual(paramNames, [
+    "expectEquals",
+    "expectTruthy",
+    "expression",
+    "label",
+  ]);
   const expression = evalJs!.params.find((p) => p.name === "expression")!;
   assert.equal(expression.required, true);
   const label = evalJs!.params.find((p) => p.name === "label")!;
@@ -71,19 +76,23 @@ test("stepsReference: текстовое описание включает eval_
 test("draftScenario: системный промпт содержит eval_js и EVAL_JS_GUIDANCE (когда/как безопасно)", async () => {
   const llm = fakeLlm(['[{"type":"open_page","path":"/chat"}]']);
   await draftScenario(llm, "открой чат");
-  const systemMsg = llm.calls[0]?.messages.find((m) => m.role === "system");
-  assert.ok(systemMsg);
-  assert.match(systemMsg!.content, /eval_js/);
-  assert.ok(systemMsg!.content.includes(EVAL_JS_GUIDANCE));
+  const instructions = llm.calls[0]?.instructions;
+  assert.ok(instructions);
+  assert.match(instructions, /eval_js/);
+  assert.ok(instructions.includes(EVAL_JS_GUIDANCE));
 });
 
 test("editScenario: системный промпт тоже содержит eval_js и EVAL_JS_GUIDANCE", async () => {
   const llm = fakeLlm(['[{"type":"open_page","path":"/chat"}]']);
-  await editScenario(llm, [{ type: "open_page", path: "/chat" }], "добавь проверку");
-  const systemMsg = llm.calls[0]?.messages.find((m) => m.role === "system");
-  assert.ok(systemMsg);
-  assert.match(systemMsg!.content, /eval_js/);
-  assert.ok(systemMsg!.content.includes(EVAL_JS_GUIDANCE));
+  await editScenario(
+    llm,
+    [{ type: "open_page", path: "/chat" }],
+    "добавь проверку",
+  );
+  const instructions = llm.calls[0]?.instructions;
+  assert.ok(instructions);
+  assert.match(instructions, /eval_js/);
+  assert.ok(instructions.includes(EVAL_JS_GUIDANCE));
 });
 
 test("runAgentSession: системный промпт агента содержит eval_js, EVAL_JS_GUIDANCE, и БОЛЬШЕ не запрещает произвольный код категорически", async () => {
@@ -93,27 +102,36 @@ test("runAgentSession: системный промпт агента содерж
       done: { steps: [{ type: "open_page", path: "/chat" }], summary: "ок" },
     }),
   ]);
-  const store = { customScenarios: new FakeCollection(), runs: new FakeCollection() } as unknown as Store;
+  const store = {
+    customScenarios: new FakeCollection(),
+    runs: new FakeCollection(),
+  } as unknown as Store;
   await runAgentSession(
     {
       llm,
       webFetch: new HttpWebFetchClient({ baseUrl: "", token: "" }),
       store,
       catalogPath: "/nonexistent/catalog.json",
-      runner: { async enqueue() { throw new Error("не должен вызываться в этом тесте"); } },
+      runner: {
+        async enqueue() {
+          throw new Error("не должен вызываться в этом тесте");
+        },
+      },
     },
     {},
     () => {},
   );
-  const systemMsg = llm.calls[0]?.messages.find((m) => m.role === "system");
-  assert.ok(systemMsg);
-  assert.match(systemMsg!.content, /eval_js/);
-  assert.ok(systemMsg!.content.includes(EVAL_JS_GUIDANCE));
+  const instructions = llm.calls[0]?.instructions;
+  assert.ok(instructions);
+  assert.match(instructions, /eval_js/);
+  assert.ok(instructions.includes(EVAL_JS_GUIDANCE));
 });
 
 // ── GET /ai/step-templates ───────────────────────────────────────────────────
 
-async function startApi(store: Store): Promise<{ url: string; close: () => Promise<void> }> {
+async function startApi(
+  store: Store,
+): Promise<{ url: string; close: () => Promise<void> }> {
   const app = express();
   app.use(
     "/api/v1/qa",

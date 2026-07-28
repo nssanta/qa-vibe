@@ -11,6 +11,7 @@ import {
 import { log } from "../log.js";
 import {
   completeProvider,
+  LlmRequestError,
   LlmRouteUnavailableError,
   LlmSettingsStore,
   LlmUpstreamError,
@@ -27,6 +28,7 @@ function statusOf(error: unknown): number | undefined {
 }
 
 export function canFallback(error: unknown): boolean {
+  if (error instanceof LlmRequestError) return false;
   const status = statusOf(error);
   // 400 означает ошибку самого запроса: повторять его у другого провайдера
   // опасно и обычно бессмысленно. Остальные provider/config ошибки могут быть
@@ -35,7 +37,14 @@ export function canFallback(error: unknown): boolean {
 }
 
 export function shouldRetrySameRoute(error: unknown): boolean {
-  if (error instanceof LlmRouteUnavailableError) return false;
+  if (
+    error instanceof LlmRouteUnavailableError ||
+    error instanceof LlmRequestError
+  )
+    return false;
+  if (error instanceof LlmUpstreamError && error.retryable !== undefined) {
+    return error.retryable;
+  }
   const status = statusOf(error);
   // 402 — нет баланса: не ждём, но следующий ЯВНО разрешённый fallback допустим.
   if (
@@ -112,10 +121,19 @@ class FeatureClient implements LlmClient {
             connection,
             secret,
             route.modelId,
-            opts.messages,
-            opts.temperature ?? 0,
+            {
+              ...(opts.instructions ? { instructions: opts.instructions } : {}),
+              messages: opts.messages,
+              temperature: opts.temperature ?? 0,
+              timeoutMs: Math.min(
+                opts.timeoutMs ?? MAX_REQUEST_RETRY_BUDGET_MS,
+                Math.max(1, deadline - this.deps.now()),
+              ),
+            },
           );
-          this.lastModel = `${connection.providerId}/${route.modelId}`;
+          this.lastModel = `${connection.providerId}/${
+            result.resolvedModelId ?? route.modelId
+          }`;
           return result.text;
         } catch (error) {
           lastError = error;

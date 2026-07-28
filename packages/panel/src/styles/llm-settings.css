@@ -173,6 +173,21 @@
   flex: 0 0 auto;
 }
 
+.llm-selected-model__badges {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+  overflow: visible !important;
+}
+
+.llm-router-note {
+  max-width: 700px;
+  margin-top: 10px !important;
+  padding-left: 10px;
+  border-left: 2px solid var(--c-warn);
+  color: var(--c-warn) !important;
+}
+
 .llm-step-actions {
   display: flex;
   flex-wrap: wrap;
@@ -183,6 +198,16 @@
 .llm-probe-ok {
   color: var(--accent);
   font-size: 11px;
+}
+
+.llm-probe-model {
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.llm-probe-model code {
+  color: var(--accent);
 }
 
 .llm-inline-error {
@@ -201,28 +226,32 @@
 
 .llm-advanced > summary {
   display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 72px;
+  box-sizing: border-box;
   padding: 17px 20px;
   cursor: pointer;
   list-style: none;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.llm-advanced > summary:hover {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.llm-advanced > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .llm-advanced > summary::-webkit-details-marker {
   display: none;
 }
 
-.llm-advanced > summary::after {
-  align-self: center;
-  margin-left: auto;
-  color: var(--accent);
-  content: "РАСКРЫТЬ ↓";
-  font-size: 9px;
-}
-
-.llm-advanced[open] > summary::after {
-  content: "СКРЫТЬ ↑";
-}
-
-.llm-advanced > summary span {
+.llm-advanced__summary-copy {
   display: grid;
   gap: 4px;
 }
@@ -230,6 +259,32 @@
 .llm-advanced > summary small {
   color: var(--text-muted);
   font-weight: 400;
+}
+
+.llm-advanced__toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-height: 34px;
+  margin-left: auto;
+  padding: 0 12px;
+  align-items: center;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.llm-advanced__close-label {
+  display: none;
+}
+
+.llm-advanced[open] .llm-advanced__open-label {
+  display: none;
+}
+
+.llm-advanced[open] .llm-advanced__close-label {
+  display: inline;
 }
 
 .llm-advanced__section {
@@ -279,6 +334,14 @@
 .llm-connection span {
   color: var(--text-muted);
   font-size: 10px;
+}
+
+.llm-connection .llm-catalog-error {
+  color: var(--c-err);
+}
+
+.llm-catalog-error .link-button {
+  color: inherit;
 }
 
 .llm-actions {
@@ -552,9 +615,19 @@
   }
 
   .llm-setup__intro,
+  .llm-advanced > summary,
   .llm-advanced__header,
   .llm-connection {
     flex-direction: column;
+  }
+
+  .llm-advanced > summary {
+    align-items: stretch;
+  }
+
+  .llm-advanced__toggle {
+    justify-content: center;
+    margin-left: 0;
   }
 
   .llm-progress {

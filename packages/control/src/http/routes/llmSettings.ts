@@ -276,14 +276,20 @@ export function llmSettingsRouter(deps: {
             connection,
             secret,
             route.modelId!,
-            [{ role: "user", content: body.prompt!.trim() }],
-            0,
+            {
+              messages: [{ role: "user", content: body.prompt!.trim() }],
+              temperature: 0,
+              timeoutMs: 60_000,
+            },
           );
           return {
             connectionId: route.connectionId,
             modelId: route.modelId,
             ok: true,
             text: result.text,
+            ...(result.resolvedModelId
+              ? { resolvedModelId: result.resolvedModelId }
+              : {}),
             latencyMs: Date.now() - started,
             ...(result.usage ? { usage: result.usage } : {}),
           };

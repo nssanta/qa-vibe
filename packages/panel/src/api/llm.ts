@@ -27,7 +27,9 @@ export interface LlmConnection {
     ok: boolean;
     message: string;
     modelId?: string;
+    resolvedModelId?: string;
     latencyMs?: number;
+    contractVersion?: number;
   };
 }
 
@@ -109,7 +111,13 @@ export function addManualLlmModel(
 export function probeLlmConnection(
   id: string,
   modelId: string,
-): Promise<{ ok: true; latencyMs: number }> {
+): Promise<{
+  ok: true;
+  latencyMs: number;
+  requestedModelId: string;
+  resolvedModelId?: string;
+  contractVersion: number;
+}> {
   return apiFetch(`/llm/connections/${encodeURIComponent(id)}/probe`, {
     method: "POST",
     body: JSON.stringify({ modelId }),
@@ -150,6 +158,7 @@ export function compareLlm(
       text?: string;
       error?: string;
       latencyMs: number;
+      resolvedModelId?: string;
       usage?: { inputTokens?: number; outputTokens?: number };
     }
   >;

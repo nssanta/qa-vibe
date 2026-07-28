@@ -219,6 +219,9 @@ export function LlmModelPickerModal({
                   </span>
                   <span className="llm-catalog__badges">
                     <small>{connectionNames.get(option.connectionId)}</small>
+                    {option.model.modelId === "openrouter/free" && (
+                      <em>AUTO</em>
+                    )}
                     {option.model.free === true && <em>FREE</em>}
                   </span>
                 </button>
