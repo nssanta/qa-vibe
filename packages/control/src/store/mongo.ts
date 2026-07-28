@@ -1,4 +1,11 @@
-import { MongoClient, type Collection, type Db } from "mongodb";
+import {
+  MongoClient,
+  MongoServerError,
+  type Collection,
+  type Db,
+  type Document,
+  type IndexDescriptionInfo,
+} from "mongodb";
 import type {
   AccountGroupDoc,
   ActiveProjectSettingDoc,
@@ -11,6 +18,9 @@ import type {
   CustomScenarioDoc,
   HitlPromptDoc,
   KnownIssueDoc,
+  LlmConnectionDoc,
+  LlmModelSnapshotDoc,
+  LlmPolicyDoc,
   ProjectDoc,
   RunDoc,
   RunEventLogDoc,
@@ -57,7 +67,7 @@ export class Store {
     // доки без projectId (индексируются как null) УЖЕ уникальны между собой по
     // старому индексу — миграция не упадёт на E11000. Идемпотентно: на
     // повторных стартах `env_1_role_1_email_1` уже нет — drop пропускается.
-    const vaultAccountIndexes = await this.vaultAccounts.indexes();
+    const vaultAccountIndexes = await this.indexesOrEmpty(this.vaultAccounts);
     if (vaultAccountIndexes.some((i) => i.name === "env_1_role_1_email_1")) {
       await this.vaultAccounts.dropIndex("env_1_role_1_email_1");
     }
@@ -77,7 +87,7 @@ export class Store {
     // Тот же per-проектный переход, что и у vault_accounts выше: старый
     // глобальный (env,role,email,name) → compound (…,projectId).
     // Drop-old-then-create, идемпотентно (см. комментарий у vault_accounts).
-    const vaultSessionIndexes = await this.vaultSessions.indexes();
+    const vaultSessionIndexes = await this.indexesOrEmpty(this.vaultSessions);
     if (
       vaultSessionIndexes.some((i) => i.name === "env_1_role_1_email_1_name_1")
     ) {
@@ -99,6 +109,18 @@ export class Store {
     await this.customScenarios.createIndex({ archived: 1 });
     await this.aiDiagnoses.createIndex(
       { runSeq: 1, testId: 1 },
+      { unique: true },
+    );
+    await this.llmConnections.createIndex(
+      { scope: 1, projectId: 1, name: 1 },
+      { unique: true },
+    );
+    await this.llmModels.createIndex(
+      { connectionId: 1, modelId: 1 },
+      { unique: true },
+    );
+    await this.llmPolicies.createIndex(
+      { scope: 1, projectId: 1, feature: 1, tier: 1 },
       { unique: true },
     );
     await this.schedules.createIndex({ enabled: 1 });
@@ -124,7 +146,7 @@ export class Store {
     // гарантировал старый индекс, так что миграция не упадёт на E11000.
     // Идемпотентно: на повторных стартах `name_1` уже нет (задропан прошлым
     // стартом) — проверка просто пропускает drop, createIndex — no-op.
-    const scenarioGroupIndexes = await this.scenarioGroups.indexes();
+    const scenarioGroupIndexes = await this.indexesOrEmpty(this.scenarioGroups);
     if (scenarioGroupIndexes.some((i) => i.name === "name_1")) {
       await this.scenarioGroups.dropIndex("name_1");
     }
@@ -167,8 +189,10 @@ export class Store {
     // тем же именем, но другими опциями (unique/partial) → сначала дропаем
     // старый, если он есть и не partial-unique. Идемпотентно: на последующих
     // стартах индекс уже правильный → drop пропускается, createIndex — no-op.
-    const projIndexes = await this.projects.indexes();
-    const existingDefaultIdx = projIndexes.find((i) => i.name === "isDefault_1");
+    const projIndexes = await this.indexesOrEmpty(this.projects);
+    const existingDefaultIdx = projIndexes.find(
+      (i) => i.name === "isDefault_1",
+    );
     if (existingDefaultIdx && existingDefaultIdx.unique !== true) {
       await this.projects.dropIndex("isDefault_1");
     }
@@ -177,6 +201,27 @@ export class Store {
       { unique: true, partialFilterExpression: { isDefault: true } },
     );
     log.info("mongo connected", { db: this.dbName });
+  }
+
+  /**
+   * `listIndexes` на ещё не созданной коллекции отвечает NamespaceNotFound.
+   * Для fresh DB это нормальное состояние: последующий createIndex создаст
+   * коллекцию. Другие ошибки не скрываем.
+   */
+  private async indexesOrEmpty<T extends Document>(
+    collection: Collection<T>,
+  ): Promise<IndexDescriptionInfo[]> {
+    try {
+      return await collection.listIndexes().toArray();
+    } catch (error) {
+      if (
+        error instanceof MongoServerError &&
+        (error.code === 26 || error.codeName === "NamespaceNotFound")
+      ) {
+        return [];
+      }
+      throw error;
+    }
   }
 
   async close(): Promise<void> {
@@ -213,6 +258,21 @@ export class Store {
 
   get aiDiagnoses(): Collection<AiDiagnosisDoc> {
     return this.db.collection<AiDiagnosisDoc>("ai_diagnoses");
+  }
+
+  /** Зашифрованные LLM-подключения (qa_db.llm_connections). */
+  get llmConnections(): Collection<LlmConnectionDoc> {
+    return this.db.collection<LlmConnectionDoc>("llm_connections");
+  }
+
+  /** Кэш динамически полученных моделей (qa_db.llm_models). */
+  get llmModels(): Collection<LlmModelSnapshotDoc> {
+    return this.db.collection<LlmModelSnapshotDoc>("llm_models");
+  }
+
+  /** Маршруты LLM-функций (qa_db.llm_policies). */
+  get llmPolicies(): Collection<LlmPolicyDoc> {
+    return this.db.collection<LlmPolicyDoc>("llm_policies");
   }
 
   get schedules(): Collection<ScheduleDoc> {

@@ -21,7 +21,7 @@
     "install:browsers:all": "playwright install chromium firefox webkit"
   },
   "devDependencies": {
-    "@playwright/test": "^1.49.0",
+    "@playwright/test": "1.62.0",
     "@types/node": "^24.10.1",
     "bcryptjs": "^3.0.3",
     "dotenv": "^16.4.7",

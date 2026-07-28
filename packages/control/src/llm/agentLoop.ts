@@ -27,9 +27,11 @@ import type { RunDoc } from "../store/types.js";
 // ── Публичные типы протокола ────────────────────────────────────────────────
 
 /** Имя тула, доступного модели в цикле. */
-export type AgentToolName = "web_fetch" | "inspect" | "dry_run";
+export type AgentToolName =
+  "browser_inspect" | "web_fetch" | "inspect" | "dry_run";
 
 const KNOWN_TOOLS: readonly AgentToolName[] = [
+  "browser_inspect",
   "web_fetch",
   "inspect",
   "dry_run",
@@ -37,11 +39,7 @@ const KNOWN_TOOLS: readonly AgentToolName[] = [
 
 /** Причина остановки цикла (терминальная — дальше модель не спрашивается). */
 export type AgentStopReason =
-  | "done"
-  | "max_iterations"
-  | "time_budget"
-  | "loop"
-  | "invalid_response";
+  "done" | "max_iterations" | "time_budget" | "loop" | "invalid_response";
 
 /** Входные данные сессии («на чём» и «про что» строить сценарий). */
 export interface AgentSessionInput {
@@ -51,6 +49,10 @@ export interface AgentSessionInput {
   url?: string;
   /** Использовать «pro»-модель, если сконфигурирована. */
   pro?: boolean;
+  /** Email выбранного vault QA-аккаунта; пусто — гостевой режим. */
+  accountId?: string;
+  accountRole?: "user" | "admin";
+  sessionName?: string;
   /**
    * Окружение для `dry_run`-прогонов. ДОПУЩЕНИЕ: в ТЗ не специфицировано —
    * дефолт "dev" (никогда не "prod" по умолчанию, чтобы не задеть реальные
@@ -83,6 +85,13 @@ export interface AgentRunnerLike {
     scenarios: string[];
     trigger: { type: "api"; actor?: string };
   }): Promise<RunDoc>;
+  inspectPage?(input: {
+    url?: string;
+    env: string;
+    accountId?: string;
+    accountRole?: "user" | "admin";
+    sessionName?: string;
+  }): Promise<unknown>;
 }
 
 /** Зависимости цикла (все — узкие интерфейсы, легко подменяются в тестах). */
@@ -140,12 +149,12 @@ const SELECTOR_REFERENCE = [
   "",
   "- Композер (поле ввода сообщения): placeholder «Помаракуем?» — element_visible/",
   "  click/fill лучше через text, а не селектор.",
-  "- Кнопка отправки: атрибут data-state со значениями \"send\" (готова к отправке)",
+  '- Кнопка отправки: атрибут data-state со значениями "send" (готова к отправке)',
   '  и "generating" (идёт стрим ответа) — напр. expect_attribute на [data-state]',
   "  или дождаться конкретного состояния через wait/expect_* по месту.",
   "- Сообщения чата: каждое — контейнер с атрибутом data-chat-message-id.",
   "- Кнопки действий над сообщением («Ещё», «Перегенерировать», «Ответить»,",
-  '  «$» разбивка стоимости) — по видимому тексту/тултипу, НЕ по CSS-классам.',
+  "  «$» разбивка стоимости) — по видимому тексту/тултипу, НЕ по CSS-классам.",
   "- Сайдбар: кнопки «Новый чат» и «Настройки» — по видимому тексту. Вкладки",
   "  «Чаты»/«Агенты»/«Папки» — тоже по тексту.",
   "- Переключатель модели: диалог с заголовком «Change chat agent», открывается",
@@ -165,12 +174,16 @@ function protocolReference(): string {
   return [
     "На КАЖДОМ ходу верни РОВНО ОДИН JSON-объект (без пояснений и markdown-",
     "обёрток вокруг него) — один из четырёх видов:",
-    '  1) {"thought":"план","tool":"web_fetch","args":{"url":"https://..."}}',
-    '  2) {"thought":"план","tool":"inspect","args":{"kind":"steps"|"selectors"|"catalog","q":"необязательный фильтр"}}',
-    '  3) {"thought":"план","tool":"dry_run","args":{"steps":[<шаги DSL>]}}',
-    '  4) {"thought":"итог","done":{"steps":[<шаги DSL>],"summary":"короткое резюме на русском"}}',
+    '  1) {"thought":"план","tool":"browser_inspect","args":{"url":"необязательный путь активной цели"}}',
+    '  2) {"thought":"план","tool":"web_fetch","args":{"url":"https://..."}}',
+    '  3) {"thought":"план","tool":"inspect","args":{"kind":"steps"|"selectors"|"catalog","q":"необязательный фильтр"}}',
+    '  4) {"thought":"план","tool":"dry_run","args":{"steps":[<шаги DSL>]}}',
+    '  5) {"thought":"итог","done":{"steps":[<шаги DSL>],"summary":"короткое резюме на русском"}}',
     "",
-    "tool:web_fetch — получить markdown реальной страницы по URL (твоё «зрение»).",
+    "tool:browser_inspect — открыть активную цель в реальном Playwright-браузере",
+    "  и получить очищенный DOM/ARIA-снимок, элементы, console/network ошибки.",
+    "  Это основной инструмент исследования; сессия QA применяется сервером и не раскрывается тебе.",
+    "tool:web_fetch — получить markdown публичной страницы по URL (дополнительное «зрение»).",
     "tool:inspect — локальная справка: steps (белый список шагов), selectors",
     "  (известные ориентиры DOM этого продукта), catalog (уже существующие",
     "  сценарии — не дублируй их без необходимости).",
@@ -188,7 +201,8 @@ function systemPrompt(): string {
     "Держись сдержанного, точного тона опытного дворецкого: по делу, без воды,",
     "предупреждаешь о рисках заранее.",
     "",
-    "Работаешь ОБЩО — со «страницей, которую видишь» через web_fetch/inspect,",
+    "Начинай работу с browser_inspect: это реальная страница в Playwright под",
+    "выбранной QA-сессией (или гостем). Только затем дополняй контекст web_fetch/inspect,",
     "а не с воображаемой разметкой конкретного продукта. Ничего не выдумывай:",
     "селекторы и текстовые ориентиры бери ТОЛЬКО из того, что реально увидел",
     "(web_fetch по URL) или из справки inspect — не из общих догадок.",
@@ -206,9 +220,10 @@ function systemPrompt(): string {
     "  запрещено. Единственное исключение — крайний инструмент eval_js (см.",
     "  ниже) для состояний/проверок, которые иначе не выразить.",
     "- В thought каждого хода кратко (1-2 предложения) объясняй план: что и зачем.",
-    "- Прежде чем объявить done, хотя бы один раз прогони dry_run с текущим",
-    "  черновиком шагов и убедись, что он проходит (passed:true) либо",
-    "  осознанно объясни в summary, почему сдаёшь как есть.",
+    "- Прежде чем объявить done, обязательно прогони dry_run с текущим",
+    "  черновиком шагов и получи passed:true. Иначе система не примет done.",
+    "- Если видишь OTP, CAPTCHA, оплату, удаление данных или необратимое действие,",
+    "  не обходи его: опиши в summary, что нужен человек, и не выполняй действие.",
     "",
     "Доступные шаги (type и параметры):",
     stepsReference(),
@@ -228,14 +243,19 @@ function initialUserPrompt(input: AgentSessionInput, env: string): string {
   if (input.url && input.url.trim() !== "") {
     lines.push(`Целевая страница: ${input.url.trim()}`);
     lines.push(
-      "Рекомендуется начать с tool web_fetch по этой странице — увидеть",
-      "реальный DOM/контент, прежде чем предлагать шаги и селекторы.",
+      "Рекомендуется начать с tool browser_inspect — увидеть реальный DOM/контент",
+      "в Playwright перед тем, как предлагать шаги и селекторы.",
+    );
+  }
+  if (!input.url) {
+    lines.push(
+      "Начни с tool browser_inspect: он откроет активную цель проекта в Playwright.",
     );
   }
   if (lines.length === 0) {
     lines.push(
-      "Описание и URL не заданы — начни с inspect{kind:\"catalog\"} и",
-      "inspect{kind:\"selectors\"}, чтобы понять контекст продукта, и предложи",
+      'Описание и URL не заданы — начни с inspect{kind:"catalog"} и',
+      'inspect{kind:"selectors"}, чтобы понять контекст продукта, и предложи',
       "разумный базовый сценарий (открыть чат, отправить сообщение, дождаться ответа).",
     );
   }
@@ -259,7 +279,12 @@ function extractJsonObject(text: string): unknown {
 
 /** Разобранное действие модели за один ход. */
 type ParsedAction =
-  | { kind: "tool"; tool: AgentToolName; args: Record<string, unknown>; thought?: string }
+  | {
+      kind: "tool";
+      tool: AgentToolName;
+      args: Record<string, unknown>;
+      thought?: string;
+    }
   | { kind: "done"; steps: unknown; summary: string; thought?: string };
 
 /**
@@ -280,12 +305,16 @@ function parseAgentAction(text: string): ParsedAction {
 
   if (obj.done !== undefined) {
     if (obj.done === null || typeof obj.done !== "object") {
-      throw new SyntaxError('поле "done" должно быть объектом {steps, summary}');
+      throw new SyntaxError(
+        'поле "done" должно быть объектом {steps, summary}',
+      );
     }
     const done = obj.done as Record<string, unknown>;
     const summary = typeof done.summary === "string" ? done.summary.trim() : "";
     if (summary === "") {
-      throw new SyntaxError('"done.summary" обязателен и должен быть непустой строкой');
+      throw new SyntaxError(
+        '"done.summary" обязателен и должен быть непустой строкой',
+      );
     }
     return { kind: "done", steps: done.steps, summary, thought };
   }
@@ -322,7 +351,9 @@ async function listKnownScenarios(
   } catch {
     // catalog.json недоступен (тесты/неполная сборка) — отдаём хотя бы кастомные.
   }
-  const custom = await store.customScenarios.find({ archived: false }).toArray();
+  const custom = await store.customScenarios
+    .find({ archived: false })
+    .toArray();
   for (const c of custom) out.push({ id: c.id, title: c.title });
   return out;
 }
@@ -333,7 +364,10 @@ async function runInspect(
   kind: unknown,
   q: unknown,
 ): Promise<string> {
-  const query = typeof q === "string" && q.trim() !== "" ? q.trim().toLowerCase() : undefined;
+  const query =
+    typeof q === "string" && q.trim() !== ""
+      ? q.trim().toLowerCase()
+      : undefined;
   switch (kind) {
     case "steps":
       return stepsReference();
@@ -400,7 +434,8 @@ async function runDryRun(
     await deps.store.customScenarios.insertOne({
       id: scenarioId,
       title: `ИИ-агент: черновик сценария (сессия ${sessionId})`,
-      description: "Временный сценарий для dry_run ИИ-агента сборки автотестов.",
+      description:
+        "Временный сценарий для dry_run ИИ-агента сборки автотестов.",
       steps: parsed.data,
       suites: ["custom"],
       envPolicy: { dev: "full", prod: "full" },
@@ -505,6 +540,7 @@ export async function runAgentSession(
 
   const deadline = Date.now() + timeBudgetMs;
   let lastToolKey: string | null = null;
+  let lastDryRunSignature: string | null = null;
 
   for (let iteration = 0; iteration < maxIterations; iteration++) {
     if (Date.now() >= deadline) {
@@ -512,7 +548,11 @@ export async function runAgentSession(
         stopReason: "time_budget",
         detail: `исчерпан бюджет времени сессии (${timeBudgetMs}мс)`,
       };
-      await emit(onEvent, { type: "stopped", reason: result.stopReason, detail: result.detail });
+      await emit(onEvent, {
+        type: "stopped",
+        reason: result.stopReason,
+        detail: result.detail,
+      });
       return result;
     }
 
@@ -545,7 +585,12 @@ export async function runAgentSession(
             }
             continue;
           }
-          action = { kind: "done", steps: validSteps.data, summary: parsed.summary, thought: parsed.thought };
+          action = {
+            kind: "done",
+            steps: validSteps.data,
+            summary: parsed.summary,
+            thought: parsed.thought,
+          };
         } else {
           action = parsed;
         }
@@ -563,7 +608,11 @@ export async function runAgentSession(
         stopReason: "invalid_response",
         detail: `модель не вернула валидный ответ после ретрая: ${lastError}`,
       };
-      await emit(onEvent, { type: "stopped", reason: result.stopReason, detail: result.detail });
+      await emit(onEvent, {
+        type: "stopped",
+        reason: result.stopReason,
+        detail: result.detail,
+      });
       return result;
     }
 
@@ -572,10 +621,28 @@ export async function runAgentSession(
     }
 
     if (action.kind === "done") {
+      const doneSignature = JSON.stringify(action.steps);
+      if (
+        lastDryRunSignature === null ||
+        lastDryRunSignature !== doneSignature
+      ) {
+        const reason =
+          "done отклонён: финальные steps должны точно совпадать с последним успешным dry_run";
+        await emit(onEvent, { type: "retry", reason });
+        messages.push({
+          role: "user",
+          content: `${reason}. Вызови dry_run с финальными steps и исправь ошибки.`,
+        });
+        lastToolKey = null;
+        continue;
+      }
       const steps = action.steps as Step[];
       messages.push({
         role: "assistant",
-        content: JSON.stringify({ thought: action.thought, done: { steps, summary: action.summary } }),
+        content: JSON.stringify({
+          thought: action.thought,
+          done: { steps, summary: action.summary },
+        }),
       });
       await emit(onEvent, { type: "done", steps, summary: action.summary });
       return { steps, summary: action.summary, stopReason: "done" };
@@ -588,35 +655,76 @@ export async function runAgentSession(
         stopReason: "loop",
         detail: `модель повторила идентичный вызов ${action.tool} с теми же args два раза подряд`,
       };
-      await emit(onEvent, { type: "stopped", reason: result.stopReason, detail: result.detail });
+      await emit(onEvent, {
+        type: "stopped",
+        reason: result.stopReason,
+        detail: result.detail,
+      });
       return result;
     }
     lastToolKey = toolKey;
 
-    await emit(onEvent, { type: "tool_call", tool: action.tool, args: action.args });
+    await emit(onEvent, {
+      type: "tool_call",
+      tool: action.tool,
+      args: action.args,
+    });
     messages.push({
       role: "assistant",
-      content: JSON.stringify({ thought: action.thought, tool: action.tool, args: action.args }),
+      content: JSON.stringify({
+        thought: action.thought,
+        tool: action.tool,
+        args: action.args,
+      }),
     });
 
     let toolResult: string;
     try {
-      toolResult = await executeTool(deps, sessionId, env, action.tool, action.args);
+      toolResult = await executeTool(
+        deps,
+        sessionId,
+        env,
+        input,
+        action.tool,
+        action.args,
+      );
     } catch (err) {
       toolResult = `${action.tool} упал с ошибкой: ${(err as Error).message}`;
     }
-    await emit(onEvent, { type: "tool_result", tool: action.tool, result: toolResult });
+    await emit(onEvent, {
+      type: "tool_result",
+      tool: action.tool,
+      result: toolResult,
+    });
     messages.push({
       role: "user",
       content: `Результат ${action.tool}:\n${toolResult}`,
     });
+    if (action.tool === "dry_run") {
+      try {
+        const passed = JSON.parse(toolResult).passed === true;
+        const parsedSteps = StepsSchema.safeParse(action.args.steps);
+        lastDryRunSignature =
+          passed && parsedSteps.success
+            ? JSON.stringify(parsedSteps.data)
+            : null;
+      } catch {
+        lastDryRunSignature = null;
+      }
+    } else {
+      lastDryRunSignature = null;
+    }
   }
 
   const result: AgentSessionResult = {
     stopReason: "max_iterations",
     detail: `достигнут лимит итераций (${maxIterations})`,
   };
-  await emit(onEvent, { type: "stopped", reason: result.stopReason, detail: result.detail });
+  await emit(onEvent, {
+    type: "stopped",
+    reason: result.stopReason,
+    detail: result.detail,
+  });
   return result;
 }
 
@@ -625,20 +733,39 @@ async function executeTool(
   deps: AgentLoopDeps,
   sessionId: string,
   env: string,
+  input: AgentSessionInput,
   tool: AgentToolName,
   args: Record<string, unknown>,
 ): Promise<string> {
   switch (tool) {
+    case "browser_inspect": {
+      if (!deps.runner.inspectPage)
+        return "browser_inspect недоступен на этом runner";
+      const url =
+        typeof args.url === "string" ? args.url.trim() : input.url?.trim();
+      const snapshot = await deps.runner.inspectPage({
+        ...(url ? { url } : {}),
+        env,
+        ...(input.accountId ? { accountId: input.accountId } : {}),
+        ...(input.accountRole ? { accountRole: input.accountRole } : {}),
+        ...(input.sessionName !== undefined
+          ? { sessionName: input.sessionName }
+          : {}),
+      });
+      return JSON.stringify(snapshot).slice(0, 14_000);
+    }
     case "web_fetch": {
       const url = typeof args.url === "string" ? args.url.trim() : "";
-      if (url === "") return "web_fetch: параметр url обязателен и должен быть непустой строкой";
+      if (url === "")
+        return "web_fetch: параметр url обязателен и должен быть непустой строкой";
       if (!deps.webFetch.isConfigured()) {
         return "web_fetch недоступен на этом стенде — опирайся на inspect/dry_run вместо него.";
       }
       const res = await deps.webFetch.fetchPage(url);
       if (res.error) return `web_fetch: ${res.error}`;
       const content = res.markdown ?? res.text ?? "";
-      if (content.trim() === "") return "web_fetch: страница вернула пустое содержимое";
+      if (content.trim() === "")
+        return "web_fetch: страница вернула пустое содержимое";
       return content;
     }
     case "inspect":

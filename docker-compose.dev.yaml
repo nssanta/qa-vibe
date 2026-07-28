@@ -20,6 +20,7 @@ services:
     environment:
       QA_MONGO_URI: mongodb://qa-mongo:27017
       QA_ARTIFACTS_DIR: /artifacts
+      QA_PANEL_ACCESS_MODE: proxy
       # Раннер спавнится в контейнере qa-runner через общую очередь в Mongo;
       # в текущей версии control-plane исполняет прогоны сам — поэтому e2e
       # монтируется и сюда (переезд исполнения в qa-runner — без смены протокола).

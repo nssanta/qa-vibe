@@ -80,6 +80,12 @@ const NAV_ITEMS: NavItem[] = [
     hotkey: "g s",
   },
   {
+    route: { name: "llm" },
+    label: "Настройки LLM",
+    icon: IconAgent,
+    hotkey: "g l",
+  },
+  {
     route: { name: "accounts" },
     label: "Аккаунты",
     icon: IconAccounts,
@@ -114,7 +120,7 @@ const NAV_GROUPS: { id: string; label: string; routeNames: Route["name"][] }[] =
       label: "Аналитика",
       routeNames: ["analytics", "trends"],
     },
-    { id: "automation", label: "Автоматизация", routeNames: ["schedules"] },
+    { id: "automation", label: "Автоматизация", routeNames: ["schedules", "llm"] },
     {
       id: "access",
       label: "Доступ",

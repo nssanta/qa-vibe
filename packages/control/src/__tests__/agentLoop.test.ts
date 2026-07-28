@@ -27,7 +27,9 @@ function fakeLlm(replies: string[]): LlmClient & { calls: LlmCompleteOpts[] } {
     async complete(opts: LlmCompleteOpts): Promise<string> {
       calls.push(opts);
       if (i >= replies.length) {
-        throw new Error(`fakeLlm: запрошен ответ #${i}, но их только ${replies.length}`);
+        throw new Error(
+          `fakeLlm: запрошен ответ #${i}, но их только ${replies.length}`,
+        );
       }
       return replies[i++]!;
     },
@@ -38,7 +40,11 @@ function fakeLlm(replies: string[]): LlmClient & { calls: LlmCompleteOpts[] } {
 }
 
 /** Fake web_fetch: всегда сконфигурирован, отдаёт заданный markdown. */
-function fakeWebFetch(result: WebFetchResult = { markdown: "# Chat\n<textarea placeholder=\"Помаракуем?\">" }): WebFetchClient & { calls: string[] } {
+function fakeWebFetch(
+  result: WebFetchResult = {
+    markdown: '# Chat\n<textarea placeholder="Помаракуем?">',
+  },
+): WebFetchClient & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
@@ -71,8 +77,18 @@ function makeStore(): {
  */
 function makeFakeRunner(
   runs: FakeCollection,
-  opts: { status?: RunDoc["status"]; perTest?: RunDoc["perTest"]; errorMessage?: string } = {},
-): { enqueue(input: { env: string; scenarios: string[]; trigger: { type: "api"; actor?: string } }): Promise<RunDoc> } {
+  opts: {
+    status?: RunDoc["status"];
+    perTest?: RunDoc["perTest"];
+    errorMessage?: string;
+  } = {},
+): {
+  enqueue(input: {
+    env: string;
+    scenarios: string[];
+    trigger: { type: "api"; actor?: string };
+  }): Promise<RunDoc>;
+} {
   let seq = 0;
   return {
     async enqueue(input): Promise<RunDoc> {
@@ -95,7 +111,10 @@ function makeFakeRunner(
   };
 }
 
-function collectEvents(): { events: AgentEvent[]; onEvent: (e: AgentEvent) => void } {
+function collectEvents(): {
+  events: AgentEvent[];
+  onEvent: (e: AgentEvent) => void;
+} {
   const events: AgentEvent[] = [];
   return { events, onEvent: (e) => void events.push(e) };
 }
@@ -143,7 +162,11 @@ test("runAgentSession: полный проход исполняет тулы, в
     runner,
     dryRunPollMs: 5,
   };
-  const result = await runAgentSession(deps, { description: "проверить ответ бота на 2+2" }, onEvent);
+  const result = await runAgentSession(
+    deps,
+    { description: "проверить ответ бота на 2+2" },
+    onEvent,
+  );
 
   assert.equal(result.stopReason, "done");
   assert.equal(result.steps?.length, 3);
@@ -160,20 +183,90 @@ test("runAgentSession: полный проход исполняет тулы, в
   // тулу → done.
   const types = events.map((e) => e.type);
   assert.deepEqual(types, [
-    "thought", "tool_call", "tool_result",
-    "thought", "tool_call", "tool_result",
-    "thought", "tool_call", "tool_result",
-    "thought", "done",
+    "thought",
+    "tool_call",
+    "tool_result",
+    "thought",
+    "tool_call",
+    "tool_result",
+    "thought",
+    "tool_call",
+    "tool_result",
+    "thought",
+    "done",
   ]);
-  const toolCalls = events.filter((e) => e.type === "tool_call") as Extract<AgentEvent, { type: "tool_call" }>[];
-  assert.deepEqual(toolCalls.map((e) => e.tool), ["web_fetch", "inspect", "dry_run"]);
-  const doneEvent = events.find((e) => e.type === "done") as Extract<AgentEvent, { type: "done" }>;
+  const toolCalls = events.filter((e) => e.type === "tool_call") as Extract<
+    AgentEvent,
+    { type: "tool_call" }
+  >[];
+  assert.deepEqual(
+    toolCalls.map((e) => e.tool),
+    ["web_fetch", "inspect", "dry_run"],
+  );
+  const doneEvent = events.find((e) => e.type === "done") as Extract<
+    AgentEvent,
+    { type: "done" }
+  >;
   assert.equal(doneEvent.steps.length, 3);
+});
+
+test("runAgentSession: browser_inspect получает выбранную QA-сессию и только после dry_run принимает done", async () => {
+  const { store, runs } = makeStore();
+  const seen: unknown[] = [];
+  const llm = fakeLlm([
+    JSON.stringify({
+      tool: "browser_inspect",
+      args: { url: "https://target.example/chat" },
+    }),
+    JSON.stringify({ tool: "dry_run", args: { steps: VALID_STEPS } }),
+    JSON.stringify({
+      done: { steps: VALID_STEPS, summary: "проверено браузером" },
+    }),
+  ]);
+  const runner = {
+    ...makeFakeRunner(runs),
+    async inspectPage(input: unknown): Promise<unknown> {
+      seen.push(input);
+      return {
+        url: "https://target.example/chat",
+        title: "Chat",
+        elements: [],
+      };
+    },
+  };
+  const { onEvent } = collectEvents();
+  const result = await runAgentSession(
+    {
+      llm,
+      webFetch: fakeWebFetch(),
+      store,
+      catalogPath: "/nonexistent/catalog.json",
+      runner,
+      dryRunPollMs: 5,
+    },
+    {
+      description: "проверить чат",
+      env: "dev",
+      accountId: "qa@example.test",
+      accountRole: "user",
+    },
+    onEvent,
+  );
+
+  assert.equal(result.stopReason, "done");
+  assert.deepEqual(seen, [
+    {
+      url: "https://target.example/chat",
+      env: "dev",
+      accountId: "qa@example.test",
+      accountRole: "user",
+    },
+  ]);
 });
 
 // ── (b) dry_run с невалидными шагами → zod-ошибка модели, прогон НЕ стартует ─
 
-test("runAgentSession: dry_run с невалидными шагами возвращает zod-ошибку и НЕ запускает прогон", async () => {
+test("runAgentSession: невалидный dry_run не стартует; исправленный запускается один раз", async () => {
   const { store, customScenarios, runs } = makeStore();
   const webFetch = fakeWebFetch();
   const llm = fakeLlm([
@@ -182,8 +275,10 @@ test("runAgentSession: dry_run с невалидными шагами возвр
       args: { steps: [{ type: "not_a_real_step" }] },
     }),
     JSON.stringify({
-      done: { steps: VALID_STEPS, summary: "ок, поправил" },
+      tool: "dry_run",
+      args: { steps: VALID_STEPS },
     }),
+    JSON.stringify({ done: { steps: VALID_STEPS, summary: "ок, поправил" } }),
   ]);
   const runner = makeFakeRunner(runs);
   const { events, onEvent } = collectEvents();
@@ -195,19 +290,57 @@ test("runAgentSession: dry_run с невалидными шагами возвр
     catalogPath: "/nonexistent/catalog.json",
     runner,
   };
-  const result = await runAgentSession(deps, { description: "что-нибудь" }, onEvent);
+  const result = await runAgentSession(
+    deps,
+    { description: "что-нибудь" },
+    onEvent,
+  );
 
-  // Ни сценарий, ни прогон не созданы — невалидные шаги отклонены ДО записи.
-  assert.equal(customScenarios.docs.length, 0);
-  assert.equal(runs.docs.length, 0);
-  assert.equal(result.stopReason, "done"); // модель поправилась и завершила сессию
+  // Невалидная первая попытка отклонена ДО записи; единственные документы
+  // относятся к следующему исправленному dry_run.
+  assert.equal(customScenarios.docs.length, 1);
+  assert.equal(runs.docs.length, 1);
+  assert.equal(result.stopReason, "done");
 
-  const toolResult = events.find((e) => e.type === "tool_result") as Extract<
-    AgentEvent,
-    { type: "tool_result" }
-  >;
+  const toolResult = events.find(
+    (event) =>
+      event.type === "tool_result" && event.result.includes("невалидны"),
+  ) as Extract<AgentEvent, { type: "tool_result" }>;
   assert.match(toolResult.result, /невалидны/);
   assert.match(toolResult.result, /НЕ запущен/);
+});
+
+test("runAgentSession: done с изменёнными steps требует новый успешный dry_run", async () => {
+  const { store, runs } = makeStore();
+  const changedSteps = VALID_STEPS.slice(0, 2);
+  const llm = fakeLlm([
+    JSON.stringify({ tool: "dry_run", args: { steps: VALID_STEPS } }),
+    JSON.stringify({ done: { steps: changedSteps, summary: "слишком рано" } }),
+    JSON.stringify({ tool: "dry_run", args: { steps: changedSteps } }),
+    JSON.stringify({ done: { steps: changedSteps, summary: "проверено" } }),
+  ]);
+  const { events, onEvent } = collectEvents();
+  const result = await runAgentSession(
+    {
+      llm,
+      webFetch: fakeWebFetch(),
+      store,
+      catalogPath: "/nonexistent/catalog.json",
+      runner: makeFakeRunner(runs),
+      dryRunPollMs: 5,
+    },
+    { description: "проверить совпадение шагов" },
+    onEvent,
+  );
+
+  assert.equal(result.stopReason, "done");
+  assert.deepEqual(result.steps, changedSteps);
+  assert.ok(
+    events.some(
+      (event) =>
+        event.type === "retry" && event.reason.includes("точно совпадать"),
+    ),
+  );
 });
 
 // ── (c) Анти-зацикливание: идентичный tool+args 2 раза подряд → stopReason "loop" ─
@@ -227,7 +360,11 @@ test("runAgentSession: повтор идентичного tool+args подря�
     catalogPath: "/nonexistent/catalog.json",
     runner,
   };
-  const result = await runAgentSession(deps, { description: "что-нибудь" }, onEvent);
+  const result = await runAgentSession(
+    deps,
+    { description: "что-нибудь" },
+    onEvent,
+  );
 
   assert.equal(result.stopReason, "loop");
   // Ровно 2 обращения к LLM — цикл остановился, не дав третьего хода.
@@ -259,7 +396,11 @@ test("runAgentSession: достижение лимита итераций → st
     runner,
     maxIterations: 2,
   };
-  const result = await runAgentSession(deps, { description: "что-нибудь" }, onEvent);
+  const result = await runAgentSession(
+    deps,
+    { description: "что-нибудь" },
+    onEvent,
+  );
 
   assert.equal(result.stopReason, "max_iterations");
   assert.equal(llm.calls.length, 2);
@@ -277,6 +418,7 @@ test("runAgentSession: невалидный JSON на ходу → один ре
   const webFetch = fakeWebFetch();
   const llm = fakeLlm([
     "это не JSON вообще",
+    JSON.stringify({ tool: "dry_run", args: { steps: VALID_STEPS } }),
     JSON.stringify({ done: { steps: VALID_STEPS, summary: "восстановились" } }),
   ]);
   const runner = makeFakeRunner(runs);
@@ -289,10 +431,14 @@ test("runAgentSession: невалидный JSON на ходу → один ре
     catalogPath: "/nonexistent/catalog.json",
     runner,
   };
-  const result = await runAgentSession(deps, { description: "что-нибудь" }, onEvent);
+  const result = await runAgentSession(
+    deps,
+    { description: "что-нибудь" },
+    onEvent,
+  );
 
   assert.equal(result.stopReason, "done");
-  assert.equal(llm.calls.length, 2);
+  assert.equal(llm.calls.length, 3);
   assert.ok(events.some((e) => e.type === "retry"));
 });
 
@@ -310,7 +456,11 @@ test("runAgentSession: невалидный JSON дважды подряд → s
     catalogPath: "/nonexistent/catalog.json",
     runner,
   };
-  const result = await runAgentSession(deps, { description: "что-нибудь" }, onEvent);
+  const result = await runAgentSession(
+    deps,
+    { description: "что-нибудь" },
+    onEvent,
+  );
 
   assert.equal(result.stopReason, "invalid_response");
   assert.equal(llm.calls.length, 2);
@@ -326,7 +476,10 @@ test("runAgentSession: web_fetch не сконфигурирован → тек�
   };
   const llm = fakeLlm([
     JSON.stringify({ tool: "web_fetch", args: { url: "https://x" } }),
-    JSON.stringify({ done: { steps: VALID_STEPS, summary: "ладно, без web_fetch" } }),
+    JSON.stringify({ tool: "dry_run", args: { steps: VALID_STEPS } }),
+    JSON.stringify({
+      done: { steps: VALID_STEPS, summary: "ладно, без web_fetch" },
+    }),
   ]);
   const runner = makeFakeRunner(runs);
   const { events, onEvent } = collectEvents();
@@ -338,7 +491,11 @@ test("runAgentSession: web_fetch не сконфигурирован → тек�
     catalogPath: "/nonexistent/catalog.json",
     runner,
   };
-  const result = await runAgentSession(deps, { description: "что-нибудь" }, onEvent);
+  const result = await runAgentSession(
+    deps,
+    { description: "что-нибудь" },
+    onEvent,
+  );
 
   assert.equal(result.stopReason, "done");
   const toolResult = events.find((e) => e.type === "tool_result") as Extract<

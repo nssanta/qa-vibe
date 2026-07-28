@@ -21,14 +21,18 @@ import { FakeCollection } from "./fakeMongo.js";
 
 const VALID_STEPS = [{ type: "open_page", path: "/chat" }];
 
-/** Fake LLM: сразу отдаёт done с валидными шагами (первый же ход). */
+/** Fake LLM: dry-run валидных шагов, затем done (контракт браузерного агента). */
 function fakeLlmDoneImmediately(): LlmClient & { calls: LlmCompleteOpts[] } {
   const calls: LlmCompleteOpts[] = [];
+  let call = 0;
   return {
     calls,
     async complete(opts: LlmCompleteOpts): Promise<string> {
       calls.push(opts);
-      return JSON.stringify({ done: { steps: VALID_STEPS, summary: "готово" } });
+      call += 1;
+      return JSON.stringify(call === 1
+        ? { tool: "dry_run", args: { steps: VALID_STEPS } }
+        : { done: { steps: VALID_STEPS, summary: "готово" } });
     },
     modelName: () => "fake-model",
   };
@@ -38,6 +42,7 @@ function fakeLlmDoneImmediately(): LlmClient & { calls: LlmCompleteOpts[] } {
 function fakeLlmMultiStep(): LlmClient {
   const replies = [
     JSON.stringify({ thought: "смотрю каталог шагов", tool: "inspect", args: { kind: "steps" } }),
+    JSON.stringify({ tool: "dry_run", args: { steps: VALID_STEPS } }),
     JSON.stringify({ done: { steps: VALID_STEPS, summary: "готово" } }),
   ];
   let i = 0;

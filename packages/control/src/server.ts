@@ -7,6 +7,8 @@ import { Runner } from "./runner/runner.js";
 import { HitlBroker } from "./hitl/broker.js";
 import { Vault } from "./vault/vault.js";
 import { HttpLlmClient } from "./llm/client.js";
+import { LlmSettingsStore } from "./llm/settings.js";
+import { RoutedLlmClient } from "./llm/routedClient.js";
 import { runAutoDiagnose } from "./llm/autoDiagnose.js";
 import { HttpWebFetchClient } from "./llm/webFetch.js";
 import { LiveHub } from "./live/hub.js";
@@ -45,6 +47,11 @@ async function main(): Promise<void> {
   // к моменту listen() дефолтный проект уже гарантированно ровно один
   // (доп. страховка на уровне БД — partial-unique индекс, см. mongo.ts).
   const defaultProject = await ensureDefaultProject(store);
+  const llmSettings = new LlmSettingsStore(
+    store,
+    config.vaultKey,
+    config.llmCustomHostAllowlist,
+  );
   // Сид builtin-профилей браузера (задача #31) — идемпотентно, стамповано
   // ДЕФОЛТНЫМ проектом (см. store/browserProfiles.ts). Тот же порядок, что и
   // выше: ДО приёма запросов, чтобы панель сразу видела стартовый набор.
@@ -59,13 +66,11 @@ async function main(): Promise<void> {
 
   // LLM-клиент для ai/* ручек — только если сконфигурирован (иначе фичи 503).
   // Объявлен ДО onRunFinished/Runner: колбэк ссылается на `llm` замыканием.
-  const llm = HttpLlmClient.isConfigured(config.llm)
-    ? new HttpLlmClient(config.llm)
-    : undefined;
-  if (llm) {
+  const llm = new RoutedLlmClient(llmSettings, config.llm);
+  if (HttpLlmClient.isConfigured(config.llm)) {
     log.info("llm configured", { model: config.llm.model });
   } else {
-    log.info("llm not configured — ai/* ручки вернут 503");
+    log.info("legacy llm not configured — ждём маршрут из Настроек LLM");
   }
 
   // Колбэк раннера на завершение прогона (контракт `opts.onRunFinished`):
@@ -79,12 +84,14 @@ async function main(): Promise<void> {
       }),
     );
     if (config.autoDiagnose) {
-      void runAutoDiagnose({ store, ...(llm ? { llm } : {}) }, run).catch(
-        (err) =>
-          log.warn("auto-diagnose failed", {
-            seq: run.seq,
-            err: String(err),
-          }),
+      void runAutoDiagnose(
+        { store, llm: llm.forFeature("diagnose") },
+        run,
+      ).catch((err) =>
+        log.warn("auto-diagnose failed", {
+          seq: run.seq,
+          err: String(err),
+        }),
       );
     }
   };
@@ -119,9 +126,13 @@ async function main(): Promise<void> {
   // (агент тогда опирается на inspect/dry_run, см. llm/agentLoop.ts).
   const webFetch = new HttpWebFetchClient(config.webFetch);
   if (webFetch.isConfigured()) {
-    log.info("ai agent web_fetch configured", { baseUrl: config.webFetch.baseUrl });
+    log.info("ai agent web_fetch configured", {
+      baseUrl: config.webFetch.baseUrl,
+    });
   } else {
-    log.info("ai agent web_fetch not configured — tool web_fetch будет недоступен");
+    log.info(
+      "ai agent web_fetch not configured — tool web_fetch будет недоступен",
+    );
   }
 
   const app = createApp({
@@ -135,7 +146,8 @@ async function main(): Promise<void> {
     scheduleManager,
     webFetch,
     agentDryRunTimeoutMs: config.agentDryRunTimeoutMs,
-    ...(llm ? { llm } : {}),
+    llm,
+    llmSettings,
   });
   const server = app.listen(config.port, () => {
     log.info("qa-control listening", { port: config.port });

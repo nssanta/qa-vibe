@@ -1,3 +1,5 @@
+/// <reference lib="dom" />
+
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { readFileSync, readdirSync } from "node:fs";
@@ -23,6 +25,7 @@ import {
 } from "./leases.js";
 import { materializeSession } from "./sessionMaterialize.js";
 import { activeProjectStamp } from "../store/projects.js";
+import { getActiveProjectAndTarget } from "../store/projects.js";
 import { findBrowserProfileByName } from "../store/browserProfiles.js";
 import { browserProfileToState, mergeBrowserState } from "./browserProfile.js";
 import { log } from "../log.js";
@@ -37,6 +40,23 @@ interface ActiveRun {
   stopping: boolean;
   /** Ключ лока аккаунта прогона (null — гость, лока нет). */
   lockKey: string | null;
+}
+
+/** Очищенный браузерный снимок для агента: без cookie, значений полей и HTML. */
+export interface BrowserInspection {
+  url: string;
+  title: string;
+  text: string;
+  elements: Array<{
+    tag: string;
+    role?: string;
+    name: string;
+    type?: string;
+    placeholder?: string;
+  }>;
+  consoleErrors: string[];
+  networkFailures: string[];
+  authenticated: boolean;
 }
 
 /**
@@ -309,6 +329,139 @@ export class Runner {
       live: doc.live === true,
     });
     return doc;
+  }
+
+  /**
+   * Read-only Playwright inspection for the AI agent. URL is constrained to the
+   * active target origin; storage state is materialized locally and never leaves
+   * this process or the resulting text snapshot.
+   */
+  async inspectPage(input: {
+    url?: string;
+    env: string;
+    accountId?: string;
+    accountRole?: VaultRole;
+    sessionName?: string;
+  }): Promise<BrowserInspection> {
+    const { project, target } = await getActiveProjectAndTarget(this.store);
+    if (!target)
+      throw new Error(
+        "browser_inspect: у активного проекта нет целевой страницы",
+      );
+    const targetUrl = new URL(target.webUrl);
+    const requested = new URL(
+      input.url?.trim() || target.webUrl,
+      target.webUrl,
+    );
+    if (
+      requested.origin !== targetUrl.origin ||
+      !["http:", "https:"].includes(requested.protocol)
+    ) {
+      throw new Error(
+        "browser_inspect: разрешён только URL активной цели проекта",
+      );
+    }
+    const state = await this.resolveSessionState({
+      seq: 0,
+      suite: "agent-inspect",
+      env: input.env,
+      platforms: "",
+      trigger: { type: "api", actor: "ai-agent" },
+      status: "running",
+      createdAt: new Date(),
+      ...(input.accountId ? { accountId: input.accountId } : {}),
+      ...(input.accountRole ? { accountRole: input.accountRole } : {}),
+      ...(input.sessionName !== undefined
+        ? { sessionName: input.sessionName }
+        : {}),
+      projectId: String(project._id),
+    });
+    const consoleErrors: string[] = [];
+    const networkFailures: string[] = [];
+    const { chromium } = await import("playwright");
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const context = await browser.newContext({
+        storageState: state.customStoragePath,
+      });
+      try {
+        const page = await context.newPage();
+        page.on("console", (message) => {
+          if (message.type() === "error")
+            consoleErrors.push(message.text().slice(0, 500));
+        });
+        page.on("requestfailed", (request) =>
+          networkFailures.push(
+            `${request.method()} ${request.url()} ${request.failure()?.errorText ?? "failed"}`.slice(
+              0,
+              700,
+            ),
+          ),
+        );
+        await page.goto(requested.toString(), {
+          waitUntil: "domcontentloaded",
+          timeout: 30_000,
+        });
+        await page.waitForTimeout(500);
+        const snapshot = await page.evaluate(() => {
+          const visible = (element: Element): boolean => {
+            const style = window.getComputedStyle(element);
+            const rect = (element as HTMLElement).getBoundingClientRect();
+            return (
+              style.visibility !== "hidden" &&
+              style.display !== "none" &&
+              rect.width > 0 &&
+              rect.height > 0
+            );
+          };
+          const clean = (
+            value: string | null | undefined,
+            max: number,
+          ): string => (value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+          const elements = Array.from(
+            document.querySelectorAll(
+              "button,a,input,textarea,select,[role='button'],[role='link'],[role='textbox'],[role='checkbox'],[role='tab']",
+            ),
+          )
+            .filter(visible)
+            .slice(0, 160)
+            .map((element) => {
+              const input = element as HTMLInputElement;
+              return {
+                tag: element.tagName.toLowerCase(),
+                role: clean(element.getAttribute("role"), 40) || undefined,
+                name: clean(
+                  element.getAttribute("aria-label") ||
+                    element.getAttribute("title") ||
+                    element.textContent,
+                  180,
+                ),
+                type:
+                  element instanceof HTMLInputElement ? input.type : undefined,
+                placeholder:
+                  clean(element.getAttribute("placeholder"), 120) || undefined,
+              };
+            });
+          return {
+            title: clean(document.title, 300),
+            text: clean(document.body?.innerText, 8000),
+            elements,
+          };
+        });
+        return {
+          url: page.url(),
+          ...snapshot,
+          consoleErrors: consoleErrors.slice(0, 20),
+          networkFailures: networkFailures.slice(0, 20),
+          authenticated: state.authed,
+        };
+      } finally {
+        await context.close().catch(() => {});
+      }
+    } finally {
+      await browser.close().catch(() => {});
+      await state.cleanup?.().catch(() => {});
+    }
   }
 
   /**

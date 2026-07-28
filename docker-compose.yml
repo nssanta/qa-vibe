@@ -30,7 +30,7 @@ services:
     restart: unless-stopped
     # Панель и API — на 8091 (тот же порт, что в README и локальном запуске).
     ports:
-      - "8091:8091"
+      - "127.0.0.1:8091:8091"
     # Секреты/ключи из архива. Если файла нет — создайте из packages/e2e/.env.example.
     env_file:
       - packages/e2e/.env
@@ -43,6 +43,9 @@ services:
       QA_E2E_DIR: /app/packages/e2e
       QA_PANEL_DIR: /app/packages/panel/dist
       QA_ARTIFACTS_DIR: /app/artifacts
+      QA_PANEL_ACCESS_MODE: local
+      # Локальная панель не получает service-token в браузер; граница — loopback.
+      INTERNAL_SECRET: ""
     # Chromium без увеличенного /dev/shm падает на тяжёлых страницах.
     shm_size: "2g"
     depends_on:

@@ -59,6 +59,8 @@ import { scenarioTemplatesRouter } from "./routes/scenarioTemplates.js";
 import { aiAgentRouter } from "./routes/aiAgent.js";
 import { projectsRouter } from "./routes/projects.js";
 import type { ScheduleManager } from "../schedules/manager.js";
+import type { LlmSettingsStore } from "../llm/settings.js";
+import { llmSettingsRouter } from "./routes/llmSettings.js";
 
 /** Допустимые виды HITL-запросов (валидация тела POST /hitl). */
 const HITL_KINDS: readonly HitlKind[] = [
@@ -71,6 +73,17 @@ const HITL_KINDS: readonly HitlKind[] = [
 
 /** Допустимые роли аккаунтов (валидация тела PUT /vault/accounts). */
 const VAULT_ROLES: readonly VaultRole[] = ["user", "admin"];
+
+type FeatureAwareLlmClient = LlmClient & {
+  forFeature?: (feature: "draft" | "agent" | "diagnose") => LlmClient;
+};
+
+function llmForFeature(
+  llm: LlmClient | undefined,
+  feature: "draft" | "agent" | "diagnose",
+): LlmClient | undefined {
+  return (llm as FeatureAwareLlmClient | undefined)?.forFeature?.(feature) ?? llm;
+}
 
 /** Пауза (для внутреннего цикла лонг-полла). */
 function sleep(ms: number): Promise<void> {
@@ -178,6 +191,8 @@ export function apiRouter(deps: {
   live: LiveHub;
   /** LLM-клиент для ai/* ручек (undefined = LLM-фичи выключены → 503). */
   llm?: LlmClient;
+  /** Центральное хранилище подключений/моделей для «Настроек LLM». */
+  llmSettings?: LlmSettingsStore;
   /** «Зрение» ИИ-агента сборки сценариев (web-search-engine); undefined = тул web_fetch недоступен. */
   webFetch?: WebFetchClient;
   /** Таймаут поллинга dry_run-прогона ИИ-агента, мс (см. config.ts). */
@@ -189,6 +204,7 @@ export function apiRouter(deps: {
 }): Router {
   const r = Router();
   r.use(json({ limit: "2mb" }));
+  if (deps.llmSettings) r.use(llmSettingsRouter({ settings: deps.llmSettings }));
 
   // ── Каталог ────────────────────────────────────────────────────────────────
   r.get("/catalog", async (_req, res) => {
@@ -1304,7 +1320,8 @@ export function apiRouter(deps: {
   });
 
   r.post("/ai/draft", async (req, res) => {
-    if (!deps.llm) {
+    const draftLlm = llmForFeature(deps.llm, "draft");
+    if (!draftLlm) {
       res.status(503).json({ error: "LLM не сконфигурирован" });
       return;
     }
@@ -1338,7 +1355,7 @@ export function apiRouter(deps: {
       }
       try {
         const result = await editScenario(
-          deps.llm,
+          draftLlm,
           parsedSteps.data,
           instruction.trim(),
           { pro: pro === true },
@@ -1360,7 +1377,7 @@ export function apiRouter(deps: {
       return;
     }
     try {
-      const result = await draftScenario(deps.llm, description.trim(), {
+      const result = await draftScenario(draftLlm, description.trim(), {
         pro: pro === true,
       });
       res.json(result);
@@ -1400,7 +1417,8 @@ export function apiRouter(deps: {
   // кэша (наполненного авто-триггером на failed-прогонах, см. llm/autoDiagnose.ts) —
   // эта ручка нужна для незакэшированных случаев и для ?force (пересчёт).
   r.post("/ai/diagnose", async (req, res) => {
-    if (!deps.llm) {
+    const diagnoseLlm = llmForFeature(deps.llm, "diagnose");
+    if (!diagnoseLlm) {
       res.status(503).json({ error: "LLM не сконфигурирован" });
       return;
     }
@@ -1435,12 +1453,12 @@ export function apiRouter(deps: {
     }
     try {
       const ctx = await buildDiagnoseContext(deps.store, run, target);
-      const result = await diagnoseTest(deps.llm, ctx, { pro: pro === true });
+      const result = await diagnoseTest(diagnoseLlm, ctx, { pro: pro === true });
       const doc: AiDiagnosisDoc = {
         runSeq,
         testId,
         diagnosis: result.summary,
-        model: deps.llm.modelName(pro === true),
+        model: diagnoseLlm.modelName(pro === true),
         createdAt: new Date(),
         cause: result.cause,
         failedStep: result.failedStep,
@@ -1519,7 +1537,7 @@ export function apiRouter(deps: {
       catalogPath: deps.catalogPath,
       runner: deps.runner,
       webFetch: deps.webFetch ?? UNCONFIGURED_WEB_FETCH,
-      ...(deps.llm ? { llm: deps.llm } : {}),
+      ...(deps.llm ? { llm: llmForFeature(deps.llm, "agent")! } : {}),
       ...(deps.agentDryRunTimeoutMs
         ? { dryRunTimeoutMs: deps.agentDryRunTimeoutMs }
         : {}),

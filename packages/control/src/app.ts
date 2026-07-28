@@ -9,6 +9,7 @@ import type { LlmClient } from "./llm/client.js";
 import type { WebFetchClient } from "./llm/webFetch.js";
 import type { LiveHub } from "./live/hub.js";
 import type { ScheduleManager } from "./schedules/manager.js";
+import type { LlmSettingsStore } from "./llm/settings.js";
 import { apiRouter } from "./http/api.js";
 import { internalAuth } from "./http/internalAuth.js";
 
@@ -27,6 +28,7 @@ export function createApp(deps: {
   live: LiveHub;
   /** LLM-клиент для ai/* ручек (undefined = LLM-фичи выключены). */
   llm?: LlmClient;
+  llmSettings?: LlmSettingsStore;
   /** «Зрение» ИИ-агента сборки сценариев; undefined = тул web_fetch недоступен. */
   webFetch?: WebFetchClient;
   /** Таймаут поллинга dry_run-прогона ИИ-агента, мс. */
@@ -49,10 +51,13 @@ export function createApp(deps: {
     express.static(resolve(deps.config.artifactsDir)),
   );
 
-  // REST API — под внутренним секретом (панель/бот/тесты ходят с ним через прокси).
+  // Локальная панель защищена loopback-публикацией и не получает секрет в JS.
+  // В proxy-режиме gateway server-side добавляет X-Internal-Secret.
+  const apiSecret =
+    deps.config.panelAccessMode === "proxy" ? deps.config.internalSecret : "";
   app.use(
     "/api/v1/qa",
-    internalAuth(deps.config.internalSecret),
+    internalAuth(apiSecret),
     apiRouter({
       store: deps.store,
       runner: deps.runner,
@@ -61,6 +66,7 @@ export function createApp(deps: {
       vault: deps.vault,
       live: deps.live,
       ...(deps.llm ? { llm: deps.llm } : {}),
+      ...(deps.llmSettings ? { llmSettings: deps.llmSettings } : {}),
       ...(deps.webFetch ? { webFetch: deps.webFetch } : {}),
       ...(deps.agentDryRunTimeoutMs
         ? { agentDryRunTimeoutMs: deps.agentDryRunTimeoutMs }

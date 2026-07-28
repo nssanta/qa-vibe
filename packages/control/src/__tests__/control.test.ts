@@ -23,6 +23,27 @@ test("loadConfig: env-переопределения", () => {
   assert.equal(cfg.dailyCron, "0 6 * * *");
 });
 
+test("loadConfig: local/proxy доступ панели fail-fast и custom allowlist", () => {
+  assert.throws(
+    () => loadConfig({ INTERNAL_SECRET: "не-должен-попасть-в-браузер" }),
+    /local требует пустой INTERNAL_SECRET/,
+  );
+  assert.throws(
+    () => loadConfig({ QA_PANEL_ACCESS_MODE: "proxy" }),
+    /proxy требует непустой INTERNAL_SECRET/,
+  );
+  const cfg = loadConfig({
+    QA_PANEL_ACCESS_MODE: "proxy",
+    INTERNAL_SECRET: "server-only",
+    QA_LLM_CUSTOM_HOST_ALLOWLIST: " LLM.EXAMPLE.COM,api.example.org ",
+  });
+  assert.equal(cfg.panelAccessMode, "proxy");
+  assert.deepEqual(cfg.llmCustomHostAllowlist, [
+    "llm.example.com",
+    "api.example.org",
+  ]);
+});
+
 test("suiteArgs: маппинг суит на аргументы Playwright", () => {
   assert.deepEqual(suiteArgs("all"), []);
   assert.deepEqual(suiteArgs("web-auth"), ["--project", "web-auth"]);

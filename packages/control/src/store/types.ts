@@ -577,6 +577,66 @@ export interface AiDiagnosisDoc {
   likelyKnownIssue?: boolean;
 }
 
+// ── LLM-подключения и маршруты ──────────────────────────────────────────────
+
+/** Область LLM-настройки: общая для платформы или активного QA-проекта. */
+export type LlmScope = "platform" | "project";
+
+/** Режим вызова: обычный или усиленный (обратная совместимость с `pro:true`). */
+export type LlmTier = "standard" | "advanced";
+
+/** Существующие LLM-функции control-plane; default — общая настройка. */
+export type LlmFeature = "default" | "draft" | "agent" | "diagnose";
+
+/** Зашифрованное подключение к провайдеру или агрегатору. */
+export interface LlmConnectionDoc {
+  _id?: ObjectId;
+  scope: LlmScope;
+  /** Обязателен только при scope=project. */
+  projectId?: string;
+  providerId: string;
+  name: string;
+  /** Базовый URL preset либо явно разрешённого custom-подключения. */
+  baseUrl: string;
+  /** API-ключ, зашифрованный AES-256-GCM. Никогда не отдаётся HTTP API. */
+  secretEnc: string;
+  enabled: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+  lastCheckedAt?: Date;
+  lastCheck?: { ok: boolean; message: string; modelId?: string; latencyMs?: number };
+}
+
+/** Снимок каталога моделей одного подключения. */
+export interface LlmModelSnapshotDoc {
+  _id?: ObjectId;
+  connectionId: string;
+  modelId: string;
+  name: string;
+  capabilities?: string[];
+  /** true только если это достоверно сообщил upstream. */
+  free?: boolean;
+  source: "upstream" | "manual";
+  refreshedAt: Date;
+}
+
+/** Один явный маршрут (основной либо fallback) для LLM-функции. */
+export interface LlmRouteRef {
+  connectionId: string;
+  modelId: string;
+}
+
+/** Политика выбора модели. routes[0] — основной, остальные — явные fallback. */
+export interface LlmPolicyDoc {
+  _id?: ObjectId;
+  scope: LlmScope;
+  projectId?: string;
+  feature: LlmFeature;
+  tier: LlmTier;
+  routes: LlmRouteRef[];
+  updatedAt: Date;
+}
+
 // ── Расписания и вебхуки ───────────────────────────────────────────────────────
 
 /**
@@ -794,6 +854,10 @@ export interface AiAgentSessionDoc {
   /** Окружение, в котором агент гоняет dry_run-прогоны. */
   env: string;
   pro: boolean;
+  /** Выбранный QA-аккаунт агента; секреты/cookie в документ не попадают. */
+  accountId?: string;
+  accountRole?: VaultRole;
+  sessionName?: string;
   createdAt: Date;
   updatedAt: Date;
   finishedAt?: Date;

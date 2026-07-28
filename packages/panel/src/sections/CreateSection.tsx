@@ -5,9 +5,11 @@ import {
   aiEditDraft,
   createCustomScenario,
   createRun,
+  getAiAgent,
   getCustomScenario,
   getStepTemplates,
   parseAccountKeyForRun,
+  startAiAgent,
   updateCustomScenario,
 } from "../api";
 import { moveScenario } from "../api/catalogGroups";
@@ -17,7 +19,7 @@ import { InfoTip } from "../components/InfoTip";
 import { SkeletonRows } from "../components/Skeleton";
 import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
-import { takeCatalogCreateFolderIntent, useFetch, useSelectedAccount, type Route } from "../hooks";
+import { takeCatalogCreateFolderIntent, useFetch, useSelectedAccount, useSelectedEnv, type Route } from "../hooks";
 import "../styles/browser-state.css";
 import "../styles/create-extra.css";
 import {
@@ -451,6 +453,7 @@ export function CreateSection({
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
   const [drafting, setDrafting] = useState(false);
+  const [agenting, setAgenting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   // Текущая фаза «мышления» ИИ для DraftProgress (см. эффект ниже).
   const [draftPhase, setDraftPhase] = useState(0);
@@ -490,6 +493,7 @@ export function CreateSection({
   // Аккаунт для dry-run проверки (без входа бот быстро упирается в гостевой
   // лимит сообщений) — глобальный выбор, тот же, что на Дашборде/в Каталоге.
   const [account] = useSelectedAccount();
+  const [selectedEnv] = useSelectedEnv();
 
   // ── Режим правки: подгрузка существующего сценария ──────────────────────────
   const [editLoading, setEditLoading] = useState(editId !== undefined);
@@ -553,6 +557,42 @@ export function CreateSection({
       }
     } finally {
       setDrafting(false);
+    }
+  };
+
+  /** Агент видит реальную страницу Playwright и обязан завершить dry-run. */
+  const runBrowserAgent = async (): Promise<void> => {
+    const text = description.trim();
+    if (text === "") return;
+    setAgenting(true);
+    setDraftError(null);
+    try {
+      const selected = parseAccountKeyForRun(account);
+      const started = await startAiAgent({
+        description: text,
+        env: selected?.env ?? selectedEnv,
+        ...(selected ? { accountId: selected.accountId, accountRole: selected.role as "user" | "admin" } : {}),
+      });
+      const deadline = Date.now() + 5 * 60_000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const current = await getAiAgent(started.sessionId);
+        if (current.session.status === "running") continue;
+        if (current.session.status !== "done" || !current.session.steps) {
+          throw new Error(current.session.detail ?? current.session.errorMessage ?? "агент не смог подтвердить сценарий dry-run-ом");
+        }
+        setSteps(current.session.steps.map((step) => ({ ...step })));
+        setWarnings(current.session.summary ? [current.session.summary] : []);
+        setExpanded(new Set());
+        setStage(2);
+        pushSuccessToast("Браузерный агент проверил черновик dry-run-ом");
+        return;
+      }
+      throw new Error("превышен лимит ожидания браузерного агента");
+    } catch (err) {
+      setDraftError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAgenting(false);
     }
   };
 
@@ -909,11 +949,11 @@ export function CreateSection({
                   />
                 </label>
 
-                {drafting ? (
+                {drafting || agenting ? (
                   <div className="wizard-drafting">
                     <div className="wizard-drafting__label">
-                      <span>ИИ строит план теста</span>
-                      <span className="hint">обычно 5–20 секунд</span>
+                      <span>{agenting ? "Агент изучает страницу и проверяет тест" : "ИИ строит план теста"}</span>
+                      <span className="hint">браузерный режим может занять до 5 минут</span>
                     </div>
                     <DraftProgress phase={draftPhase} />
                   </div>
@@ -941,14 +981,23 @@ export function CreateSection({
                 <div className="actions">
                   <button
                     onClick={() => void runDraft()}
-                    disabled={drafting || description.trim() === ""}
+                    disabled={drafting || agenting || description.trim() === ""}
                     title={
-                      !drafting && description.trim() === ""
+                      !drafting && !agenting && description.trim() === ""
                         ? "Сначала опиши тест выше — или выбери пример ниже"
                         : undefined
                     }
                   >
                     {drafting ? "Собираю…" : "🤖 Собрать шаги с ИИ"}
+                  </button>
+                  <button
+                    type="button"
+                    className="wizard-btn-ghost"
+                    onClick={() => void runBrowserAgent()}
+                    disabled={drafting || agenting || description.trim() === ""}
+                    title="Откроет активную цель в Playwright, соберёт сценарий и примет его только после dry-run"
+                  >
+                    {agenting ? "Проверяю в браузере…" : "🧭 Браузерный агент + dry-run"}
                   </button>
                   <button
                     type="button"
