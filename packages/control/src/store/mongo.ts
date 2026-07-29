@@ -136,8 +136,16 @@ export class Store {
     );
     await this.schedules.createIndex({ enabled: 1, projectId: 1 });
     await this.webhooks.createIndex({ enabled: 1 });
+    const visualBaselineIndexes = await this.indexesOrEmpty(
+      this.visualBaselines,
+    );
+    if (
+      visualBaselineIndexes.some((idx) => idx.name === "name_1_env_1")
+    ) {
+      await this.visualBaselines.dropIndex("name_1_env_1");
+    }
     await this.visualBaselines.createIndex(
-      { name: 1, env: 1 },
+      { name: 1, env: 1, projectId: 1 },
       { unique: true },
     );
     await this.catalogGroups.createIndex({ name: 1 }, { unique: true });

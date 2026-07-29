@@ -95,6 +95,47 @@ test("suiteStages: all → гостевая стадия (workers 4) + авто�
   assert.ok(stages[1]?.args.includes("--project=web-auth"));
 });
 
+test("maracuyaAllStages: запускает ровно 9 acceptance-проектов без setup", async () => {
+  const { maracuyaAllStages } = await import("../runner/runner.js");
+  const stages = maracuyaAllStages();
+  const projects = stages.flatMap((stage) =>
+    stage.args
+      .filter((arg) => arg.startsWith("--project="))
+      .map((arg) => arg.slice("--project=".length)),
+  );
+  assert.deepEqual(projects.sort(), [
+    "admin",
+    "telegram",
+    "unit",
+    "web-air",
+    "web-auth",
+    "web-free",
+    "web-guest",
+    "web-plus",
+    "web-pro",
+  ]);
+  assert.equal(projects.includes("setup"), false);
+  assert.ok(stages.every((stage) => stage.runtime === "maracuya"));
+});
+
+test("maracuyaSuiteStages: unit/tier резолвятся как Playwright projects, не grep", async () => {
+  const { maracuyaSuiteStages } = await import("../runner/runner.js");
+  assert.deepEqual(maracuyaSuiteStages("unit"), [
+    {
+      args: ["--project", "unit"],
+      workers: 4,
+      runtime: "maracuya",
+    },
+  ]);
+  assert.deepEqual(maracuyaSuiteStages("web-pro"), [
+    {
+      args: ["--project", "web-pro"],
+      workers: 1,
+      runtime: "maracuya",
+    },
+  ]);
+});
+
 test("suiteStages: файловая суита делится по tests/web/auth", async () => {
   const { suiteStages } = await import("../runner/runner.js");
   const catalog = {

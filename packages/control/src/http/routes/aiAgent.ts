@@ -11,7 +11,10 @@ import type { Store } from "../../store/mongo.js";
 import type { LlmClient } from "../../llm/client.js";
 import type { WebFetchClient } from "../../llm/webFetch.js";
 import type { ExecutionContext, VaultRole } from "../../store/types.js";
-import { getActiveProjectDoc } from "../../store/projects.js";
+import {
+  activeProjectListFilter,
+  getActiveProjectDoc,
+} from "../../store/projects.js";
 import {
   runAgentSession,
   type AgentEvent,
@@ -223,6 +226,9 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
           : {}),
         ...(accountRole ? { accountRole } : {}),
         ...(typeof sessionName === "string" ? { sessionName } : {}),
+        ...(executionContext
+          ? { projectId: executionContext.projectId }
+          : {}),
         ...(executionContext ? { executionContext } : {}),
         createdAt: now,
         updatedAt: now,
@@ -276,6 +282,15 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
       }
       after = n;
     }
+    const scopeFilter = await activeProjectListFilter(deps.store);
+    const session = await deps.store.aiAgentSessions.findOne({
+      sessionId,
+      ...scopeFilter,
+    });
+    if (!session) {
+      res.status(404).json({ error: "session not found" });
+      return;
+    }
     const limit = Math.min(Math.max(Number(req.query.limit ?? 200), 1), 500);
     const filter: Record<string, unknown> = { sessionId };
     if (after > 0) filter.seq = { $gt: after };
@@ -299,8 +314,10 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
   });
 
   r.get("/ai/agent/:sessionId", async (req, res) => {
+    const scopeFilter = await activeProjectListFilter(deps.store);
     const doc = await deps.store.aiAgentSessions.findOne({
       sessionId: req.params.sessionId,
+      ...scopeFilter,
     });
     if (!doc) {
       res.status(404).json({ error: "session not found" });

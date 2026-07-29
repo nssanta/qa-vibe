@@ -751,6 +751,15 @@ test("POST .../input: с токеном, невалидная команда →
 test("POST .../input (?token=) кладёт команду; GET .../internal/.../input (secret) дренит её", async () => {
   const api = await startLiveApi("s3cr3t");
   try {
+    await api.runs.insertOne({
+      seq: 55,
+      suite: "daily",
+      env: "dev",
+      platforms: "",
+      trigger: { type: "api" },
+      status: "running",
+      createdAt: new Date(),
+    });
     api.live.begin(55);
 
     const postRes = await fetch(
@@ -790,6 +799,15 @@ test("POST .../input (?token=) кладёт команду; GET .../internal/...
 test("POST .../input: нет активной live-сессии → ok:false (управление недоступно)", async () => {
   const api = await startLiveApi("s3cr3t");
   try {
+    await api.runs.insertOne({
+      seq: 77,
+      suite: "daily",
+      env: "dev",
+      platforms: "",
+      trigger: { type: "api" },
+      status: "running",
+      createdAt: new Date(),
+    });
     // begin(seq) НЕ вызывали — сессии нет.
     const postRes = await fetch(
       `${api.url}/api/v1/qa/runs/77/input?token=s3cr3t`,

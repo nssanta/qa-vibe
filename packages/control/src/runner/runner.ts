@@ -1,9 +1,19 @@
 /// <reference lib="dom" />
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import type { Store } from "../store/mongo.js";
 import type {
   ExecutionContext,
@@ -27,6 +37,7 @@ import {
 } from "./leases.js";
 import { materializeSession } from "./sessionMaterialize.js";
 import {
+  activeProjectListFilter,
   activeProjectStamp,
   getActiveProjectAndTarget,
   getActiveProjectDoc,
@@ -34,6 +45,7 @@ import {
 import { findBrowserProfileByName } from "../store/browserProfiles.js";
 import { browserProfileToState, mergeBrowserState } from "./browserProfile.js";
 import { log } from "../log.js";
+import { runProjectScopeFilter } from "../analytics/prevRun.js";
 
 /** Активный (исполняемый прямо сейчас) прогон в пуле раннера. */
 interface ActiveRun {
@@ -199,6 +211,63 @@ export class Runner {
     this.maxConcurrent = Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1;
   }
 
+  /** Resolve configured test packs to trusted executable local runtimes. */
+  async validatePackRuntimes(
+    refs: ReadonlyArray<{ id: string; version: string }>,
+  ): Promise<{ ok: boolean; detail: string }> {
+    const nonGeneric = refs.filter((ref) => ref.id !== "generic-web");
+    if (refs.some((ref) => ref.id === "generic-web" && ref.version !== "1")) {
+      return { ok: false, detail: "unsupported generic-web version" };
+    }
+    if (
+      nonGeneric.length > 1 ||
+      nonGeneric.some(
+        (ref) => ref.id !== "maracuya" || ref.version !== "2026-07-29-full-v8",
+      )
+    ) {
+      return { ok: false, detail: "unknown or ambiguous test-pack runtime" };
+    }
+    if (nonGeneric.length === 0) {
+      return { ok: true, detail: "generic-web@1" };
+    }
+    const source = resolve(this.opts.e2eDir, "../../packs/maracuya/source-v8");
+    try {
+      await Promise.all([
+        access(join(source, "playwright.config.ts")),
+        access(join(source, "suite-manifest.json")),
+        access(join(source, "tests")),
+        access(resolve(this.opts.e2eDir, "src/reporters/controlReporter.ts")),
+        access(resolve(this.opts.e2eDir, "../../node_modules")),
+      ]);
+      return {
+        ok: true,
+        detail: "generic-web@1 + maracuya@2026-07-29-full-v8",
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        detail: `maracuya runtime incomplete: ${String(error)}`,
+      };
+    }
+  }
+
+  private async materializeMaracuyaRuntime(): Promise<{
+    dir: string;
+    cleanup: () => Promise<void>;
+  }> {
+    const source = resolve(this.opts.e2eDir, "../../packs/maracuya/source-v8");
+    const dir = await mkdtemp(join(tmpdir(), "qa-maracuya-pack-"));
+    await cp(source, dir, { recursive: true });
+    await symlink(
+      resolve(this.opts.e2eDir, "../../node_modules"),
+      join(dir, "node_modules"),
+    );
+    return {
+      dir,
+      cleanup: () => rm(dir, { recursive: true, force: true }),
+    };
+  }
+
   /**
    * Выбирает storageState для прогона кастомных сценариев конструктора.
    *
@@ -308,7 +377,31 @@ export class Runner {
     const selected = (catalog?.scenarios ?? []).filter((scenario) =>
       selectedIds.includes(scenario.id),
     );
-    const skipped = selected.filter(
+    const customIds = selectedIds.filter((id) => id.startsWith("custom."));
+    const customScope = input.executionContext?.projectId
+      ? { projectId: input.executionContext.projectId }
+      : await activeProjectListFilter(this.store);
+    const selectedCustom =
+      customIds.length > 0
+        ? await this.store.customScenarios
+            .find({
+              id: { $in: customIds },
+              archived: false,
+              ...customScope,
+            })
+            .toArray()
+        : [];
+    const foundCustomIds = new Set(
+      selectedCustom.map((scenario) => scenario.id),
+    );
+    const missingCustomIds = customIds.filter((id) => !foundCustomIds.has(id));
+    if (missingCustomIds.length > 0) {
+      throw new Error(
+        `Кастомные сценарии не найдены в текущем проекте: ${missingCustomIds.join(", ")}`,
+      );
+    }
+    const selectedWithCustom = [...selected, ...selectedCustom];
+    const skipped = selectedWithCustom.filter(
       (scenario) => scenario.envPolicy?.[input.env] === "skip",
     );
     if (skipped.length > 0) {
@@ -326,14 +419,15 @@ export class Runner {
         ),
     );
     if (
-      risky.length > 0 &&
+      (risky.length > 0 || selectedCustom.length > 0) &&
       input.env === "prod" &&
       input.safetyMode !== "confirmed"
     ) {
       throw new Error(
-        `PROD требует явного safetyMode=confirmed: ${risky
-          .map((scenario) => scenario.id)
-          .join(", ")}`,
+        `PROD требует явного safetyMode=confirmed: ${[
+          ...risky.map((scenario) => scenario.id),
+          ...selectedCustom.map((scenario) => scenario.id),
+        ].join(", ")}`,
       );
     }
     // Штамп активного проекта — единая точка для ВСЕХ путей создания прогона
@@ -392,13 +486,19 @@ export class Runner {
         safetyMode: input.safetyMode ?? "safe",
       };
     }
+    if (executionContext) {
+      const runtime = await this.validatePackRuntimes(
+        executionContext.packRefs,
+      );
+      if (!runtime.ok) throw new Error(runtime.detail);
+    }
 
     // Именованный профиль браузера (задача #31) — профиль как БАЗА, явный
     // browserState этого вызова побеждает поле-в-поле (см. mergeBrowserState).
     // Не резолвился (имя не найдено в активном проекте) — тихий игнор,
     // эффективный browserState остаётся тем, что передан явно.
     let effectiveBrowserState = input.browserState;
-    if (input.browserProfile) {
+    if (!input.executionContext && input.browserProfile) {
       const profile = await findBrowserProfileByName(
         this.store,
         input.browserProfile,
@@ -890,6 +990,8 @@ export class Runner {
     const active = this.active.get(seq);
     const artifacts = resolve(this.opts.artifactsDir, `run-${seq}`);
     let cleanupSession: (() => Promise<void>) | null = null;
+    let cleanupPackRuntime: (() => Promise<void>) | null = null;
+    let maracuyaRuntimeDir: string | null = null;
     try {
       await mkdir(artifacts, { recursive: true });
 
@@ -915,8 +1017,13 @@ export class Runner {
         // Кастомные сценарии: выгружаем из Mongo во временный файл и добавляем
         // стадию с generic-спекой (workers=1 — щадяще для chat-шагов).
         if (resolved.customIds.length > 0) {
+          const runScope = await runProjectScopeFilter(this.store, claimed);
           const found = await this.store.customScenarios
-            .find({ id: { $in: resolved.customIds }, archived: false })
+            .find({
+              id: { $in: resolved.customIds },
+              archived: false,
+              ...runScope,
+            })
             .toArray();
           const foundIds = new Set(found.map((c) => c.id));
           for (const id of resolved.customIds) {
@@ -973,7 +1080,22 @@ export class Runner {
           return; // finally почистит сессию/пул и вызовет finishRun
         }
       } else {
-        stages = suiteStages(claimed.suite, catalog);
+        const hasMaracuya = claimed.executionContext?.packRefs.some(
+          (ref) =>
+            ref.id === "maracuya" && ref.version === "2026-07-29-full-v8",
+        );
+        stages = hasMaracuya
+          ? maracuyaSuiteStages(claimed.suite, catalog)
+          : suiteStages(claimed.suite, catalog);
+      }
+
+      const hasMaracuya = claimed.executionContext?.packRefs.some(
+        (ref) => ref.id === "maracuya" && ref.version === "2026-07-29-full-v8",
+      );
+      if (hasMaracuya) {
+        stages = stages.map((stage) =>
+          stage.runtime ? stage : { ...stage, runtime: "maracuya" as const },
+        );
       }
 
       // Live-прогон (CDP screencast, вариант A): одна наблюдаемая сессия —
@@ -982,6 +1104,12 @@ export class Runner {
         // live-сессия в реестре кадров уже начата в claimAndRun сразу после
         // клейма (см. там hub.begin) — здесь только схлопываем стадии.
         stages = [collapseToLiveStage(stages)];
+      }
+
+      if (stages.some((stage) => stage.runtime === "maracuya")) {
+        const runtime = await this.materializeMaracuyaRuntime();
+        maracuyaRuntimeDir = runtime.dir;
+        cleanupPackRuntime = runtime.cleanup;
       }
 
       // Общие для всех стадий env прогона: состояние браузера (QA_BROWSER_*),
@@ -998,6 +1126,16 @@ export class Runner {
                 : {}),
               ...(claimed.executionContext.target.adminUrl
                 ? { ADMIN_URL: claimed.executionContext.target.adminUrl }
+                : {}),
+              ...(claimed.executionContext.target.endpoints
+                ? Object.fromEntries(
+                    Object.entries(
+                      claimed.executionContext.target.endpoints,
+                    ).map(([name, url]) => [
+                      `${name.replace(/[^a-z0-9]+/gi, "_").toUpperCase()}_URL`,
+                      url,
+                    ]),
+                  )
                 : {}),
               ...(claimed.executionContext.target.sessionCookieName
                 ? {
@@ -1052,7 +1190,12 @@ export class Runner {
           `--output=${outputDir}`,
           // controlReporter шлёт live-события прогресса в control-plane
           // (fire-and-forget; активен только при непустом QA_CONTROL_URL).
-          "--reporter=json,html,./src/reporters/controlReporter.ts",
+          stage.runtime === "maracuya"
+            ? `--reporter=json,html,${resolve(
+                this.opts.e2eDir,
+                "src/reporters/controlReporter.ts",
+              )}`
+            : "--reporter=json,html,./src/reporters/controlReporter.ts",
         ];
         const env: NodeJS.ProcessEnv = {
           ...process.env,
@@ -1072,6 +1215,7 @@ export class Runner {
           PLAYWRIGHT_HTML_REPORT: htmlDir,
           PLAYWRIGHT_HTML_OPEN: "never",
           PW_TEST_REPORTER: "",
+          ...(stage.runtime === "maracuya" ? { QA_RUNNER: "1" } : {}),
           // Признак live-режима для теста/фикстур (см. QA-контракт): включает
           // отправку кадров CDP screencast в control-plane.
           ...(claimed.live === true ? { QA_LIVE: "1" } : {}),
@@ -1083,7 +1227,10 @@ export class Runner {
           args: args.join(" "),
         });
         const child = spawn("npx", args, {
-          cwd: resolve(this.opts.e2eDir),
+          cwd:
+            stage.runtime === "maracuya" && maracuyaRuntimeDir
+              ? maracuyaRuntimeDir
+              : resolve(this.opts.e2eDir),
           env,
           stdio: ["ignore", "pipe", "pipe"],
           // Своя группа процессов: остановка шлёт сигнал ВСЕЙ группе
@@ -1192,6 +1339,11 @@ export class Runner {
           log.warn("session cleanup failed", { seq, err: String(e) }),
         );
       }
+      if (cleanupPackRuntime) {
+        await cleanupPackRuntime().catch((e) =>
+          log.warn("test-pack cleanup failed", { seq, err: String(e) }),
+        );
+      }
       this.active.delete(seq);
       await this.finishRun(seq);
     }
@@ -1273,6 +1425,67 @@ export interface RunStage {
   workers: number;
   /** Доп. env для этой стадии (напр. QA_CUSTOM_SCENARIOS_FILE). */
   env?: Record<string, string>;
+  /** Trusted runtime backing this stage. */
+  runtime?: "core" | "maracuya";
+}
+
+/** Full Maracuya acceptance runtime: nine projects, never provisioning setup. */
+export function maracuyaAllStages(): RunStage[] {
+  return [
+    {
+      args: [
+        "--project=unit",
+        "--project=web-guest",
+        "--project=admin",
+        "--project=telegram",
+      ],
+      workers: 4,
+      runtime: "maracuya",
+    },
+    {
+      args: [
+        "--project=web-auth",
+        "--project=web-free",
+        "--project=web-air",
+        "--project=web-plus",
+        "--project=web-pro",
+      ],
+      workers: 1,
+      runtime: "maracuya",
+    },
+  ];
+}
+
+/** Resolve a Maracuya suite/project without falling back to a misleading grep. */
+export function maracuyaSuiteStages(
+  suite: string,
+  catalog: Parameters<typeof suiteStages>[1] = null,
+): RunStage[] {
+  if (suite === "all") return maracuyaAllStages();
+  const projects = new Set([
+    "unit",
+    "web-guest",
+    "web-auth",
+    "web-free",
+    "web-air",
+    "web-plus",
+    "web-pro",
+    "admin",
+    "telegram",
+  ]);
+  if (projects.has(suite)) {
+    return [
+      {
+        args: ["--project", suite],
+        workers: /^(web-auth|web-(free|air|plus|pro))$/.test(suite) ? 1 : 4,
+        runtime: "maracuya",
+      },
+    ];
+  }
+  return suiteStages(suite, catalog).map((stage) => ({
+    ...stage,
+    runtime: "maracuya",
+  }));
 }
 
 /**
@@ -1401,7 +1614,16 @@ export function collapseToLiveStage(stages: RunStage[]): RunStage {
   const args = hasFileArgs
     ? merged.filter((a) => !a.startsWith("--project="))
     : merged;
-  return { args, workers: 1, ...(Object.keys(env).length > 0 ? { env } : {}) };
+  const runtime = stages[0]?.runtime;
+  if (stages.some((stage) => stage.runtime !== runtime)) {
+    throw new Error("live run cannot mix test-pack runtimes");
+  }
+  return {
+    args,
+    workers: 1,
+    ...(Object.keys(env).length > 0 ? { env } : {}),
+    ...(runtime ? { runtime } : {}),
+  };
 }
 
 /** Относительный путь спеки кастомных сценариев (резолвится в проект custom-auth). */
@@ -1436,6 +1658,7 @@ export function buildCustomStage(
   return {
     args: [CUSTOM_SCENARIOS_SPEC, `--project=${CUSTOM_AUTH_PROJECT}`],
     workers: 1,
+    runtime: "core",
     env: {
       QA_CUSTOM_SCENARIOS_FILE: scenariosFile,
       ...(storageStatePath

@@ -1,9 +1,14 @@
 import { Router } from "express";
 import { ObjectId } from "mongodb";
 import type { Store } from "../../store/mongo.js";
-import type { VisualBaselineDoc } from "../../store/types.js";
+import type { RunDoc, VisualBaselineDoc } from "../../store/types.js";
 import { comparePng } from "../../visual/compare.js";
 import { log } from "../../log.js";
+import {
+  activeProjectListFilter,
+  projectScopeFilter,
+  resolveProjectScope,
+} from "../../store/projects.js";
 
 /** Порог допуска доли отличий по умолчанию, если шаг не прислал свой maxDiffRatio. */
 const DEFAULT_MAX_DIFF_RATIO = 0.05;
@@ -46,6 +51,32 @@ interface VisualCheckResult {
 export function visualRouter(deps: { store: Store }): Router {
   const r = Router();
 
+  /** User-facing reads follow the currently active project. */
+  const scopedRun = async (seq: number): Promise<RunDoc | null> => {
+    const scope = await activeProjectListFilter(deps.store);
+    return deps.store.runs.findOne({ seq, ...scope });
+  };
+
+  /**
+   * Internal visual reports must follow the run owner, not whichever project is
+   * active when Playwright posts the screenshot.
+   */
+  const baselineScopeForRun = async (
+    run: RunDoc,
+  ): Promise<{ filter: Record<string, unknown>; projectId?: string }> => {
+    const projectScope = await resolveProjectScope(deps.store);
+    if (!projectScope) {
+      return run.projectId
+        ? { filter: { projectId: run.projectId }, projectId: run.projectId }
+        : { filter: {} };
+    }
+    const projectId = run.projectId ?? projectScope.defaultProjectId;
+    return {
+      filter: projectScopeFilter(projectId, projectScope.defaultProjectId),
+      projectId,
+    };
+  };
+
   // Приём скриншота от e2e и сравнение с эталоном (name+env прогона).
   r.post("/internal/runs/:seq/visual", async (req, res) => {
     const seq = Number(req.params.seq);
@@ -68,6 +99,7 @@ export function visualRouter(deps: { store: Store }): Router {
       return;
     }
     const env = run.env;
+    const baselineScope = await baselineScopeForRun(run);
     // Порог: значение шага, если валидное (0..1), иначе дефолт.
     const threshold =
       typeof maxDiffRatio === "number" && maxDiffRatio >= 0 && maxDiffRatio <= 1
@@ -75,12 +107,19 @@ export function visualRouter(deps: { store: Store }): Router {
         : DEFAULT_MAX_DIFF_RATIO;
 
     const now = new Date();
-    const baseline = await deps.store.visualBaselines.findOne({ name, env });
+    const baseline = await deps.store.visualBaselines.findOne({
+      name,
+      env,
+      ...baselineScope.filter,
+    });
 
     let result: VisualCheckResult;
     if (!baseline) {
       // Первый кадр для (name, env) — сохраняем как эталон, проверку засчитываем.
       const doc: VisualBaselineDoc = {
+        ...(baselineScope.projectId
+          ? { projectId: baselineScope.projectId }
+          : {}),
         name,
         env,
         dataBase64,
@@ -144,8 +183,9 @@ export function visualRouter(deps: { store: Store }): Router {
 
   // Список эталонов (без тяжёлого base64-содержимого).
   r.get("/visual/baselines", async (_req, res) => {
+    const scope = await activeProjectListFilter(deps.store);
     const baselines = await deps.store.visualBaselines
-      .find({}, { projection: { dataBase64: 0 } })
+      .find(scope, { projection: { dataBase64: 0 } })
       .sort({ name: 1 })
       .toArray();
     res.json({ baselines });
@@ -157,8 +197,10 @@ export function visualRouter(deps: { store: Store }): Router {
       res.status(400).json({ error: "невалидный id" });
       return;
     }
+    const scope = await activeProjectListFilter(deps.store);
     const result = await deps.store.visualBaselines.deleteOne({
       _id: new ObjectId(req.params.id),
+      ...scope,
     });
     res
       .status(result.deletedCount > 0 ? 200 : 404)
@@ -172,7 +214,7 @@ export function visualRouter(deps: { store: Store }): Router {
       res.status(400).json({ error: "невалидный seq" });
       return;
     }
-    const run = await deps.store.runs.findOne({ seq });
+    const run = await scopedRun(seq);
     if (!run) {
       res.status(404).json({ error: "run not found" });
       return;

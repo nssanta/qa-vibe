@@ -722,10 +722,12 @@ export interface WebhookDoc {
 
 /**
  * Эталонный скриншот для визуального сравнения (qa_db.visual_baselines).
- * Картинка хранится base64. Уникальность — по (name, env).
+ * Картинка хранится base64. Уникальность — по (name, env, projectId).
  */
 export interface VisualBaselineDoc {
   _id?: ObjectId;
+  /** Owning project; legacy documents without it belong to the default project. */
+  projectId?: string;
   name: string;
   env?: string;
   /** PNG/JPEG в base64. */
@@ -885,6 +887,8 @@ export type AiAgentSessionStatus = "running" | "done" | "stopped" | "error";
  */
 export interface AiAgentSessionDoc {
   _id?: ObjectId;
+  /** Owning project; legacy documents without it belong to the default project. */
+  projectId?: string;
   /** Стабильный id сессии (случайный, для URL/поллинга панелью). */
   sessionId: string;
   status: AiAgentSessionStatus;

@@ -35,7 +35,11 @@ import { applyRunEvents, parseRunEvents } from "../runner/events.js";
 import { diffRuns } from "../analytics/diff.js";
 import { computeFlaky } from "../analytics/flaky.js";
 import { testKey } from "../analytics/key.js";
-import { COMPLETED_STATUSES, findPrevRun } from "../analytics/prevRun.js";
+import {
+  COMPLETED_STATUSES,
+  findPrevRun,
+  runProjectScopeFilter,
+} from "../analytics/prevRun.js";
 import type { LiveHub } from "../live/hub.js";
 import { parseLiveFrame, parseLiveInput } from "../live/hub.js";
 import { log } from "../log.js";
@@ -260,6 +264,26 @@ export function apiRouter(deps: {
       };
     } catch (error) {
       checks.projectTarget = {
+        ok: false,
+        blocking: true,
+        detail: error instanceof Error ? error.message : String(error),
+      };
+    }
+    try {
+      const project = await getActiveProjectDoc(deps.store);
+      if (!project) throw new Error("active/default project is missing");
+      const runtime = await deps.runner.validatePackRuntimes(
+        project.packRefs?.length
+          ? project.packRefs
+          : [{ id: "generic-web", version: "1" }],
+      );
+      checks.packRuntime = {
+        ok: runtime.ok,
+        blocking: true,
+        detail: runtime.detail,
+      };
+    } catch (error) {
+      checks.packRuntime = {
         ok: false,
         blocking: true,
         detail: error instanceof Error ? error.message : String(error),
@@ -813,7 +837,7 @@ export function apiRouter(deps: {
   // из браузера шлёт и заголовок X-Internal-Secret, и токен — работает любой).
   // Тело — одна команда (см. parseLiveInput). Ограничение: интерактив
   // применяется только к Chromium live-прогонам (CDP Input.dispatch*).
-  r.post("/runs/:seq/input", (req, res) => {
+  r.post("/runs/:seq/input", async (req, res) => {
     const seq = Number(req.params.seq);
     if (!Number.isInteger(seq)) {
       res.status(400).json({ error: "невалидный seq" });
@@ -822,6 +846,11 @@ export function apiRouter(deps: {
     const cmd = parseLiveInput(req.body);
     if (!cmd) {
       res.status(400).json({ error: "невалидная команда ввода" });
+      return;
+    }
+    const run = await scopedRun(seq);
+    if (!run) {
+      res.status(404).json({ error: "run not found" });
       return;
     }
     // ok=false, если live-сессии для seq нет (не начата/уже завершена) — панель
@@ -903,6 +932,11 @@ export function apiRouter(deps: {
       res.status(400).json({ error: "невалидный seq" });
       return;
     }
+    const run = await scopedRun(seq);
+    if (!run) {
+      res.status(404).json({ error: "run not found" });
+      return;
+    }
     const limit = Math.min(Math.max(Number(req.query.limit ?? 300), 1), 500);
     const after = req.query.after;
     if (typeof after === "string" && after !== "" && !ObjectId.isValid(after)) {
@@ -933,6 +967,11 @@ export function apiRouter(deps: {
     const seq = Number(req.params.seq);
     if (!Number.isInteger(seq)) {
       res.status(400).json({ error: "невалидный seq" });
+      return;
+    }
+    const run = await scopedRun(seq);
+    if (!run) {
+      res.status(404).json({ error: "run not found" });
       return;
     }
     const limit = Math.min(Math.max(Number(req.query.limit ?? 300), 1), 500);
@@ -988,6 +1027,7 @@ export function apiRouter(deps: {
     }
 
     const against = String(req.query.against ?? "prev");
+    const runScope = await runProjectScopeFilter(deps.store, run);
     let baseline: RunDoc | null;
     if (against === "prev") {
       baseline = await findPrevRun(deps.store, run);
@@ -996,7 +1036,7 @@ export function apiRouter(deps: {
         suite: run.suite,
         env: run.env,
         golden: true,
-        ...(run.projectId ? { projectId: run.projectId } : {}),
+        ...runScope,
       });
       if (!baseline) {
         res
@@ -1049,6 +1089,7 @@ export function apiRouter(deps: {
       res.status(404).json({ error: "run not found" });
       return;
     }
+    const runScope = await runProjectScopeFilter(deps.store, run);
     if (golden) {
       // Сначала снимаем флаг со всех прогонов той же suite+env, затем ставим
       // на целевой: на suite+env должен остаться ровно один golden=true.
@@ -1057,7 +1098,7 @@ export function apiRouter(deps: {
           suite: run.suite,
           env: run.env,
           golden: true,
-          ...(run.projectId ? { projectId: run.projectId } : {}),
+          ...runScope,
         },
         { $set: { golden: false } },
       );

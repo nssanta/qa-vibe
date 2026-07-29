@@ -442,19 +442,21 @@ async function runDryRun(
 
   const scenarioId = `custom.ai-agent-${sessionId}`;
   const now = new Date();
-  const existing = await deps.store.customScenarios.findOne({ id: scenarioId });
+  const projectId = input.executionContext?.projectId;
+  const scenarioFilter = {
+    id: scenarioId,
+    ...(projectId ? { projectId } : {}),
+  };
+  const existing = await deps.store.customScenarios.findOne(scenarioFilter);
   if (existing) {
-    await deps.store.customScenarios.updateOne(
-      { id: scenarioId },
-      {
-        $set: {
-          steps: parsed.data,
-          version: existing.version + 1,
-          updatedAt: now,
-          archived: false,
-        },
+    await deps.store.customScenarios.updateOne(scenarioFilter, {
+      $set: {
+        steps: parsed.data,
+        version: existing.version + 1,
+        updatedAt: now,
+        archived: false,
       },
-    );
+    });
   } else {
     await deps.store.customScenarios.insertOne({
       id: scenarioId,
@@ -468,6 +470,7 @@ async function runDryRun(
       version: 1,
       createdAt: now,
       updatedAt: now,
+      ...(projectId ? { projectId } : {}),
     });
   }
 
