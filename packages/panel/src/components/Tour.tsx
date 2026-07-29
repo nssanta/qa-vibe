@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type CSSProperties,
+} from "react";
 
 /** Один шаг тура: селектор цели (data-tour) + текст коачмарки. */
 interface TourStep {
@@ -19,13 +25,13 @@ const STEPS: TourStep[] = [
   },
   {
     target: '[data-tour="env"]',
-    title: "2 · Где проверяем",
-    text: "Окружение (env): dev — тестовый стенд, там можно всё. prod — боевой, только быстрый safe-smoke.",
+    title: "2 · На каком сайте",
+    text: "Выбери цель проекта — конкретный адрес сайта. Для live-цели перед запуском платформа отдельно попросит подтверждение.",
   },
   {
     target: '[data-tour="launch"]',
     title: "3 · Запуск",
-    text: "Жми «Запустить» — прогон встанет в очередь и появится в блоках «Сейчас»/«Журнал» ниже. Рядом видно цель: набор, env и адрес.",
+    text: "Жми «Запустить» — прогон встанет в очередь и появится в блоках «Сейчас»/«Журнал» ниже. Перед кнопкой видны набор, цель и адрес.",
   },
   {
     target: '[data-tour="create"]',
@@ -67,7 +73,13 @@ interface Rect {
  * @param open Показывать ли тур.
  * @param onClose Закрыть тур (done=true — отметить пройденным в localStorage).
  */
-export function Tour({ open, onClose }: { open: boolean; onClose: (done: boolean) => void }): JSX.Element | null {
+export function Tour({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: (done: boolean) => void;
+}): JSX.Element | null {
   // -1 = экран приветствия, 0..N-1 = шаги коачмарок.
   const [step, setStep] = useState(-1);
   const [rect, setRect] = useState<Rect | null>(null);
@@ -134,20 +146,38 @@ export function Tour({ open, onClose }: { open: boolean; onClose: (done: boolean
   // ── Экран приветствия ──────────────────────────────────────────────────────
   if (step < 0) {
     return (
-      <div className="tour" role="dialog" aria-modal="true" aria-label="Приветствие">
+      <div
+        className="tour"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Приветствие"
+      >
         <div className="tour__scrim" />
-        <div className="tour__welcome panel-block" data-augmented-ui="tl-clip br-clip border">
+        <div
+          className="tour__welcome panel-block"
+          data-augmented-ui="tl-clip br-clip border"
+        >
           <div className="tour__welcome-glyph">▮▮▮▯▯</div>
-          <h2 className="tour__welcome-title">QA.CONTROL — мультиплатформенный стол автотестов</h2>
+          <h2 className="tour__welcome-title">
+            QA.CONTROL — мультиплатформенный стол автотестов
+          </h2>
           <p className="tour__welcome-text">
-            Здесь запускают проверки продукта (веб, админка, Telegram) и разбирают результаты. Показать за минуту, как
-            всё устроено?
+            Здесь запускают проверки продукта (веб, админка, Telegram) и
+            разбирают результаты. Показать за минуту, как всё устроено?
           </p>
           <div className="tour__welcome-actions">
-            <button type="button" className="tour__btn tour__btn--primary" onClick={() => setStep(0)}>
+            <button
+              type="button"
+              className="tour__btn tour__btn--primary"
+              onClick={() => setStep(0)}
+            >
               ▸ Показать как (1 мин)
             </button>
-            <button type="button" className="tour__btn tour__btn--ghost" onClick={finish}>
+            <button
+              type="button"
+              className="tour__btn tour__btn--ghost"
+              onClick={finish}
+            >
               Пропустить
             </button>
           </div>
@@ -166,7 +196,9 @@ export function Tour({ open, onClose }: { open: boolean; onClose: (done: boolean
     const vw = window.innerWidth;
     const below = rect.top + rect.height + 16;
     const placeBelow = below + 180 < vh;
-    popTop = placeBelow ? rect.top + rect.height + 16 : Math.max(16, rect.top - 176);
+    popTop = placeBelow
+      ? rect.top + rect.height + 16
+      : Math.max(16, rect.top - 176);
     popLeft = Math.min(Math.max(16, rect.left), vw - POP_W - 16);
     holeStyle = {
       top: rect.top - RING,
@@ -181,26 +213,52 @@ export function Tour({ open, onClose }: { open: boolean; onClose: (done: boolean
   // а показываем его по центру поверх затемнения.
   const centered = rect === null;
   const popStyle: CSSProperties = centered
-    ? { top: "50%", left: "50%", transform: "translate(-50%, -50%)", width: POP_W }
+    ? {
+        top: "50%",
+        left: "50%",
+        transform: "translate(-50%, -50%)",
+        width: POP_W,
+      }
     : { top: popTop, left: popLeft, width: POP_W };
   return (
     <div className="tour" role="dialog" aria-modal="true" aria-label={s.title}>
-      {rect !== null ? <div className="tour__hole" style={holeStyle} /> : <div className="tour__scrim" />}
-      <div className="tour__pop panel-block" data-augmented-ui="tl-clip br-clip border" style={popStyle}>
+      {rect !== null ? (
+        <div className="tour__hole" style={holeStyle} />
+      ) : (
+        <div className="tour__scrim" />
+      )}
+      <div
+        className="tour__pop panel-block"
+        data-augmented-ui="tl-clip br-clip border"
+        style={popStyle}
+      >
         <div className="tour__pop-step">
           шаг {step + 1} / {STEPS.length}
         </div>
         <div className="tour__pop-title">{s.title}</div>
         <p className="tour__pop-text">{s.text}</p>
         <div className="tour__pop-actions">
-          <button type="button" className="tour__btn tour__btn--ghost" onClick={finish}>
+          <button
+            type="button"
+            className="tour__btn tour__btn--ghost"
+            onClick={finish}
+          >
             Пропустить
           </button>
           <div className="tour__pop-nav">
-            <button type="button" className="tour__btn tour__btn--ghost" onClick={back} disabled={step === 0}>
+            <button
+              type="button"
+              className="tour__btn tour__btn--ghost"
+              onClick={back}
+              disabled={step === 0}
+            >
               Назад
             </button>
-            <button type="button" className="tour__btn tour__btn--primary" onClick={next}>
+            <button
+              type="button"
+              className="tour__btn tour__btn--primary"
+              onClick={next}
+            >
               {step >= STEPS.length - 1 ? "Готово" : "Дальше"}
             </button>
           </div>

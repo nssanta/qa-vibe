@@ -2,7 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { KindBadge } from "./Chip";
 import { effectiveOverride, type OverridesPatch } from "./CatalogScenarioCard";
 import { CopyToProjectMenu } from "./CopyToProjectMenu";
-import { IconCopy, IconCopyToProject, IconEdit, IconMoveFolder, IconPlay, IconTestDoc, IconTrash } from "./icons";
+import {
+  IconCopy,
+  IconCopyToProject,
+  IconEdit,
+  IconMoveFolder,
+  IconPlay,
+  IconTestDoc,
+  IconTrash,
+} from "./icons";
 import type { SelectOption } from "./Select";
 import type { CatalogDensity } from "../hooks";
 import type { ScenarioMeta } from "../types";
@@ -41,7 +49,11 @@ function MoveMenu({
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent): void => {
-      if (wrapRef.current !== null && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+      if (
+        wrapRef.current !== null &&
+        !wrapRef.current.contains(e.target as Node)
+      )
+        setOpen(false);
     };
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === "Escape") setOpen(false);
@@ -78,11 +90,15 @@ function MoveMenu({
               <button
                 type="button"
                 role="menuitem"
-                className={"catalog-move-menu__item" + (o.value === current ? " is-current" : "")}
+                className={
+                  "catalog-move-menu__item" +
+                  (o.value === current ? " is-current" : "")
+                }
                 onClick={(e) => {
                   e.stopPropagation();
                   setOpen(false);
-                  if (o.value !== current) onSelect(o.value === "" ? null : o.value);
+                  if (o.value !== current)
+                    onSelect(o.value === "" ? null : o.value);
                 }}
               >
                 <span className="catalog-move-menu__mark" aria-hidden="true">
@@ -179,8 +195,13 @@ export function CatalogScenarioRow({
         type="checkbox"
         className="catalog-row__checkbox"
         checked={selected}
+        disabled={scenario.kind === "manual"}
         onChange={onToggleSelected}
-        aria-label={`Выбрать «${scenario.title}» для массовых действий`}
+        aria-label={
+          scenario.kind === "manual"
+            ? `«${scenario.title}» выполняется вручную`
+            : `Выбрать «${scenario.title}» для массовых действий`
+        }
       />
 
       <span className="catalog-row__icon" aria-hidden="true">
@@ -196,17 +217,25 @@ export function CatalogScenarioRow({
 
       <span className="catalog-row__badges">
         <KindBadge kind={scenario.kind} />
-        {eff.quarantined === true && <span className="tag tag--warn">карантин</span>}
-        {eff.enabled === false && <span className="tag tag--err">выключен</span>}
+        {eff.quarantined === true && (
+          <span className="tag tag--warn">карантин</span>
+        )}
+        {eff.enabled === false && (
+          <span className="tag tag--err">выключен</span>
+        )}
       </span>
 
       <span className="catalog-row__actions">
         <button
           type="button"
           className="catalog-row__action-btn"
-          title="Запустить только этот сценарий"
+          title={
+            scenario.kind === "manual"
+              ? "Эту проверку выполняют вручную по описанию"
+              : "Запустить только этот сценарий"
+          }
           aria-label={`Запустить «${scenario.title}»`}
-          disabled={running}
+          disabled={running || scenario.kind === "manual"}
           onClick={onRunSingle}
         >
           <IconPlay size={13} />

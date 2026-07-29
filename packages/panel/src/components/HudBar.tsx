@@ -1,4 +1,9 @@
-import { isPhosphorTheme, useSecondsSince, useSelectedEnv, type Theme } from "../hooks";
+import {
+  isPhosphorTheme,
+  useSecondsSince,
+  useSelectedEnv,
+  type Theme,
+} from "../hooks";
 import type { RunsHealth } from "../runStats";
 import { IconLogoMark } from "./icons";
 import { ProjectSwitcher } from "./ProjectSwitcher";
@@ -22,7 +27,11 @@ function HudHealthDot({ health }: { health: RunsHealth | null }): JSX.Element {
   const tone = health?.tone ?? "unknown";
   const label = healthLabel(health);
   return (
-    <span className={`hud-bar__health hud-bar__health--${tone}`} title={label} aria-label={label}>
+    <span
+      className={`hud-bar__health hud-bar__health--${tone}`}
+      title={label}
+      aria-label={label}
+    >
       <span className="hud-bar__health-dot" aria-hidden="true" />
     </span>
   );
@@ -66,7 +75,9 @@ export function HudBar({
           <IconLogoMark size={16} />
         </span>
         <span className="hud-bar__sys">{phosphor ? "QA.CONTROL" : "QA"}</span>
-        <span className="hud-bar__tagline">мультиплатформенная QA-автоматизация</span>
+        <span className="hud-bar__tagline">
+          мультиплатформенная QA-автоматизация
+        </span>
       </div>
 
       <div className="hud-bar__spacer" />
@@ -74,17 +85,27 @@ export function HudBar({
       <div className="hud-bar__cluster">
         <ProjectSwitcher />
         <span className="hud-bar__item">
-          <span className="hud-bar__k">ENV</span>
+          <span className="hud-bar__k">TARGET</span>
           <span className={`hud-bar__env hud-bar__env--${env}`}>{env}</span>
         </span>
         <span className="hud-bar__item">
           <span className="hud-bar__k">SYNC</span>
-          <span className="hud-bar__v">{secondsAgo !== null ? `${secondsAgo}s` : "—"}</span>
+          <span className="hud-bar__v">
+            {secondsAgo !== null ? `${secondsAgo}s` : "—"}
+          </span>
         </span>
         <HudHealthDot health={health} />
-        <span className={`hud-bar__link ${online ? "hud-bar__link--on" : "hud-bar__link--off"}`}>
+        <span
+          className={`hud-bar__link ${online ? "hud-bar__link--on" : "hud-bar__link--off"}`}
+        >
           <span className="hud-bar__dot" aria-hidden="true" />
-          {phosphor ? (online ? "LINK-OK" : "LINK-ERR") : online ? "ONLINE" : "OFFLINE"}
+          {phosphor
+            ? online
+              ? "LINK-OK"
+              : "LINK-ERR"
+            : online
+              ? "ONLINE"
+              : "OFFLINE"}
         </span>
       </div>
     </header>

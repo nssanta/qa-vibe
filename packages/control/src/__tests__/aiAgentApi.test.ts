@@ -8,7 +8,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import express from "express";
+import { ObjectId } from "mongodb";
 import { apiRouter } from "../http/api.js";
+import { aiAgentRouter } from "../http/routes/aiAgent.js";
 import type { Store } from "../store/mongo.js";
 import type { Runner } from "../runner/runner.js";
 import type { HitlBroker } from "../hitl/broker.js";
@@ -18,6 +20,11 @@ import type { WebFetchClient } from "../llm/webFetch.js";
 import type { RunDoc } from "../store/types.js";
 import { LiveHub } from "../live/hub.js";
 import { FakeCollection } from "./fakeMongo.js";
+import type {
+  AgentBrowserEvidence,
+  AgentBrowserSession,
+  AgentBrowserSessionRegistryLike,
+} from "../llm/agentBrowserSession.js";
 
 const VALID_STEPS = [{ type: "open_page", path: "/chat" }];
 
@@ -30,9 +37,11 @@ function fakeLlmDoneImmediately(): LlmClient & { calls: LlmCompleteOpts[] } {
     async complete(opts: LlmCompleteOpts): Promise<string> {
       calls.push(opts);
       call += 1;
-      return JSON.stringify(call === 1
-        ? { tool: "dry_run", args: { steps: VALID_STEPS } }
-        : { done: { steps: VALID_STEPS, summary: "готово" } });
+      return JSON.stringify(
+        call === 1
+          ? { tool: "dry_run", args: { steps: VALID_STEPS } }
+          : { done: { steps: VALID_STEPS, summary: "готово" } },
+      );
     },
     modelName: () => "fake-model",
   };
@@ -41,7 +50,11 @@ function fakeLlmDoneImmediately(): LlmClient & { calls: LlmCompleteOpts[] } {
 /** Fake LLM: один промежуточный tool-ход (inspect) перед done — для теста пагинации событий. */
 function fakeLlmMultiStep(): LlmClient {
   const replies = [
-    JSON.stringify({ thought: "смотрю каталог шагов", tool: "inspect", args: { kind: "steps" } }),
+    JSON.stringify({
+      thought: "смотрю каталог шагов",
+      tool: "inspect",
+      args: { kind: "steps" },
+    }),
     JSON.stringify({ tool: "dry_run", args: { steps: VALID_STEPS } }),
     JSON.stringify({ done: { steps: VALID_STEPS, summary: "готово" } }),
   ];
@@ -55,11 +68,18 @@ function fakeLlmMultiStep(): LlmClient {
 }
 
 function fakeWebFetch(): WebFetchClient {
-  return { isConfigured: () => false, fetchPage: async () => ({ error: "n/a" }) };
+  return {
+    isConfigured: () => false,
+    fetchPage: async () => ({ error: "n/a" }),
+  };
 }
 
 function makeFakeRunner(runs: FakeCollection): {
-  enqueue(input: { env: string; scenarios: string[]; trigger: { type: "api"; actor?: string } }): Promise<RunDoc>;
+  enqueue(input: {
+    env: string;
+    scenarios: string[];
+    trigger: { type: "api"; actor?: string };
+  }): Promise<RunDoc>;
 } {
   let seq = 0;
   return {
@@ -134,6 +154,36 @@ async function startApi(
   };
 }
 
+async function startDirectAgentApi(input: {
+  store: Store;
+  llm: LlmClient;
+  runner: unknown;
+  browserSessions: AgentBrowserSessionRegistryLike;
+}): Promise<{ url: string; close: () => Promise<void> }> {
+  const app = express();
+  app.use(express.json());
+  app.use(
+    "/api/v1/qa",
+    aiAgentRouter({
+      store: input.store,
+      catalogPath: "/nonexistent/catalog.json",
+      runner: input.runner as never,
+      webFetch: fakeWebFetch(),
+      llm: input.llm,
+      browserSessions: input.browserSessions,
+    }),
+  );
+  const server = app.listen(0);
+  await new Promise<void>((resolve) =>
+    server.once("listening", () => resolve()),
+  );
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
 async function postJson(
   url: string,
   body: unknown,
@@ -163,6 +213,22 @@ async function waitFinished(
   throw new Error("сессия не завершилась вовремя");
 }
 
+async function waitAgentStatus(
+  baseUrl: string,
+  sessionId: string,
+  expected: string,
+): Promise<Record<string, unknown>> {
+  for (let i = 0; i < 200; i++) {
+    const res = await fetch(`${baseUrl}/api/v1/qa/ai/agent/${sessionId}`);
+    const json = (await res.json()) as {
+      session?: Record<string, unknown>;
+    };
+    if (json.session?.status === expected) return json.session;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`сессия не достигла status=${expected}`);
+}
+
 // ── POST /ai/agent ───────────────────────────────────────────────────────────
 
 test("POST /ai/agent: без LLM → 503", async () => {
@@ -182,7 +248,10 @@ test("POST /ai/agent: ни description, ни url → 400", async () => {
   const { store } = makeStore();
   const api = await startApi(store, { llm: fakeLlmDoneImmediately() });
   try {
-    const { status, json } = await postJson(`${api.url}/api/v1/qa/ai/agent`, {});
+    const { status, json } = await postJson(
+      `${api.url}/api/v1/qa/ai/agent`,
+      {},
+    );
     assert.equal(status, 400);
     assert.match(String(json.error), /description|url/);
   } finally {
@@ -225,6 +294,167 @@ test("GET /ai/agent/:id: неизвестная сессия → 404", async () 
   }
 });
 
+test("Browser Agent v2 API: exact target, approval_required → /respond → done с evidence/replay", async () => {
+  const { store, runs } = makeStore();
+  const projects = new FakeCollection();
+  const settings = new FakeCollection();
+  const projectId = new ObjectId();
+  projects.docs.push({
+    _id: projectId,
+    name: "generic fixture",
+    isDefault: true,
+    createdAt: new Date(),
+    activeTargetId: "target-safe",
+    targets: [
+      {
+        id: "target-safe",
+        name: "QA",
+        env: "qa",
+        riskClass: "safe",
+        webUrl: "https://target.example",
+      },
+    ],
+    packRefs: [{ id: "generic-web", version: "1" }],
+  });
+  settings.docs.push({
+    _id: "active",
+    projectId: String(projectId),
+  } as never);
+  Object.assign(store as unknown as Record<string, unknown>, {
+    projects,
+    settings,
+  });
+
+  const evidence: AgentBrowserEvidence = {
+    id: "ev-api",
+    ts: new Date(0).toISOString(),
+    action: "click",
+    url: "https://target.example/",
+    title: "Target",
+    text: "clicked",
+    elements: [],
+    consoleErrors: [],
+    networkFailures: [],
+    screenshotId: "shot-api",
+    screenshotSha256: "sha-api",
+  };
+  const browserSession: AgentBrowserSession = {
+    async execute(_action, _args, opts) {
+      if (!opts?.approvalId) {
+        return {
+          status: "approval_required",
+          request: {
+            requestId: "approval-api",
+            action: "click",
+            risk: "destructive",
+            summary: "Delete fixture",
+            args: { selector: "#delete" },
+          },
+        };
+      }
+      return { status: "ok", evidence };
+    },
+    evidence: () => [evidence],
+    close: async () => {},
+  };
+  const browserSessions: AgentBrowserSessionRegistryLike = {
+    open: async (input) => {
+      assert.equal(input.target.id, "target-safe");
+      return browserSession;
+    },
+    get: () => browserSession,
+    close: async () => {},
+    getScreenshot: () => undefined,
+  };
+  const replies = [
+    JSON.stringify({
+      tool: "click",
+      args: { selector: "#delete" },
+    }),
+    JSON.stringify({ tool: "dry_run", args: { steps: VALID_STEPS } }),
+    JSON.stringify({
+      done: { steps: VALID_STEPS, summary: "v2 done" },
+    }),
+  ];
+  let replyIndex = 0;
+  const llm: LlmClient = {
+    complete: async () => replies[replyIndex++]!,
+    modelName: () => "fake-v2",
+  };
+  const api = await startDirectAgentApi({
+    store,
+    llm,
+    runner: makeFakeRunner(runs),
+    browserSessions,
+  });
+  try {
+    const wrongTarget = await postJson(`${api.url}/api/v1/qa/ai/agent`, {
+      description: "test",
+      env: "qa",
+      targetId: "other-target",
+      safetyMode: "safe",
+    });
+    assert.equal(wrongTarget.status, 400);
+
+    const started = await postJson(`${api.url}/api/v1/qa/ai/agent`, {
+      description: "test approval",
+      env: "qa",
+      targetId: "target-safe",
+      safetyMode: "safe",
+    });
+    assert.equal(started.status, 201);
+    const sessionId = String(started.json.sessionId);
+    const paused = await waitAgentStatus(
+      api.url,
+      sessionId,
+      "approval_required",
+    );
+    assert.equal(
+      (paused.pendingRequest as Record<string, unknown>).requestId,
+      "approval-api",
+    );
+
+    const resumed = await postJson(
+      `${api.url}/api/v1/qa/ai/agent/${sessionId}/respond`,
+      { requestId: "approval-api", approved: true },
+    );
+    assert.equal(resumed.status, 200);
+    const done = await waitAgentStatus(api.url, sessionId, "done");
+    assert.deepEqual(done.steps, VALID_STEPS);
+    assert.equal(done.summary, "v2 done");
+    assert.deepEqual(done.evidence, [
+      {
+        id: "ev-api",
+        ts: new Date(0).toISOString(),
+        action: "click",
+        url: "https://target.example/",
+        title: "Target",
+        screenshotId: "shot-api",
+        screenshotSha256: "sha-api",
+      },
+    ]);
+
+    const events = (await (
+      await fetch(`${api.url}/api/v1/qa/ai/agent/${sessionId}/events?limit=100`)
+    ).json()) as { events: Array<{ type: string }> };
+    for (const type of [
+      "approval_required",
+      "resumed",
+      "evidence",
+      "replay_started",
+      "replay_result",
+      "done",
+    ]) {
+      assert.ok(
+        events.events.some((event) => event.type === type),
+        type,
+      );
+    }
+  } finally {
+    await api.close();
+  }
+});
+
 // ── GET /ai/agent/:id/events ─────────────────────────────────────────────────
 
 test("GET /ai/agent/:id/events: постраничная выдача (after/limit) в хронологическом порядке", async () => {
@@ -239,7 +469,9 @@ test("GET /ai/agent/:id/events: постраничная выдача (after/lim
     const sessionId = String(json.sessionId);
     await waitFinished(api.url, sessionId);
 
-    const res = await fetch(`${api.url}/api/v1/qa/ai/agent/${sessionId}/events?limit=1`);
+    const res = await fetch(
+      `${api.url}/api/v1/qa/ai/agent/${sessionId}/events?limit=1`,
+    );
     const body = (await res.json()) as {
       events: Array<{ seq: number; type: string }>;
       nextAfter: number;
@@ -258,7 +490,9 @@ test("GET /ai/agent/:id/events: постраничная выдача (after/lim
     // done — последнее событие сессии.
     const lastType = (
       (await (
-        await fetch(`${api.url}/api/v1/qa/ai/agent/${sessionId}/events?limit=100`)
+        await fetch(
+          `${api.url}/api/v1/qa/ai/agent/${sessionId}/events?limit=100`,
+        )
       ).json()) as { events: Array<{ type: string }> }
     ).events.at(-1)?.type;
     assert.equal(lastType, "done");
@@ -271,7 +505,9 @@ test("GET /ai/agent/:id/events: невалидный after → 400", async () =>
   const { store } = makeStore();
   const api = await startApi(store, { llm: fakeLlmDoneImmediately() });
   try {
-    const res = await fetch(`${api.url}/api/v1/qa/ai/agent/x/events?after=не-число`);
+    const res = await fetch(
+      `${api.url}/api/v1/qa/ai/agent/x/events?after=не-число`,
+    );
     assert.equal(res.status, 400);
   } finally {
     await api.close();

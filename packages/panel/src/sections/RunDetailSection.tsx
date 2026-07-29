@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   artifactUrl,
-  artifactsRootUrl,
   createRun,
   getCatalog,
   getRun,
@@ -16,6 +15,7 @@ import { AiDiagnosisCard } from "../components/AiDiagnosisCard";
 import { ApiErrorBanner } from "../components/Banner";
 import { DurationBar } from "../components/Bars";
 import { BrowserEventsTab } from "../components/BrowserEventsTab";
+import { confirmDialog } from "../components/ConfirmModal";
 import { Chip, KindBadge } from "../components/Chip";
 import { LiveDot } from "../components/LiveDot";
 import { RunLiveLog } from "../components/RunLiveLog";
@@ -1105,8 +1105,30 @@ export function RunDetailSection({
   const scenarioById = useMemo(() => {
     const map = new Map<string, ScenarioMeta>();
     for (const s of catalogQuery.data?.scenarios ?? []) map.set(s.id, s);
+    for (const s of data?.run.snapshot?.scenarios ?? []) {
+      map.set(s.id, {
+        id: s.id,
+        title: s.title,
+        description: s.description ?? "",
+        kind:
+          s.kind === "custom" ||
+          s.kind === "manual" ||
+          s.kind === "semi" ||
+          s.kind === "auto"
+            ? s.kind
+            : "auto",
+        suites: [],
+        platforms: [],
+        requires: [],
+        envPolicy: {},
+        checks: s.checks ?? [],
+        override: null,
+        ...(s.steps ? { steps: s.steps } : {}),
+        ...(s.sourceFile ? { sourceFile: s.sourceFile } : {}),
+      });
+    }
     return map;
-  }, [catalogQuery.data]);
+  }, [catalogQuery.data, data?.run.snapshot]);
 
   const status = data?.run.status;
   useEffect(() => {
@@ -1143,11 +1165,30 @@ export function RunDetailSection({
   /** Повторить прогон с тем же launch-context, а не только suite/env. */
   const onRepeat = async (): Promise<void> => {
     if (data === null) return;
+    const original = data.run;
+    const liveTarget =
+      original.executionContext?.target.riskClass === "live" ||
+      (original.executionContext?.target.riskClass === undefined &&
+        (original.executionContext?.target.env ?? original.env) === "prod");
+    if (liveTarget) {
+      const ok = await confirmDialog({
+        title: "Повтор на живом сайте",
+        message: `Повтор будет запущен на ${original.executionContext?.target.webUrl ?? original.env}. Продолжить?`,
+        confirmLabel: "Подтвердить повтор",
+        cancelLabel: "Отмена",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     setRepeating(true);
     try {
       const run = data.run;
       const body: Parameters<typeof createRun>[0] = {
         env: run.env,
+        ...(run.executionContext
+          ? { targetId: run.executionContext.targetId }
+          : {}),
+        ...(liveTarget ? { safetyMode: "confirmed" as const } : {}),
         actor: "panel",
         platforms: run.platforms !== "" ? run.platforms : undefined,
         live: run.live,
@@ -1256,11 +1297,29 @@ export function RunDetailSection({
   /** Запустить заново только упавшие тесты (у которых есть scenarioId в каталоге). */
   const onRerunFailed = async (): Promise<void> => {
     if (data === null || failedScenarioIds.length === 0) return;
+    const run = data.run;
+    const liveTarget =
+      run.executionContext?.target.riskClass === "live" ||
+      (run.executionContext?.target.riskClass === undefined &&
+        (run.executionContext?.target.env ?? run.env) === "prod");
+    if (liveTarget) {
+      const ok = await confirmDialog({
+        title: "Повтор упавших на живом сайте",
+        message: `Упавшие тесты будут запущены на ${run.executionContext?.target.webUrl ?? run.env}. Продолжить?`,
+        confirmLabel: "Подтвердить запуск",
+        cancelLabel: "Отмена",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     setRerunningFailed(true);
     try {
-      const run = data.run;
       const res = await createRun({
         env: run.env,
+        ...(run.executionContext
+          ? { targetId: run.executionContext.targetId }
+          : {}),
+        ...(liveTarget ? { safetyMode: "confirmed" as const } : {}),
         scenarios: failedScenarioIds,
         actor: "panel",
         platforms: run.platforms !== "" ? run.platforms : undefined,
@@ -1493,14 +1552,6 @@ export function RunDetailSection({
                     className="link-button"
                   >
                     HTML-отчёт ↗
-                  </a>
-                  <a
-                    href={artifactsRootUrl(data.run.seq)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="link-button"
-                  >
-                    Артефакты ↗
                   </a>
                 </>
               )}

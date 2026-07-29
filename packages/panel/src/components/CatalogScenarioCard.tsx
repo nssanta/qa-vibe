@@ -1,10 +1,17 @@
-import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
+import type {
+  DraggableAttributes,
+  DraggableSyntheticListeners,
+} from "@dnd-kit/core";
 import { useMemo, useState } from "react";
 import { Chip, KindBadge } from "./Chip";
 import { IconChevron } from "./icons";
 import { Select, type SelectOption } from "./Select";
 import { Switch } from "./Switch";
-import type { HighlightSegment, ScenarioSearchMatch, SimilarScenario } from "../search";
+import type {
+  HighlightSegment,
+  ScenarioSearchMatch,
+  SimilarScenario,
+} from "../search";
 import { describeDraftStep, stepGlyph } from "../steps";
 import type { CatalogOverride, ScenarioMeta } from "../types";
 import "../styles/catalog-search.css";
@@ -16,7 +23,11 @@ import "../styles/catalog-search.css";
  */
 
 /** Отрендерить сегменты подсветки (см. ../search) как <mark> поверх совпавших кусков. */
-function Highlighted({ segments }: { segments: HighlightSegment[] }): JSX.Element {
+function Highlighted({
+  segments,
+}: {
+  segments: HighlightSegment[];
+}): JSX.Element {
   return (
     <>
       {segments.map((seg, i) =>
@@ -36,7 +47,10 @@ function Highlighted({ segments }: { segments: HighlightSegment[] }): JSX.Elemen
 export type OverridesPatch = Record<string, Partial<CatalogOverride>>;
 
 /** Собрать актуальный override сценария (сервер + локальный патч поверх). */
-export function effectiveOverride(scenario: ScenarioMeta, patch: OverridesPatch): CatalogOverride {
+export function effectiveOverride(
+  scenario: ScenarioMeta,
+  patch: OverridesPatch,
+): CatalogOverride {
   const base: CatalogOverride = {
     enabled: scenario.override?.enabled ?? true,
     quarantined: scenario.override?.quarantined ?? false,
@@ -68,7 +82,9 @@ function NotePopover({
           setOpen(!open);
         }}
       >
-        {initialNote.trim() !== "" ? `заметка: ${initialNote.slice(0, 24)}${initialNote.length > 24 ? "…" : ""}` : "+ заметка"}
+        {initialNote.trim() !== ""
+          ? `заметка: ${initialNote.slice(0, 24)}${initialNote.length > 24 ? "…" : ""}`
+          : "+ заметка"}
       </button>
       {open && (
         <div className="note-popover" onClick={(e) => e.stopPropagation()}>
@@ -182,6 +198,7 @@ export function CatalogScenarioCard({
   );
   const eff = effectiveOverride(scenario, patch);
   const isCustom = scenario.kind === "custom";
+  const isManual = scenario.kind === "manual";
   const steps = scenario.steps ?? [];
   const hasPlatforms = scenario.platforms.length > 0;
   const hasRequires = scenario.requires.length > 0;
@@ -226,35 +243,62 @@ export function CatalogScenarioCard({
             type="checkbox"
             className="scenario-card__checkbox"
             checked={selected}
+            disabled={isManual}
             onClick={(e) => e.stopPropagation()}
             onChange={onToggleSelected}
-            title="Выбрать для массового запуска"
+            title={
+              isManual
+                ? "Ручная проверка не запускается автоматическим раннером"
+                : "Выбрать для массового запуска"
+            }
           />
           <span className="scenario-card__chev">
             <IconChevron open={open} />
           </span>
           <span className="scenario-card__title-text">
-            <strong>{searchMatch !== undefined ? <Highlighted segments={searchMatch.titleSegments} /> : scenario.title}</strong>
+            <strong>
+              {searchMatch !== undefined ? (
+                <Highlighted segments={searchMatch.titleSegments} />
+              ) : (
+                scenario.title
+              )}
+            </strong>
             <span className="hint scenario-card__id">
-              {searchMatch !== undefined ? <Highlighted segments={searchMatch.idSegments} /> : scenario.id}
+              {searchMatch !== undefined ? (
+                <Highlighted segments={searchMatch.idSegments} />
+              ) : (
+                scenario.id
+              )}
             </span>
           </span>
         </div>
         <div className="scenario-card__tags">
           <KindBadge kind={scenario.kind} />
-          {eff.quarantined === true && <span className="tag tag--warn">карантин</span>}
-          {eff.enabled === false && <span className="tag tag--err">выключен</span>}
+          {eff.quarantined === true && (
+            <span className="tag tag--warn">карантин</span>
+          )}
+          {eff.enabled === false && (
+            <span className="tag tag--err">выключен</span>
+          )}
           <button
             type="button"
             className="btn-sm scenario-card__run"
-            disabled={running}
-            title="Запустить только этот сценарий (env — из глобального селектора в сайдбаре)"
+            disabled={running || isManual}
+            title={
+              isManual
+                ? "Эту проверку выполняют вручную по описанию"
+                : "Запустить только этот сценарий на выбранной цели"
+            }
             onClick={(e) => {
               e.stopPropagation();
               onRunSingle();
             }}
           >
-            {running ? "Запускаю…" : "▶ Запустить"}
+            {isManual
+              ? "Ручная проверка"
+              : running
+                ? "Запускаю…"
+                : "▶ Запустить"}
           </button>
         </div>
       </div>
@@ -274,15 +318,16 @@ export function CatalogScenarioCard({
 
       {open && (
         <div className="scenario-card__body">
-          {scenario.description !== undefined && scenario.description !== "" && (
-            <p className="scenario-card__desc">
-              {searchMatch !== undefined ? (
-                <Highlighted segments={searchMatch.descriptionSegments} />
-              ) : (
-                scenario.description
-              )}
-            </p>
-          )}
+          {scenario.description !== undefined &&
+            scenario.description !== "" && (
+              <p className="scenario-card__desc">
+                {searchMatch !== undefined ? (
+                  <Highlighted segments={searchMatch.descriptionSegments} />
+                ) : (
+                  scenario.description
+                )}
+              </p>
+            )}
 
           {/* Досье: для custom — его шаги человекочитаемо (как в мастере),
               для встроенных — проверки из меты сценария. */}
@@ -295,7 +340,9 @@ export function CatalogScenarioCard({
                     <span className="step-recap__glyph" aria-hidden="true">
                       {stepGlyph(st.type)}
                     </span>
-                    <span className="step-recap__text">{describeDraftStep(st)}</span>
+                    <span className="step-recap__text">
+                      {describeDraftStep(st)}
+                    </span>
                   </li>
                 ))}
               </ol>
@@ -329,12 +376,16 @@ export function CatalogScenarioCard({
                 <div className="similar-list">
                   {similar.length === 0 ? (
                     <p className="hint similar-list__empty">
-                      Похожих не нашлось (по общим suite/тегам/типам шагов/словам заголовка).
+                      Похожих не нашлось (по общим suite/тегам/типам
+                      шагов/словам заголовка).
                     </p>
                   ) : (
                     <ul>
                       {similar.map((sim) => (
-                        <li key={sim.scenario.id} className="similar-list__item">
+                        <li
+                          key={sim.scenario.id}
+                          className="similar-list__item"
+                        >
                           <button
                             type="button"
                             className="link-button similar-list__link"
@@ -343,7 +394,9 @@ export function CatalogScenarioCard({
                           >
                             {sim.scenario.title}
                           </button>
-                          <span className="hint similar-list__reasons">{sim.reasons.join(" · ")}</span>
+                          <span className="hint similar-list__reasons">
+                            {sim.reasons.join(" · ")}
+                          </span>
                         </li>
                       ))}
                     </ul>
@@ -367,12 +420,17 @@ export function CatalogScenarioCard({
           )}
 
           {(scenario.relatedServices ?? []).length > 0 && (
-            <p className="hint">Связанные сервисы: {(scenario.relatedServices ?? []).join(", ")}</p>
+            <p className="hint">
+              Связанные сервисы: {(scenario.relatedServices ?? []).join(", ")}
+            </p>
           )}
 
           {/* Редактирование: custom правится в мастере (заметные кнопки), встроенные —
               код-сценарии (честно объясняем, что кнопки правки нет). */}
-          <div className="scenario-card__manage" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="scenario-card__manage"
+            onClick={(e) => e.stopPropagation()}
+          >
             {isCustom ? (
               <div className="scenario-card__edit">
                 <button
@@ -409,8 +467,9 @@ export function CatalogScenarioCard({
             ) : (
               <div className="scenario-card__edit">
                 <p className="scenario-card__code-note">
-                  🔒 Код-сценарий — шаги правятся в коде или пересоздаются как свой тест (➕ Новый тест, с ИИ).
-                  Управление ниже доступно для всех.
+                  🔒 Код-сценарий — шаги правятся в коде или пересоздаются как
+                  свой тест (➕ Новый тест, с ИИ). Управление ниже доступно для
+                  всех.
                 </p>
                 <button
                   type="button"
@@ -443,13 +502,21 @@ export function CatalogScenarioCard({
             )}
 
             <div className="override-form">
-              <Switch checked={eff.enabled ?? true} onChange={(v) => onToggle("enabled", v)} label="Включён" />
+              <Switch
+                checked={eff.enabled ?? true}
+                onChange={(v) => onToggle("enabled", v)}
+                label="Включён"
+              />
               <Switch
                 checked={eff.quarantined ?? false}
                 onChange={(v) => onToggle("quarantined", v)}
                 label="Карантин"
               />
-              <NotePopover scenarioId={scenario.id} initialNote={eff.note ?? ""} onSave={onNoteSave} />
+              <NotePopover
+                scenarioId={scenario.id}
+                initialNote={eff.note ?? ""}
+                onSave={onNoteSave}
+              />
             </div>
           </div>
         </div>

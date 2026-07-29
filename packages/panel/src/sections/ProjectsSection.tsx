@@ -17,7 +17,11 @@ import { confirmDialog } from "../components/ConfirmModal";
 import { LiveDot } from "../components/LiveDot";
 import { ProjectModal } from "../components/ProjectModal";
 import { SkeletonRows } from "../components/Skeleton";
-import { isLogSourceMuted, logSourceBadgeLabel, TargetLogSourcePanel } from "../components/TargetLogSourcePanel";
+import {
+  isLogSourceMuted,
+  logSourceBadgeLabel,
+  TargetLogSourcePanel,
+} from "../components/TargetLogSourcePanel";
 import { TargetModal } from "../components/TargetModal";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { emitGlobalRefresh, useFetch } from "../hooks";
@@ -29,7 +33,13 @@ interface TargetModalState {
 }
 
 /** Одна строка метаданных цели (подпись + значение, «—» если пусто). */
-function TargetMeta({ label, value }: { label: string; value?: string }): JSX.Element {
+function TargetMeta({
+  label,
+  value,
+}: {
+  label: string;
+  value?: string;
+}): JSX.Element {
   return (
     <div className="target-card__meta-item">
       <span className="target-card__meta-k">{label}</span>
@@ -70,13 +80,22 @@ function TargetCard({
         <strong className="target-card__name">{target.name}</strong>
         <span className="chip chip--muted">{target.env}</span>
         <span
+          className={`chip ${target.riskClass === "live" ? "chip--warn" : "chip--muted"}`}
+        >
+          {target.riskClass === "live" ? "живой сайт" : "безопасная цель"}
+        </span>
+        <span
           className={`chip ${isLogSourceMuted(target) ? "chip--muted" : ""}`}
           title="Источник серверных логов, настроенный для этой цели"
         >
           {logSourceBadgeLabel(target)}
         </span>
         {isActive && (
-          <span className="badge" style={{ color: "var(--c-ok)" }} title="Активная цель проекта">
+          <span
+            className="badge"
+            style={{ color: "var(--c-ok)" }}
+            title="Активная цель проекта"
+          >
             <span className="badge__dot" aria-hidden="true" />
             активна
           </span>
@@ -89,29 +108,52 @@ function TargetCard({
         <TargetMeta label="cookie" value={target.sessionCookieName} />
         <TargetMeta label="домен cookie" value={target.sessionCookieDomain} />
       </div>
-      {target.note !== undefined && target.note !== "" && <p className="hint">{target.note}</p>}
+      {target.note !== undefined && target.note !== "" && (
+        <p className="hint">{target.note}</p>
+      )}
       <div className="target-card__actions">
         <button
           type="button"
           className="btn-sm"
           disabled={busy || isActive}
           onClick={onActivate}
-          title={isActive ? "Цель уже активна" : "Сделать активной целью проекта"}
+          title={
+            isActive ? "Цель уже активна" : "Сделать активной целью проекта"
+          }
         >
           {isActive ? "активна" : "Сделать активной"}
         </button>
-        <button type="button" className="btn-sm" disabled={busy} onClick={onEdit}>
+        <button
+          type="button"
+          className="btn-sm"
+          disabled={busy}
+          onClick={onEdit}
+        >
           Изменить
         </button>
-        <button type="button" className="btn-sm" onClick={() => setLogOpen((v) => !v)} aria-expanded={logOpen}>
+        <button
+          type="button"
+          className="btn-sm"
+          onClick={() => setLogOpen((v) => !v)}
+          aria-expanded={logOpen}
+        >
           Источник логов {logOpen ? "▴" : "▾"}
         </button>
-        <button type="button" className="btn-sm btn-sm--danger" disabled={busy} onClick={onDelete}>
+        <button
+          type="button"
+          className="btn-sm btn-sm--danger"
+          disabled={busy}
+          onClick={onDelete}
+        >
           {busy ? "…" : "Удалить"}
         </button>
       </div>
       {logOpen && (
-        <TargetLogSourcePanel projectId={projectId} target={target} onSaved={onLogSourceChanged} />
+        <TargetLogSourcePanel
+          projectId={projectId}
+          target={target}
+          onSaved={onLogSourceChanged}
+        />
       )}
     </div>
   );
@@ -151,15 +193,26 @@ function ProjectCard({
     <div className={`project-card ${isActive ? "project-card--active" : ""}`}>
       <div className="project-card__head">
         <strong className="project-card__title">{project.name}</strong>
-        {project.isDefault === true && <span className="chip chip--muted">по умолчанию</span>}
+        {project.isDefault === true && (
+          <span className="chip chip--muted">по умолчанию</span>
+        )}
         {isActive && (
-          <span className="badge" style={{ color: "var(--c-ok)" }} title="Активный проект — скоуп всей панели">
+          <span
+            className="badge"
+            style={{ color: "var(--c-ok)" }}
+            title="Активный проект — скоуп всей панели"
+          >
             <span className="badge__dot" aria-hidden="true" />
             активен
           </span>
         )}
         <span className="project-card__count">
-          {targets.length} {targets.length === 1 ? "цель" : targets.length < 5 ? "цели" : "целей"}
+          {targets.length}{" "}
+          {targets.length === 1
+            ? "цель"
+            : targets.length < 5
+              ? "цели"
+              : "целей"}
         </span>
       </div>
 
@@ -177,10 +230,20 @@ function ProjectCard({
         >
           {isActive ? "активен" : "Сделать активным"}
         </button>
-        <button type="button" className="btn-sm" disabled={busy} onClick={onEditProject}>
+        <button
+          type="button"
+          className="btn-sm"
+          disabled={busy}
+          onClick={onEditProject}
+        >
           Изменить
         </button>
-        <button type="button" className="btn-sm btn-sm--danger" disabled={busy} onClick={onDeleteProject}>
+        <button
+          type="button"
+          className="btn-sm btn-sm--danger"
+          disabled={busy}
+          onClick={onDeleteProject}
+        >
           {busy ? "…" : "Удалить"}
         </button>
       </div>
@@ -193,7 +256,9 @@ function ProjectCard({
           </button>
         </div>
         {targets.length === 0 ? (
-          <p className="hint">Целей пока нет — добавь сайт/креды кнопкой выше.</p>
+          <p className="hint">
+            Целей пока нет — добавь сайт/креды кнопкой выше.
+          </p>
         ) : (
           <div className="target-list">
             {targets.map((t) => (
@@ -223,9 +288,15 @@ function ProjectCard({
  * активного дёргает глобальный рефреш всех разделов.
  */
 export function ProjectsSection(): JSX.Element {
-  const projectsQuery = useFetch((signal) => listProjects(signal), { intervalMs: 20000 });
-  const activeQuery = useFetch((signal) => getActiveProject(signal), { intervalMs: 20000 });
-  const [projectModal, setProjectModal] = useState<"new" | ProjectDoc | null>(null);
+  const projectsQuery = useFetch((signal) => listProjects(signal), {
+    intervalMs: 20000,
+  });
+  const activeQuery = useFetch((signal) => getActiveProject(signal), {
+    intervalMs: 20000,
+  });
+  const [projectModal, setProjectModal] = useState<"new" | ProjectDoc | null>(
+    null,
+  );
   const [targetModal, setTargetModal] = useState<TargetModalState | null>(null);
   const [busyProjects, setBusyProjects] = useState<Set<string>>(new Set());
   const [busyTargets, setBusyTargets] = useState<Set<string>>(new Set());
@@ -262,7 +333,9 @@ export function ProjectsSection(): JSX.Element {
       pushSuccessToast(`Проект «${p.name}» активен`);
       emitGlobalRefresh();
     } catch (err) {
-      pushErrorToast(`Не удалось активировать: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось активировать: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       markProject(p._id, false);
     }
@@ -271,7 +344,8 @@ export function ProjectsSection(): JSX.Element {
   const onDeleteProject = async (p: ProjectDoc): Promise<void> => {
     const ok = await confirmDialog({
       title: `Удалить проект «${p.name}»?`,
-      message: "Проект и все его цели будут удалены. Сценарии/данные проекта на бэке тоже уйдут.",
+      message:
+        "Проект и все его цели будут удалены. Сценарии/данные проекта на бэке тоже уйдут.",
       confirmLabel: "Удалить",
       cancelLabel: "Отмена",
       danger: true,
@@ -286,27 +360,37 @@ export function ProjectsSection(): JSX.Element {
       if (err instanceof ApiError && err.status === 409) {
         pushErrorToast("Нельзя удалить последний или дефолтный проект");
       } else {
-        pushErrorToast(`Не удалось удалить: ${err instanceof Error ? err.message : String(err)}`);
+        pushErrorToast(
+          `Не удалось удалить: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     } finally {
       markProject(p._id, false);
     }
   };
 
-  const onActivateTarget = async (p: ProjectDoc, t: TargetProfile): Promise<void> => {
+  const onActivateTarget = async (
+    p: ProjectDoc,
+    t: TargetProfile,
+  ): Promise<void> => {
     markTarget(t.id, true);
     try {
       await activateTarget(p._id, t.id);
       pushSuccessToast(`Цель «${t.name}» активна`);
       emitGlobalRefresh();
     } catch (err) {
-      pushErrorToast(`Не удалось активировать цель: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось активировать цель: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       markTarget(t.id, false);
     }
   };
 
-  const onDeleteTarget = async (p: ProjectDoc, t: TargetProfile): Promise<void> => {
+  const onDeleteTarget = async (
+    p: ProjectDoc,
+    t: TargetProfile,
+  ): Promise<void> => {
     const ok = await confirmDialog({
       title: `Удалить цель «${t.name}»?`,
       message: `${t.env} · ${t.webUrl}. Профиль сайта/кредов будет удалён из проекта.`,
@@ -321,7 +405,9 @@ export function ProjectsSection(): JSX.Element {
       pushSuccessToast(`Цель «${t.name}» удалена`);
       emitGlobalRefresh();
     } catch (err) {
-      pushErrorToast(`Не удалось удалить цель: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось удалить цель: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       markTarget(t.id, false);
     }
@@ -329,13 +415,24 @@ export function ProjectsSection(): JSX.Element {
 
   return (
     <div className="page">
-      <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
+      <section
+        className="panel-block"
+        data-augmented-ui="tl-clip br-clip border"
+      >
         <div className="panel-block__header">
           <h2>Проекты</h2>
           <div className="panel-block__header-actions">
-            <LiveDot updatedAt={projectsQuery.updatedAt} intervalMs={20000} stalled={projectsQuery.error !== null} />
+            <LiveDot
+              updatedAt={projectsQuery.updatedAt}
+              intervalMs={20000}
+              stalled={projectsQuery.error !== null}
+            />
             {projectModal === null && (
-              <button type="button" className="btn-sm" onClick={() => setProjectModal("new")}>
+              <button
+                type="button"
+                className="btn-sm"
+                onClick={() => setProjectModal("new")}
+              >
                 ＋ Новый проект
               </button>
             )}
@@ -343,21 +440,27 @@ export function ProjectsSection(): JSX.Element {
         </div>
 
         <p className="help-lead">
-          Проект — контейнер верхнего уровня: под ним живут ЦЕЛИ (сайт + креды: веб/API/админка + cookie сессии).
-          Активный проект и его активная цель скоупят все данные панели. Переключить активный проект можно и сверху,
-          в HUD-полосе.
+          Проект объединяет сайты, тесты и аккаунты. Добавь хотя бы одну цель:
+          достаточно названия и URL сайта; API, админка и cookie нужны только
+          специальным pack-сценариям.
         </p>
 
-        {projectsQuery.error !== null && <ApiErrorBanner error={projectsQuery.error} />}
+        {projectsQuery.error !== null && (
+          <ApiErrorBanner error={projectsQuery.error} />
+        )}
 
         {showSkeleton && <SkeletonRows rows={3} cols={4} />}
 
-        {!showSkeleton && projects.length === 0 && projectsQuery.error === null && (
-          <div className="empty-state">
-            <div className="empty-state__title">▸ Проектов пока нет</div>
-            <div className="empty-state__hint">Создай первый проект кнопкой выше — бэк засеет его шаблонами.</div>
-          </div>
-        )}
+        {!showSkeleton &&
+          projects.length === 0 &&
+          projectsQuery.error === null && (
+            <div className="empty-state">
+              <div className="empty-state__title">▸ Проектов пока нет</div>
+              <div className="empty-state__hint">
+                Создай проект, добавь URL сайта и затем собери первый тест.
+              </div>
+            </div>
+          )}
 
         {projects.length > 0 && (
           <div className="projects-list">
@@ -373,7 +476,9 @@ export function ProjectsSection(): JSX.Element {
                 onDeleteProject={() => void onDeleteProject(p)}
                 onAddTarget={() => setTargetModal({ projectId: p._id })}
                 onActivateTarget={(t) => void onActivateTarget(p, t)}
-                onEditTarget={(t) => setTargetModal({ projectId: p._id, editing: t })}
+                onEditTarget={(t) =>
+                  setTargetModal({ projectId: p._id, editing: t })
+                }
                 onDeleteTarget={(t) => void onDeleteTarget(p, t)}
                 onLogSourceChanged={refreshLocal}
               />

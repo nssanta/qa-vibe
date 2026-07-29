@@ -62,6 +62,7 @@ export function createApp(deps: {
       store: deps.store,
       runner: deps.runner,
       catalogPath: deps.catalogPath,
+      testPackRoot: resolve(deps.config.e2eDir, "../.."),
       hitl: deps.hitl,
       vault: deps.vault,
       live: deps.live,

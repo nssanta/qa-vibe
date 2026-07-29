@@ -121,6 +121,34 @@ export function CatalogSection({
     intervalMs: 30000,
   });
   const activeProjectId = activeProjectFetch.data?.project?._id ?? "";
+  const targetForEnv = (env: string) =>
+    activeProjectFetch.data?.project.targets.find(
+      (target) => target.env === env,
+    );
+
+  const confirmTarget = async (
+    title: string,
+    env: string,
+  ): Promise<{ targetId?: string; safetyMode?: "confirmed" } | undefined> => {
+    const target = targetForEnv(env);
+    const live =
+      target?.riskClass === "live" ||
+      (target?.riskClass === undefined && target?.env === "prod");
+    if (live) {
+      const ok = await confirmDialog({
+        title: "Запуск на живом сайте",
+        message: `${title} будет запущен на ${target?.webUrl ?? env}. Продолжить?`,
+        confirmLabel: "Подтвердить запуск",
+        cancelLabel: "Отмена",
+        danger: true,
+      });
+      if (!ok) return undefined;
+    }
+    return {
+      ...(target ? { targetId: target.id } : {}),
+      ...(live ? { safetyMode: "confirmed" as const } : {}),
+    };
+  };
   const copyProjectOptions: SelectOption[] = (
     projectsFetch.data?.projects ?? []
   )
@@ -280,6 +308,10 @@ export function CatalogSection({
   };
 
   const toggleSelected = (id: string): void => {
+    if (scenarios.find((scenario) => scenario.id === id)?.kind === "manual") {
+      pushErrorToast("Ручные проверки нельзя добавить в автоматический прогон");
+      return;
+    }
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -299,10 +331,19 @@ export function CatalogSection({
 
   /** Запустить один сценарий (кнопка ▶ на карточке) — env берётся из глобального селектора. */
   const runSingle = async (scenario: ScenarioMeta): Promise<void> => {
+    if (scenario.kind === "manual") {
+      pushErrorToast(
+        "Это ручная проверка: раскрой карточку и выполни пункты самостоятельно",
+      );
+      return;
+    }
+    const target = await confirmTarget(`Тест «${scenario.title}»`, globalEnv);
+    if (!target) return;
     setSingleRunning((prev) => new Set(prev).add(scenario.id));
     try {
       const res = await createRun({
         env: globalEnv,
+        ...target,
         scenarios: [scenario.id],
         actor: "panel",
         ...(parsedAccount !== null
@@ -532,10 +573,16 @@ export function CatalogSection({
   const runBulk = async (): Promise<void> => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
+    const target = await confirmTarget(
+      `Набор из ${ids.length} тестов`,
+      bulkEnv,
+    );
+    if (!target) return;
     setBulkSubmitting(true);
     try {
       const res = await createRun({
         env: bulkEnv,
+        ...target,
         scenarios: ids,
         platforms:
           bulkPlatforms.size > 0
