@@ -25,12 +25,30 @@ import { StatusBadge } from "../components/StatusBadge";
 import { IconChevron, IconCopy } from "../components/icons";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { getActiveProject } from "../api/projects";
-import { openCatalogWithSearch, useFetch, useGrowthHighlight, type Route } from "../hooks";
-import { describeRunWhat, formatDateTime, formatDuration, runDurationMs, stripAnsi, testKey } from "../format";
+import {
+  openCatalogWithSearch,
+  useFetch,
+  useGrowthHighlight,
+  type Route,
+} from "../hooks";
+import {
+  describeRunWhat,
+  formatDateTime,
+  formatDuration,
+  runDurationMs,
+  stripAnsi,
+  testKey,
+} from "../format";
 import { describeDraftStep, stepGlyph } from "../steps";
 import { classifyStatus } from "../statusKinds";
 import { resolveTargetHost } from "../target";
-import type { AiDiagnosisEntry, RunStatus, RunTestAttachment, RunTestResult, ScenarioMeta } from "../types";
+import type {
+  AiDiagnosisEntry,
+  RunStatus,
+  RunTestAttachment,
+  RunTestResult,
+  ScenarioMeta,
+} from "../types";
 import "../styles/live-log.css";
 import "../styles/run-events.css";
 
@@ -43,7 +61,8 @@ type StatusFilter = "all" | "failed" | "skipped";
  * «SSE» — браузерная наблюдаемость прогона (см. BrowserEventsTab, задача #19);
  * «Логи сервера» — серверные логи из Grafana/Loki (см. ServerLogsTab).
  */
-type DetailView = "overview" | "step" | "console" | "network" | "sse" | "serverLogs";
+type DetailView =
+  "overview" | "step" | "console" | "network" | "sse" | "serverLogs";
 
 /** Подписи вкладок деталки прогона — единый источник для заголовка и кнопок-табов. */
 const DETAIL_TABS: { id: DetailView; label: string }[] = [
@@ -84,7 +103,11 @@ const ATTACHMENT_LABEL: Record<string, string> = {
  *
  * @param attachments Артефакты теста (video/screenshot/trace).
  */
-function TestAttachments({ attachments }: { attachments: RunTestAttachment[] }): JSX.Element {
+function TestAttachments({
+  attachments,
+}: {
+  attachments: RunTestAttachment[];
+}): JSX.Element {
   const screenshots = attachments.filter((a) => a.kind === "screenshot");
   const videos = attachments.filter((a) => a.kind === "video");
   const traces = attachments.filter((a) => a.kind === "trace");
@@ -103,12 +126,22 @@ function TestAttachments({ attachments }: { attachments: RunTestAttachment[] }):
             title="Открыть скриншот в новой вкладке"
             onClick={(e) => e.stopPropagation()}
           >
-            <img src={artifactUrl(a.path)} alt="скриншот падения" loading="lazy" />
-            <span className="attachment__cap">{ATTACHMENT_LABEL.screenshot} ↗</span>
+            <img
+              src={artifactUrl(a.path)}
+              alt="скриншот падения"
+              loading="lazy"
+            />
+            <span className="attachment__cap">
+              {ATTACHMENT_LABEL.screenshot} ↗
+            </span>
           </a>
         ))}
         {videos.map((a, i) => (
-          <div key={`v-${i}`} className="attachment attachment--video" onClick={(e) => e.stopPropagation()}>
+          <div
+            key={`v-${i}`}
+            className="attachment attachment--video"
+            onClick={(e) => e.stopPropagation()}
+          >
             {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
             <video src={artifactUrl(a.path)} controls preload="metadata" />
             <span className="attachment__cap">{ATTACHMENT_LABEL.video}</span>
@@ -129,7 +162,9 @@ function TestAttachments({ attachments }: { attachments: RunTestAttachment[] }):
               {ATTACHMENT_LABEL.trace} ↗
             </a>
           ))}
-          <span className="hint">трейс открывается в Playwright Trace Viewer (trace.playwright.dev)</span>
+          <span className="hint">
+            трейс открывается в Playwright Trace Viewer (trace.playwright.dev)
+          </span>
         </div>
       )}
     </div>
@@ -168,8 +203,12 @@ function TestRow({
   diagnosesReady: boolean;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
-  const hasError = test.error !== undefined && test.error !== null && test.error !== "";
-  const hasScenarioId = test.scenarioId !== undefined && test.scenarioId !== null && test.scenarioId !== "";
+  const hasError =
+    test.error !== undefined && test.error !== null && test.error !== "";
+  const hasScenarioId =
+    test.scenarioId !== undefined &&
+    test.scenarioId !== null &&
+    test.scenarioId !== "";
   const isFail = classifyStatus(test.status) === "fail";
 
   // Custom-сценарий (kind:"custom" из каталога) несёт свои steps — показываем их
@@ -177,7 +216,10 @@ function TestRow({
   // каталоге не нашлась (сценарий изменён/архивирован): не пугаем «вне каталога».
   const isCustomScenario = scenario?.kind === "custom";
   const customSteps = scenario?.steps ?? [];
-  const isStaleCustom = scenario === undefined && hasScenarioId && test.scenarioId!.startsWith("custom.");
+  const isStaleCustom =
+    scenario === undefined &&
+    hasScenarioId &&
+    test.scenarioId!.startsWith("custom.");
 
   const cleanError = hasError ? stripAnsi(test.error!) : "";
 
@@ -233,9 +275,10 @@ function TestRow({
                       Открыть в Каталоге →
                     </button>
                   </div>
-                  {scenario.description !== undefined && scenario.description !== "" && (
-                    <p className="hint">{scenario.description}</p>
-                  )}
+                  {scenario.description !== undefined &&
+                    scenario.description !== "" && (
+                      <p className="hint">{scenario.description}</p>
+                    )}
                   {/* Custom-сценарий: показываем его ШАГИ человекочитаемо (тот же
                       формат, что в мастере), а не авто-checks вида «шаг 1: open_page». */}
                   {isCustomScenario && customSteps.length > 0 ? (
@@ -244,10 +287,15 @@ function TestRow({
                       <ol className="step-recap">
                         {customSteps.map((st, i) => (
                           <li key={i} className="step-recap__item">
-                            <span className="step-recap__glyph" aria-hidden="true">
+                            <span
+                              className="step-recap__glyph"
+                              aria-hidden="true"
+                            >
                               {stepGlyph(st.type)}
                             </span>
-                            <span className="step-recap__text">{describeDraftStep(st)}</span>
+                            <span className="step-recap__text">
+                              {describeDraftStep(st)}
+                            </span>
                           </li>
                         ))}
                       </ol>
@@ -264,7 +312,8 @@ function TestRow({
                       </>
                     )
                   )}
-                  {(scenario.suites.length > 0 || scenario.platforms.length > 0) && (
+                  {(scenario.suites.length > 0 ||
+                    scenario.platforms.length > 0) && (
                     <div className="chip-row">
                       {scenario.suites.map((s) => (
                         <Chip key={`s-${s}`} tone="muted">
@@ -300,7 +349,10 @@ function TestRow({
                 <details className="tech-error">
                   <summary>Показать техническую ошибку</summary>
                   <div className="error-block">
-                    <button className="link-button" onClick={(e) => void onCopy(e)}>
+                    <button
+                      className="link-button"
+                      onClick={(e) => void onCopy(e)}
+                    >
                       <IconCopy /> копировать ошибку
                     </button>
                     <pre className="error-pre">{cleanError}</pre>
@@ -308,9 +360,10 @@ function TestRow({
                 </details>
               )}
 
-              {test.attachments !== undefined && test.attachments.length > 0 && (
-                <TestAttachments attachments={test.attachments} />
-              )}
+              {test.attachments !== undefined &&
+                test.attachments.length > 0 && (
+                  <TestAttachments attachments={test.attachments} />
+                )}
             </div>
           </td>
         </tr>
@@ -331,7 +384,11 @@ function BlockMeter({ cells = 14 }: { cells?: number }): JSX.Element {
   return (
     <div className="block-meter" aria-hidden="true">
       {Array.from({ length: cells }).map((_, i) => (
-        <span key={i} className="block-meter__cell" style={{ animationDelay: `${(i / cells) * 1.1}s` }} />
+        <span
+          key={i}
+          className="block-meter__cell"
+          style={{ animationDelay: `${(i / cells) * 1.1}s` }}
+        />
       ))}
     </div>
   );
@@ -398,18 +455,28 @@ function TerminalLog({
       )}
       {initializing && (
         <div className="term-log__line term-log__ok">
-          ▸ Инициализация: Playwright поднимает браузеры и читает каталог (~40 сек)
+          ▸ Инициализация: Playwright поднимает браузеры и читает каталог (~40
+          сек)
           <span className="term-log__dots" aria-hidden="true" />
         </div>
       )}
       {tests.map((t, i) => (
         <div key={i} className="term-log__line">
-          <span className="term-log__seq">{String(i + 1).padStart(3, "0")}</span>{" "}
-          <span className={statusLogClass(t.status)}>{statusToken(t.status)}</span> {t.project} :: {t.title}
+          <span className="term-log__seq">
+            {String(i + 1).padStart(3, "0")}
+          </span>{" "}
+          <span className={statusLogClass(t.status)}>
+            {statusToken(t.status)}
+          </span>{" "}
+          {t.project} :: {t.title}
           {t.durationMs > 0 ? `  ·  ${formatDuration(t.durationMs)}` : ""}
         </div>
       ))}
-      {summary !== null && <div className={`term-log__line ${statusLogClass(status)}`}>{summary}</div>}
+      {summary !== null && (
+        <div className={`term-log__line ${statusLogClass(status)}`}>
+          {summary}
+        </div>
+      )}
       {(live || queued) && (
         <div className="term-log__line term-log__cursor" aria-hidden="true">
           <span className="term-log__seq">&gt;</span>{" "}
@@ -458,7 +525,8 @@ function RunProgressPanel({
           <span className="spinner" aria-hidden="true" />
           <span>
             Инициализация: Playwright поднимает браузеры и читает каталог
-            <span className="term-log__dots" aria-hidden="true" /> обычно ~40 сек, это нормально
+            <span className="term-log__dots" aria-hidden="true" /> обычно ~40
+            сек, это нормально
           </span>
         </div>
       )}
@@ -470,7 +538,10 @@ function RunProgressPanel({
         aria-valuemax={100}
       >
         {Array.from({ length: PROGRESS_SEGMENTS }).map((_, i) => (
-          <span key={i} className={`run-progress__seg ${i < filled ? "run-progress__seg--on" : ""}`} />
+          <span
+            key={i}
+            className={`run-progress__seg ${i < filled ? "run-progress__seg--on" : ""}`}
+          />
         ))}
       </div>
       <div className="run-progress__ascii" aria-hidden="true">
@@ -482,7 +553,9 @@ function RunProgressPanel({
           <span className="spinner" aria-hidden="true" />
           <span>
             Сейчас выполняется: <strong>{currentTitle}</strong>
-            {currentProject !== null && <span className="hint"> ({currentProject})</span>}
+            {currentProject !== null && (
+              <span className="hint"> ({currentProject})</span>
+            )}
           </span>
         </div>
       )}
@@ -668,7 +741,9 @@ function LiveScreen({
       //    статусом) — реальный конец: гасим экран, как раньше.
       let notStarted = false;
       try {
-        const d = JSON.parse((e as MessageEvent<string>).data) as { reason?: string };
+        const d = JSON.parse((e as MessageEvent<string>).data) as {
+          reason?: string;
+        };
         if (
           typeof d.reason === "string" &&
           (d.reason.includes("queued") ||
@@ -681,7 +756,10 @@ function LiveScreen({
         // Пустой/битый data — трактуем как штатное завершение прогона.
       }
       if (notStarted) {
-        retryTimer = window.setTimeout(() => setReconnectTick((t) => t + 1), 1000);
+        retryTimer = window.setTimeout(
+          () => setReconnectTick((t) => t + 1),
+          1000,
+        );
       } else {
         setEnded(true);
       }
@@ -704,7 +782,8 @@ function LiveScreen({
 
   // Синхронизация состояния кнопки с реальным fullscreen (Esc/системный выход).
   useEffect(() => {
-    const onFs = (): void => setIsFullscreen(document.fullscreenElement !== null);
+    const onFs = (): void =>
+      setIsFullscreen(document.fullscreenElement !== null);
     document.addEventListener("fullscreenchange", onFs);
     return () => document.removeEventListener("fullscreenchange", onFs);
   }, []);
@@ -723,7 +802,10 @@ function LiveScreen({
 
   const showDone = finished || ended;
   // Титр текущего действия: пока идёт — текущий тест/шаг, иначе — «завершено».
-  const nowLabel = currentTitle !== null && currentTitle !== "" ? currentTitle : "выполняется тест";
+  const nowLabel =
+    currentTitle !== null && currentTitle !== ""
+      ? currentTitle
+      : "выполняется тест";
 
   // Управление доступно только пока прогон живой (не завершён). controlMode —
   // выбор пользователя; controlActive — фактическая активность режима.
@@ -780,7 +862,13 @@ function LiveScreen({
       const p = normalizedPoint(e.clientX, e.clientY, img);
       if (p === null) return;
       e.preventDefault();
-      send({ type: "scroll", x: p.x, y: p.y, deltaY: e.deltaY, deltaX: e.deltaX });
+      send({
+        type: "scroll",
+        x: p.x,
+        y: p.y,
+        deltaY: e.deltaY,
+        deltaX: e.deltaX,
+      });
     };
 
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -807,15 +895,31 @@ function LiveScreen({
   }, [controlActive, seq]);
 
   return (
-    <section className="panel-block live-screen" data-augmented-ui="tl-clip br-clip border">
+    <section
+      className="panel-block live-screen"
+      data-augmented-ui="tl-clip br-clip border"
+    >
       <div className="panel-block__header">
         <h2>👁 Живой экран</h2>
-        <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+        <div
+          style={{
+            display: "flex",
+            gap: "8px",
+            alignItems: "center",
+            flexWrap: "wrap",
+          }}
+        >
           {!showDone && (
-            <div className="filter-tabs" role="group" aria-label="Режим живого экрана">
+            <div
+              className="filter-tabs"
+              role="group"
+              aria-label="Режим живого экрана"
+            >
               <button
                 type="button"
-                className={!controlMode ? "filter-tab filter-tab--active" : "filter-tab"}
+                className={
+                  !controlMode ? "filter-tab filter-tab--active" : "filter-tab"
+                }
                 onClick={() => setControlMode(false)}
                 title="Только наблюдение (по умолчанию)"
               >
@@ -823,7 +927,9 @@ function LiveScreen({
               </button>
               <button
                 type="button"
-                className={controlMode ? "filter-tab filter-tab--active" : "filter-tab"}
+                className={
+                  controlMode ? "filter-tab filter-tab--active" : "filter-tab"
+                }
                 onClick={() => {
                   setControlMode(true);
                   // Фокус на вьюпорт — чтобы сразу заработала клавиатура.
@@ -839,7 +945,11 @@ function LiveScreen({
             type="button"
             className="live-screen__fs-btn"
             onClick={toggleFullscreen}
-            title={isFullscreen ? "Выйти из полноэкранного режима (Esc)" : "Развернуть на весь экран"}
+            title={
+              isFullscreen
+                ? "Выйти из полноэкранного режима (Esc)"
+                : "Развернуть на весь экран"
+            }
           >
             {isFullscreen ? "⇲ Свернуть" : "⛶ Во весь экран"}
           </button>
@@ -847,19 +957,30 @@ function LiveScreen({
       </div>
 
       {/* Заметный титр текущего действия — «один взгляд, живёт или нет». */}
-      <div className={`live-screen__status ${showDone ? "live-screen__status--done" : ""}`}>
+      <div
+        className={`live-screen__status ${showDone ? "live-screen__status--done" : ""}`}
+      >
         {showDone ? (
-          <span className="live-screen__now">■ завершено — запись самого длинного теста прогона (не весь прогон)</span>
+          <span className="live-screen__now">
+            ■ завершено — запись самого длинного теста прогона (не весь прогон)
+          </span>
         ) : (
           <>
             <span className="live-screen__now">
               ▸ сейчас: <strong>{nowLabel}</strong>
-              {currentProject !== null && <span className="hint"> ({currentProject})</span>}
+              {currentProject !== null && (
+                <span className="hint"> ({currentProject})</span>
+              )}
             </span>
             <span className="live-screen__live" aria-live="polite">
               <span className="live-screen__badge-dot" aria-hidden="true" />
               {controlActive ? "УПРАВЛЕНИЕ" : "LIVE"}
-              {frame !== null && <span className="live-screen__frame"> · кадр {frame.frameNo}</span>}
+              {frame !== null && (
+                <span className="live-screen__frame">
+                  {" "}
+                  · кадр {frame.frameNo}
+                </span>
+              )}
             </span>
           </>
         )}
@@ -871,16 +992,17 @@ function LiveScreen({
           style={{
             marginTop: "8px",
             padding: "8px 12px",
-            border: "1px solid color-mix(in srgb, var(--accent) 45%, transparent)",
+            border:
+              "1px solid color-mix(in srgb, var(--accent) 45%, transparent)",
             borderRadius: "4px",
             background: "color-mix(in srgb, var(--accent) 8%, transparent)",
             fontSize: "13px",
             color: "var(--text)",
           }}
         >
-          🕹 <strong>Управление включено.</strong> Наводи, кликай и печатай прямо в экране ниже.
-          Клавиатура работает, когда экран в фокусе (кликни по нему). Скролл — колесом мыши.
-          Работает только для Chromium-прогонов.
+          🕹 <strong>Управление включено.</strong> Наводи, кликай и печатай прямо
+          в экране ниже. Клавиатура работает, когда экран в фокусе (кликни по
+          нему). Скролл — колесом мыши. Работает только для Chromium-прогонов.
         </div>
       )}
 
@@ -889,11 +1011,17 @@ function LiveScreen({
         ref={viewportRef}
         tabIndex={controlActive ? 0 : -1}
         aria-label={
-          controlActive ? "Живой экран — режим управления: кликай и печатай прямо здесь" : undefined
+          controlActive
+            ? "Живой экран — режим управления: кликай и печатай прямо здесь"
+            : undefined
         }
         style={
           controlActive
-            ? { cursor: "crosshair", outline: "2px solid var(--accent)", outlineOffset: "-2px" }
+            ? {
+                cursor: "crosshair",
+                outline: "2px solid var(--accent)",
+                outlineOffset: "-2px",
+              }
             : undefined
         }
       >
@@ -927,28 +1055,40 @@ function LiveScreen({
         )}
         {showDone && videoUrl === null && (
           <div className="live-screen__done">
-            <span>Прогон завершён. Запись появится здесь, как только будет готова — обнови страницу.</span>
+            <span>
+              Прогон завершён. Запись появится здесь, как только будет готова —
+              обнови страницу.
+            </span>
           </div>
         )}
       </div>
       <p className="hint live-screen__foot">
-        Экран браузера в реальном времени во время теста. «Взять управление» — кликать и печатать прямо
-        в трансляции (только Chromium-прогоны).
+        Экран браузера в реальном времени во время теста. «Взять управление» —
+        кликать и печатать прямо в трансляции (только Chromium-прогоны).
       </p>
     </section>
   );
 }
 
 /** Страница деталки прогона: шапка со статистикой + живой прогресс + фильтр/группировка тестов. */
-export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (route: Route) => void }): JSX.Element {
+export function RunDetailSection({
+  seq,
+  navigate,
+}: {
+  seq: number;
+  navigate: (route: Route) => void;
+}): JSX.Element {
   // Пока прогон реально выполняется — опрос каждые 2с (см. п.2 ТЗ). До первого
   // ответа и пока прогон в очереди — умеренный опрос (3с), чтобы не пропустить
   // старт. После завершения — опрос не нужен вовсе (0 = выключен).
   const [pollMs, setPollMs] = useState(3000);
-  const { data, error, loading, refresh, updatedAt } = useFetch((signal) => getRun(seq, signal), {
-    intervalMs: pollMs,
-    deps: [seq],
-  });
+  const { data, error, loading, refresh, updatedAt } = useFetch(
+    (signal) => getRun(seq, signal),
+    {
+      intervalMs: pollMs,
+      deps: [seq],
+    },
+  );
 
   // Каталог для «голов» сценариев в раскрытых строках тестов (маппинг по scenarioId).
   // Меняется редко — тянем раз и держим (без polling).
@@ -957,7 +1097,9 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
   // Активный проект — «цель» прогона показываем по реальной цели проекта
   // (задача #47), а не по захардкоженной под один продукт карте. Недоступность
   // (404/501) не страшна — resolveTargetHost сам откатится на targetHost(env).
-  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), { intervalMs: 30000 });
+  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), {
+    intervalMs: 30000,
+  });
   const activeProject = activeProjectQuery.data?.project ?? null;
   const activeTarget = activeProjectQuery.data?.target ?? null;
   const scenarioById = useMemo(() => {
@@ -968,7 +1110,12 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
 
   const status = data?.run.status;
   useEffect(() => {
-    const desired = status === "running" ? 2000 : status === "queued" || status === undefined ? 3000 : 0;
+    const desired =
+      status === "running"
+        ? 2000
+        : status === "queued" || status === undefined
+          ? 3000
+          : 0;
     setPollMs(desired);
   }, [status]);
 
@@ -985,22 +1132,30 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
       pushSuccessToast(`Прогон #${seq} остановлен`);
       refresh();
     } catch (err) {
-      pushErrorToast(`Не удалось остановить: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось остановить: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setStopping(false);
     }
   };
 
-  /** Повторить прогон с той же конфигурацией (suite ИЛИ scenarios, env, platforms). */
+  /** Повторить прогон с тем же launch-context, а не только suite/env. */
   const onRepeat = async (): Promise<void> => {
     if (data === null) return;
     setRepeating(true);
     try {
       const run = data.run;
-      const body: { suite?: string; env: string; platforms?: string; scenarios?: string[]; actor?: string } = {
+      const body: Parameters<typeof createRun>[0] = {
         env: run.env,
         actor: "panel",
         platforms: run.platforms !== "" ? run.platforms : undefined,
+        live: run.live,
+        accountId: run.accountId,
+        role: run.accountRole,
+        sessionName: run.sessionName,
+        browserState: run.browserState,
+        browserProfile: run.browserProfile,
       };
       if (run.scenarios !== undefined && run.scenarios.length > 0) {
         body.scenarios = run.scenarios;
@@ -1008,11 +1163,14 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
         body.suite = run.suite;
       }
       const res = await createRun(body);
-      pushSuccessToast(`Прогон #${res.seq} поставлен в очередь (повтор #${seq}) — открыть →`, () =>
-        navigate({ name: "run-detail", seq: res.seq }),
+      pushSuccessToast(
+        `Прогон #${res.seq} поставлен в очередь (повтор #${seq}) — открыть →`,
+        () => navigate({ name: "run-detail", seq: res.seq }),
       );
     } catch (err) {
-      pushErrorToast(`Не удалось повторить прогон: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось повторить прогон: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setRepeating(false);
     }
@@ -1040,13 +1198,20 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
   }, [diagnosesQuery.data]);
   // «Готов» — bulk-запрос хотя бы раз ответил (успехом или ошибкой): не
   // показываем «ИИ ещё не проанализировал» во время самой первой загрузки.
-  const diagnosesReady = diagnosesQuery.data !== null || diagnosesQuery.error !== null;
+  const diagnosesReady =
+    diagnosesQuery.data !== null || diagnosesQuery.error !== null;
   useEffect(() => {
     const terminal =
-      status === "passed" || status === "failed" || status === "stopped" || status === "error";
+      status === "passed" ||
+      status === "failed" ||
+      status === "stopped" ||
+      status === "error";
     const missing =
       terminal &&
-      perTest.some((t) => classifyStatus(t.status) === "fail" && !diagnosesById.has(testKey(t)));
+      perTest.some(
+        (t) =>
+          classifyStatus(t.status) === "fail" && !diagnosesById.has(testKey(t)),
+      );
     setDiagnosesPollMs(missing ? 4000 : 0);
   }, [status, perTest, diagnosesById]);
 
@@ -1060,7 +1225,12 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
   const relatedServicesForRun = useMemo(() => {
     const set = new Set<string>();
     for (const t of perTest) {
-      if (t.scenarioId === undefined || t.scenarioId === null || t.scenarioId === "") continue;
+      if (
+        t.scenarioId === undefined ||
+        t.scenarioId === null ||
+        t.scenarioId === ""
+      )
+        continue;
       const scenario = scenarioById.get(t.scenarioId);
       for (const svc of scenario?.relatedServices ?? []) set.add(svc);
     }
@@ -1071,7 +1241,12 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
   const failedScenarioIds = useMemo(() => {
     const ids = new Set<string>();
     for (const t of perTest) {
-      if (classifyStatus(t.status) === "fail" && t.scenarioId !== undefined && t.scenarioId !== null && t.scenarioId !== "") {
+      if (
+        classifyStatus(t.status) === "fail" &&
+        t.scenarioId !== undefined &&
+        t.scenarioId !== null &&
+        t.scenarioId !== ""
+      ) {
         ids.add(t.scenarioId);
       }
     }
@@ -1083,13 +1258,27 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
     if (data === null || failedScenarioIds.length === 0) return;
     setRerunningFailed(true);
     try {
-      const res = await createRun({ env: data.run.env, scenarios: failedScenarioIds, actor: "panel" });
+      const run = data.run;
+      const res = await createRun({
+        env: run.env,
+        scenarios: failedScenarioIds,
+        actor: "panel",
+        platforms: run.platforms !== "" ? run.platforms : undefined,
+        live: run.live,
+        accountId: run.accountId,
+        role: run.accountRole,
+        sessionName: run.sessionName,
+        browserState: run.browserState,
+        browserProfile: run.browserProfile,
+      });
       pushSuccessToast(
         `Прогон #${res.seq} (${failedScenarioIds.length} упавших) поставлен в очередь — открыть →`,
         () => navigate({ name: "run-detail", seq: res.seq }),
       );
     } catch (err) {
-      pushErrorToast(`Не удалось перезапустить упавшие: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось перезапустить упавшие: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setRerunningFailed(false);
     }
@@ -1100,12 +1289,20 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
   // не подсвечивая уже имевшиеся строки как "новые".
   const newIndices = useGrowthHighlight(perTest.length, seq);
 
-  const indexedTests: IndexedTest[] = useMemo(() => perTest.map((test, idx) => ({ test, idx })), [perTest]);
+  const indexedTests: IndexedTest[] = useMemo(
+    () => perTest.map((test, idx) => ({ test, idx })),
+    [perTest],
+  );
 
   const filtered = useMemo(() => {
     if (filter === "all") return indexedTests;
-    if (filter === "failed") return indexedTests.filter(({ test }) => classifyStatus(test.status) === "fail");
-    return indexedTests.filter(({ test }) => classifyStatus(test.status) === "skip");
+    if (filter === "failed")
+      return indexedTests.filter(
+        ({ test }) => classifyStatus(test.status) === "fail",
+      );
+    return indexedTests.filter(
+      ({ test }) => classifyStatus(test.status) === "skip",
+    );
   }, [indexedTests, filter]);
 
   const grouped = useMemo(() => {
@@ -1118,10 +1315,17 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
     return Array.from(map.entries());
   }, [filtered]);
 
-  const maxMs = useMemo(() => filtered.reduce((m, { test }) => Math.max(m, test.durationMs), 0), [filtered]);
+  const maxMs = useMemo(
+    () => filtered.reduce((m, { test }) => Math.max(m, test.durationMs), 0),
+    [filtered],
+  );
 
-  const failedCount = perTest.filter((t) => classifyStatus(t.status) === "fail").length;
-  const skippedCount = perTest.filter((t) => classifyStatus(t.status) === "skip").length;
+  const failedCount = perTest.filter(
+    (t) => classifyStatus(t.status) === "fail",
+  ).length;
+  const skippedCount = perTest.filter(
+    (t) => classifyStatus(t.status) === "skip",
+  ).length;
 
   // Финальная строка-итог для терминального лога (терминальные статусы) — чтобы
   // лог заканчивался человеческим резюме, а не обрывался на последнем тесте.
@@ -1129,10 +1333,16 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
     if (data === null) return null;
     const st = data.run.status;
     const stats = data.run.stats;
-    if (stats === undefined || (st !== "passed" && st !== "failed" && st !== "stopped")) return null;
-    const totalTests = stats.passed + stats.failed + stats.skipped + stats.flaky;
+    if (
+      stats === undefined ||
+      (st !== "passed" && st !== "failed" && st !== "stopped")
+    )
+      return null;
+    const totalTests =
+      stats.passed + stats.failed + stats.skipped + stats.flaky;
     const dur = formatDuration(runDurationMs(data.run));
-    if (st === "passed") return `■ Прогон завершён успешно: ${stats.passed}/${totalTests} прошли за ${dur}`;
+    if (st === "passed")
+      return `■ Прогон завершён успешно: ${stats.passed}/${totalTests} прошли за ${dur}`;
     if (st === "failed")
       return `■ Прогон завершён: ${stats.passed}/${totalTests} прошли, ${stats.failed} упали за ${dur}`;
     return `■ Прогон остановлен: успели пройти ${stats.passed}/${totalTests} за ${dur}`;
@@ -1140,7 +1350,10 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
 
   return (
     <div className="page">
-      <button className="link-button" onClick={() => navigate({ name: "dashboard" })}>
+      <button
+        className="link-button"
+        onClick={() => navigate({ name: "dashboard" })}
+      >
         ← к списку прогонов
       </button>
 
@@ -1149,20 +1362,33 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
 
       {data !== null && (
         <>
-          <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
+          <section
+            className="panel-block"
+            data-augmented-ui="tl-clip br-clip border"
+          >
             <div className="panel-block__header">
               <h2>
-                Прогон #{data.run.seq} · {describeRunWhat(data.run)} · {data.run.env} · {formatDateTime(data.run.createdAt)}
+                Прогон #{data.run.seq} · {describeRunWhat(data.run)} ·{" "}
+                {data.run.env} · {formatDateTime(data.run.createdAt)}
               </h2>
               <span className="run-detail__head-meta">
-                {(data.run.status === "running" || data.run.status === "queued") && (
-                  <LiveDot updatedAt={updatedAt} intervalMs={pollMs > 0 ? pollMs : undefined} stalled={error !== null} />
+                {(data.run.status === "running" ||
+                  data.run.status === "queued") && (
+                  <LiveDot
+                    updatedAt={updatedAt}
+                    intervalMs={pollMs > 0 ? pollMs : undefined}
+                    stalled={error !== null}
+                  />
                 )}
                 <StatusBadge status={data.run.status} />
               </span>
             </div>
             <div className="run-target hint">
-              цель: <strong>{resolveTargetHost(activeProject, activeTarget, data.run.env)}</strong> · {data.run.env}
+              цель:{" "}
+              <strong>
+                {resolveTargetHost(activeProject, activeTarget, data.run.env)}
+              </strong>{" "}
+              · {data.run.env}
             </div>
             <dl className="stat-grid">
               <div>
@@ -1192,12 +1418,15 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
             </dl>
 
             {data.run.status === "queued" && (
-              <div className="run-progress run-progress--queued" data-augmented-ui="tl-clip br-clip border">
+              <div
+                className="run-progress run-progress--queued"
+                data-augmented-ui="tl-clip br-clip border"
+              >
                 <div className="run-progress__phase">
                   <span className="spinner" aria-hidden="true" />
                   <span>
-                    <strong>В очереди</strong> — прогон ждёт, когда освободится раннер (прогоны идут по одному).
-                    Старт — автоматически.
+                    <strong>В очереди</strong> — прогон ждёт, когда освободится
+                    раннер (прогоны идут по одному). Старт — автоматически.
                   </span>
                 </div>
                 <BlockMeter />
@@ -1220,11 +1449,17 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
                 (data.run.status === "passed" ||
                   data.run.status === "failed" ||
                   data.run.status === "stopped"))) && (
-              <TerminalLog tests={perTest} status={data.run.status} summary={finalSummary} />
+              <TerminalLog
+                tests={perTest}
+                status={data.run.status}
+                summary={finalSummary}
+              />
             )}
 
             {data.run.errorMessage !== undefined && (
-              <div className="banner banner--error">Ошибка раннера: {data.run.errorMessage}</div>
+              <div className="banner banner--error">
+                Ошибка раннера: {data.run.errorMessage}
+              </div>
             )}
 
             <div className="actions">
@@ -1245,14 +1480,26 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
                     : undefined
                 }
               >
-                {rerunningFailed ? "Запускаю…" : `▶ Запустить только упавшие (${failedScenarioIds.length})`}
+                {rerunningFailed
+                  ? "Запускаю…"
+                  : `▶ Запустить только упавшие (${failedScenarioIds.length})`}
               </button>
               {data.run.artifactsPath !== undefined && (
                 <>
-                  <a href={htmlReportUrl(data.run.seq)} target="_blank" rel="noreferrer" className="link-button">
+                  <a
+                    href={htmlReportUrl(data.run.seq)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="link-button"
+                  >
                     HTML-отчёт ↗
                   </a>
-                  <a href={artifactsRootUrl(data.run.seq)} target="_blank" rel="noreferrer" className="link-button">
+                  <a
+                    href={artifactsRootUrl(data.run.seq)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="link-button"
+                  >
                     Артефакты ↗
                   </a>
                 </>
@@ -1275,10 +1522,15 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
                 // всех, у кого запись есть; если записи нет ни у кого — null.
                 let best: { url: string; durationMs: number } | null = null;
                 for (const t of perTest) {
-                  const v = (t.attachments ?? []).find((a) => a.kind === "video");
+                  const v = (t.attachments ?? []).find(
+                    (a) => a.kind === "video",
+                  );
                   if (v === undefined) continue;
                   if (best === null || t.durationMs > best.durationMs) {
-                    best = { url: artifactUrl(v.path), durationMs: t.durationMs };
+                    best = {
+                      url: artifactUrl(v.path),
+                      durationMs: t.durationMs,
+                    };
                   }
                 }
                 return best?.url ?? null;
@@ -1286,15 +1538,26 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
             />
           )}
 
-          <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
+          <section
+            className="panel-block"
+            data-augmented-ui="tl-clip br-clip border"
+          >
             <div className="panel-block__header">
               <h2>{DETAIL_VIEW_TITLE[view]}</h2>
-              <div className="filter-tabs" role="group" aria-label="Вид деталки прогона">
+              <div
+                className="filter-tabs"
+                role="group"
+                aria-label="Вид деталки прогона"
+              >
                 {DETAIL_TABS.map((t) => (
                   <button
                     key={t.id}
                     type="button"
-                    className={view === t.id ? "filter-tab filter-tab--active" : "filter-tab"}
+                    className={
+                      view === t.id
+                        ? "filter-tab filter-tab--active"
+                        : "filter-tab"
+                    }
                     onClick={() => setView(t.id)}
                   >
                     {t.label}
@@ -1304,19 +1567,31 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
               {view === "overview" && (
                 <div className="filter-tabs">
                   <button
-                    className={filter === "all" ? "filter-tab filter-tab--active" : "filter-tab"}
+                    className={
+                      filter === "all"
+                        ? "filter-tab filter-tab--active"
+                        : "filter-tab"
+                    }
                     onClick={() => setFilter("all")}
                   >
                     Все ({perTest.length})
                   </button>
                   <button
-                    className={filter === "failed" ? "filter-tab filter-tab--active" : "filter-tab"}
+                    className={
+                      filter === "failed"
+                        ? "filter-tab filter-tab--active"
+                        : "filter-tab"
+                    }
                     onClick={() => setFilter("failed")}
                   >
                     Упавшие ({failedCount})
                   </button>
                   <button
-                    className={filter === "skipped" ? "filter-tab filter-tab--active" : "filter-tab"}
+                    className={
+                      filter === "skipped"
+                        ? "filter-tab filter-tab--active"
+                        : "filter-tab"
+                    }
                     onClick={() => setFilter("skipped")}
                   >
                     Скипнутые ({skippedCount})
@@ -1327,22 +1602,41 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
 
             {/* «Шаги» — существующий журнал шагов, содержимое не менялось (см. RunLiveLog),
                 только переехал под вкладку в общей раскладке (задача #19). */}
-            {view === "step" && <RunLiveLog seq={data.run.seq} status={data.run.status} />}
+            {view === "step" && (
+              <RunLiveLog seq={data.run.seq} status={data.run.status} />
+            )}
 
             {/* Браузерная наблюдаемость (задача #19) — лениво монтируется только для
                 активной вкладки, чтобы не тянуть все 3 канала впрок (см. BrowserEventsTab). */}
             {view === "console" && (
-              <BrowserEventsTab seq={data.run.seq} status={data.run.status} channel="console" />
+              <BrowserEventsTab
+                seq={data.run.seq}
+                status={data.run.status}
+                channel="console"
+              />
             )}
             {view === "network" && (
-              <BrowserEventsTab seq={data.run.seq} status={data.run.status} channel="network" />
+              <BrowserEventsTab
+                seq={data.run.seq}
+                status={data.run.status}
+                channel="network"
+              />
             )}
-            {view === "sse" && <BrowserEventsTab seq={data.run.seq} status={data.run.status} channel="sse" />}
+            {view === "sse" && (
+              <BrowserEventsTab
+                seq={data.run.seq}
+                status={data.run.status}
+                channel="sse"
+              />
+            )}
 
             {/* Серверные логи (Grafana/Loki, задача #19) — env берём из самого прогона,
                 сервисы предзаполняем relatedServices сценариев прогона (см. выше). */}
             {view === "serverLogs" && (
-              <ServerLogsTab env={data.run.env} defaultServices={relatedServicesForRun} />
+              <ServerLogsTab
+                env={data.run.env}
+                defaultServices={relatedServicesForRun}
+              />
             )}
 
             {view === "overview" && perTest.length === 0 && (
@@ -1363,48 +1657,56 @@ export function RunDetailSection({ seq, navigate }: { seq: number; navigate: (ro
                 </div>
               </div>
             )}
-            {view === "overview" && perTest.length > 0 && filtered.length === 0 && (
-              <div className="empty-state">
-                <div className="empty-state__title">▸ Под фильтр ничего не попало</div>
-                <div className="empty-state__hint">Переключи фильтр на «Все», чтобы увидеть весь список тестов.</div>
-              </div>
-            )}
-
-            {view === "overview" && grouped.map(([project, tests]) => (
-              <div key={project} className="test-group">
-                <div className="test-group__header">{project}</div>
-                <div className="table-wrap">
-                  <table className="table">
-                    <thead>
-                      <tr>
-                        <th>Тест</th>
-                        <th>Статус</th>
-                        <th>Длительность</th>
-                        <th></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {tests.map(({ test, idx }) => (
-                        <TestRow
-                          key={`${test.scenarioId ?? "?"}-${idx}`}
-                          test={test}
-                          runSeq={data.run.seq}
-                          maxMs={maxMs}
-                          isNew={newIndices.has(idx)}
-                          scenario={
-                            test.scenarioId !== undefined && test.scenarioId !== null
-                              ? scenarioById.get(test.scenarioId)
-                              : undefined
-                          }
-                          diagnosisEntry={diagnosesById.get(testKey(test))}
-                          diagnosesReady={diagnosesReady}
-                        />
-                      ))}
-                    </tbody>
-                  </table>
+            {view === "overview" &&
+              perTest.length > 0 &&
+              filtered.length === 0 && (
+                <div className="empty-state">
+                  <div className="empty-state__title">
+                    ▸ Под фильтр ничего не попало
+                  </div>
+                  <div className="empty-state__hint">
+                    Переключи фильтр на «Все», чтобы увидеть весь список тестов.
+                  </div>
                 </div>
-              </div>
-            ))}
+              )}
+
+            {view === "overview" &&
+              grouped.map(([project, tests]) => (
+                <div key={project} className="test-group">
+                  <div className="test-group__header">{project}</div>
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Тест</th>
+                          <th>Статус</th>
+                          <th>Длительность</th>
+                          <th></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {tests.map(({ test, idx }) => (
+                          <TestRow
+                            key={`${test.scenarioId ?? "?"}-${idx}`}
+                            test={test}
+                            runSeq={data.run.seq}
+                            maxMs={maxMs}
+                            isNew={newIndices.has(idx)}
+                            scenario={
+                              test.scenarioId !== undefined &&
+                              test.scenarioId !== null
+                                ? scenarioById.get(test.scenarioId)
+                                : undefined
+                            }
+                            diagnosisEntry={diagnosesById.get(testKey(test))}
+                            diagnosesReady={diagnosesReady}
+                          />
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
           </section>
         </>
       )}

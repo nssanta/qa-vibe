@@ -213,9 +213,15 @@ export interface CatalogCreateFolderIntent {
 }
 
 /** Запомнить папку-цель перед переходом в мастер создания (см. CatalogFolderBoard). */
-export function setCatalogCreateFolderIntent(groupId: string, groupName: string): void {
+export function setCatalogCreateFolderIntent(
+  groupId: string,
+  groupName: string,
+): void {
   try {
-    window.sessionStorage.setItem(CATALOG_CREATE_FOLDER_KEY, JSON.stringify({ groupId, groupName }));
+    window.sessionStorage.setItem(
+      CATALOG_CREATE_FOLDER_KEY,
+      JSON.stringify({ groupId, groupName }),
+    );
   } catch {
     /* sessionStorage может быть недоступен — тогда тест просто попадёт в «Без папки» */
   }
@@ -423,12 +429,19 @@ export type CatalogDensity = "comfortable" | "compact";
 const CATALOG_DENSITY_KEY = "qa-catalog-density";
 
 function readStoredCatalogDensity(): CatalogDensity {
-  return window.localStorage.getItem(CATALOG_DENSITY_KEY) === "compact" ? "compact" : "comfortable";
+  return window.localStorage.getItem(CATALOG_DENSITY_KEY) === "compact"
+    ? "compact"
+    : "comfortable";
 }
 
 /** Хук плотности строк «Моих папок»: читает/пишет localStorage (см. useTheme). */
-export function useCatalogDensity(): [CatalogDensity, (next: CatalogDensity) => void] {
-  const [density, setDensity] = useState<CatalogDensity>(readStoredCatalogDensity);
+export function useCatalogDensity(): [
+  CatalogDensity,
+  (next: CatalogDensity) => void,
+] {
+  const [density, setDensity] = useState<CatalogDensity>(
+    readStoredCatalogDensity,
+  );
 
   useEffect(() => {
     window.localStorage.setItem(CATALOG_DENSITY_KEY, density);
@@ -486,6 +499,20 @@ export function useSelectedEnv(): [string, (env: string) => void] {
 // accountId (пусто = аккаунт не выбран / гость).
 
 const ACCOUNT_STORAGE_KEY = "qa-panel-account";
+const SESSION_STORAGE_KEY = "qa-panel-session";
+
+function readStoredSession(): string {
+  return window.localStorage.getItem(SESSION_STORAGE_KEY) ?? "";
+}
+
+let globalSession: string = readStoredSession();
+const sessionListeners = new Set<(session: string) => void>();
+
+function setGlobalSession(next: string): void {
+  globalSession = next;
+  window.localStorage.setItem(SESSION_STORAGE_KEY, next);
+  for (const l of sessionListeners) l(next);
+}
 
 function readStoredAccount(): string {
   return window.localStorage.getItem(ACCOUNT_STORAGE_KEY) ?? "";
@@ -495,6 +522,7 @@ let globalAccount: string = readStoredAccount();
 const accountListeners = new Set<(account: string) => void>();
 
 function setGlobalAccount(next: string): void {
+  if (next !== globalAccount) setGlobalSession("");
   globalAccount = next;
   window.localStorage.setItem(ACCOUNT_STORAGE_KEY, next);
   for (const l of accountListeners) l(next);
@@ -512,6 +540,26 @@ export function useSelectedAccount(): [string, (account: string) => void] {
   }, []);
 
   return [account, setGlobalAccount];
+}
+
+/**
+ * Глобальный выбор именованной сессии выбранного аккаунта.
+ *
+ * Пустая строка означает серверный автовыбор основной/последней живой сессии.
+ * При смене аккаунта значение сбрасывается, чтобы имя сессии одного аккаунта
+ * не было случайно отправлено для другого.
+ */
+export function useSelectedSession(): [string, (session: string) => void] {
+  const [session, setSession] = useState<string>(globalSession);
+
+  useEffect(() => {
+    sessionListeners.add(setSession);
+    return () => {
+      sessionListeners.delete(setSession);
+    };
+  }, []);
+
+  return [session, setGlobalSession];
 }
 
 // ── Хоткеи ────────────────────────────────────────────────────────────────────

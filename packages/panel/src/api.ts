@@ -129,11 +129,20 @@ export function getRun(
  */
 export interface RunBrowserStateInput {
   clearCookies?: boolean;
+  clearCache?: boolean;
   userAgent?: string;
   locale?: string;
   timezone?: string;
   /** Формат `"<ширина>x<высота>"`, напр. `"1280x800"`. */
   viewport?: string;
+  network?:
+    | "offline"
+    | "slow-3g"
+    | "fast-3g"
+    | { downloadKbps: number; uploadKbps: number; latencyMs: number };
+  engine?: "chromium" | "firefox" | "webkit";
+  channel?: string;
+  device?: string;
 }
 
 /**

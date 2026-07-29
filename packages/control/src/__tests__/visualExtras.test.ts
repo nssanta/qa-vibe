@@ -233,7 +233,14 @@ test("PATCH /vault/sessions/:id/invalidate", async () => {
 });
 
 test("GET /runs/:seq/diagnoses: bulk из кэша", async () => {
-  const { store, aiDiagnoses } = makeStore();
+  const { store, aiDiagnoses, runs } = makeStore();
+  await runs.insertOne({
+    seq: 7,
+    suite: "daily",
+    env: "dev",
+    status: "failed",
+    createdAt: new Date(),
+  });
   await aiDiagnoses.insertOne({
     runSeq: 7,
     testId: "a",

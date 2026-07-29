@@ -21,7 +21,7 @@
  */
 
 import type { StepParamDoc, StepTemplateDoc } from "@qa/catalog";
-import { STEP_TEMPLATES } from "@qa/catalog";
+import { STEP_TEMPLATES, stepTemplatesForPacks } from "@qa/catalog";
 
 /**
  * Шаблон шага со свободным `type` (не литерал `StepType` @qa/catalog) — нужен,
@@ -66,7 +66,8 @@ const EXTRA_STEP_TEMPLATES: readonly ExtraStepTemplateDoc[] = [
         name: "label",
         type: "string",
         required: false,
-        description: "Человекочитаемая подпись шага (для отчёта/журнала шагов).",
+        description:
+          "Человекочитаемая подпись шага (для отчёта/журнала шагов).",
       },
       {
         name: "expectTruthy",
@@ -91,8 +92,15 @@ const EXTRA_STEP_TEMPLATES: readonly ExtraStepTemplateDoc[] = [
  * Полный словарь шагов для промпта LLM и `GET /ai/step-templates`: каталог
  * `@qa/catalog` + доп. шаблоны control-plane (сейчас — `eval_js`, задача #40).
  */
-export function allStepTemplates(): readonly (StepTemplateDoc | ExtraStepTemplateDoc)[] {
-  return [...STEP_TEMPLATES, ...EXTRA_STEP_TEMPLATES];
+export function allStepTemplates(
+  packRefs?: Array<{ id: string; version?: string }>,
+): readonly (StepTemplateDoc | ExtraStepTemplateDoc)[] {
+  const base = packRefs ? stepTemplatesForPacks(packRefs) : STEP_TEMPLATES;
+  const known = new Set<string>(base.map((template) => template.type));
+  return [
+    ...base,
+    ...EXTRA_STEP_TEMPLATES.filter((template) => !known.has(template.type)),
+  ];
 }
 
 /**

@@ -40,6 +40,7 @@ export function ScenarioGroupsBoard({
   env,
   accountId,
   role,
+  sessionName,
   navigate,
 }: {
   groups: ScenarioGroup[];
@@ -65,6 +66,7 @@ export function ScenarioGroupsBoard({
   env: string;
   accountId?: string;
   role?: string;
+  sessionName?: string;
   navigate: (route: Route) => void;
 }): JSX.Element | null {
   const [deletingName, setDeletingName] = useState<string | null>(null);
@@ -91,7 +93,8 @@ export function ScenarioGroupsBoard({
           <h2>Мои наборы</h2>
         </div>
         <Banner kind="info">
-          Именованные наборы сценариев скоро появятся — модуль ещё не подключён на бэкенде.
+          Именованные наборы сценариев скоро появятся — модуль ещё не подключён
+          на бэкенде.
         </Banner>
       </section>
     );
@@ -100,7 +103,8 @@ export function ScenarioGroupsBoard({
   const removeGroup = async (group: ScenarioGroup): Promise<void> => {
     const ok = await confirmDialog({
       title: `Удалить набор «${group.title}»?`,
-      message: "Сами сценарии не пострадают — удалится только именованный набор для быстрого запуска.",
+      message:
+        "Сами сценарии не пострадают — удалится только именованный набор для быстрого запуска.",
       confirmLabel: "Удалить набор",
       cancelLabel: "Отмена",
       danger: true,
@@ -112,7 +116,9 @@ export function ScenarioGroupsBoard({
       refreshGroups();
       pushSuccessToast(`Набор «${group.title}» удалён`);
     } catch (err) {
-      pushErrorToast(`Не удалось удалить набор: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось удалить набор: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setDeletingName(null);
     }
@@ -129,7 +135,11 @@ export function ScenarioGroupsBoard({
         <div className="panel-block__header-actions">
           <span className="hint">{groups.length} набор(ов)</span>
           {editingGroup !== null && (
-            <button type="button" className="link-button" onClick={onCancelEdit}>
+            <button
+              type="button"
+              className="link-button"
+              onClick={onCancelEdit}
+            >
               отменить правку «{editingGroup.title}»
             </button>
           )}
@@ -153,16 +163,21 @@ export function ScenarioGroupsBoard({
         </div>
       </div>
 
-      {groupsOtherError !== null && groupsOtherError !== undefined && <ApiErrorBanner error={groupsOtherError} />}
+      {groupsOtherError !== null && groupsOtherError !== undefined && (
+        <ApiErrorBanner error={groupsOtherError} />
+      )}
 
-      {groupsLoading && groups.length === 0 && <p className="hint">Загружаю наборы…</p>}
+      {groupsLoading && groups.length === 0 && (
+        <p className="hint">Загружаю наборы…</p>
+      )}
 
       {!groupsLoading && groups.length === 0 && (
         <div className="empty-state">
           <div className="empty-state__title">▸ Наборов пока нет</div>
           <div className="empty-state__hint">
-            Отметь чекбоксами нужные сценарии в каталоге выше и жми «Сохранить как набор» — потом он запускается
-            одной кнопкой из «Моих наборов» на дашборде.
+            Отметь чекбоксами нужные сценарии в каталоге выше и жми «Сохранить
+            как набор» — потом он запускается одной кнопкой из «Моих наборов» на
+            дашборде.
           </div>
         </div>
       )}
@@ -175,7 +190,9 @@ export function ScenarioGroupsBoard({
               <div
                 className={
                   "scenario-group-card" +
-                  (editingGroup?.name === g.name ? " scenario-group-card--editing" : "") +
+                  (editingGroup?.name === g.name
+                    ? " scenario-group-card--editing"
+                    : "") +
                   (expanded ? " scenario-group-card--expanded" : "")
                 }
                 key={g.name}
@@ -186,7 +203,11 @@ export function ScenarioGroupsBoard({
                 </div>
                 <span className="hint">{g.scenarioIds.length} сценари(ев)</span>
                 <div className="scenario-group-card__actions">
-                  <button type="button" className="link-button" onClick={() => onEditGroup(g)}>
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => onEditGroup(g)}
+                  >
                     ✎ Открыть
                   </button>
                   <button
@@ -206,9 +227,12 @@ export function ScenarioGroupsBoard({
                   onClick={() => toggleExpanded(g.name)}
                 >
                   <IconChevron open={expanded} /> Конфиг по тестам
-                  {g.overrides !== undefined && Object.keys(g.overrides).length > 0 && (
-                    <span className="hint">({Object.keys(g.overrides).length})</span>
-                  )}
+                  {g.overrides !== undefined &&
+                    Object.keys(g.overrides).length > 0 && (
+                      <span className="hint">
+                        ({Object.keys(g.overrides).length})
+                      </span>
+                    )}
                 </button>
                 {expanded && (
                   <ScenarioGroupConfigPanel
@@ -217,6 +241,7 @@ export function ScenarioGroupsBoard({
                     env={env}
                     accountId={accountId}
                     role={role}
+                    sessionName={sessionName}
                     navigate={navigate}
                     onSaved={refreshGroups}
                   />

@@ -32,6 +32,7 @@ export async function findPrevRun(
       suite: run.suite,
       env: run.env,
       status: { $in: COMPLETED_STATUSES },
+      ...(run.projectId ? { projectId: run.projectId } : {}),
     })
     .sort({ seq: -1 })
     .limit(20)

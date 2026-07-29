@@ -2,8 +2,17 @@ import { Router } from "express";
 import { ObjectId } from "mongodb";
 import cron from "node-cron";
 import type { Store } from "../../store/mongo.js";
-import type { ScheduleDoc, RunBrowserState } from "../../store/types.js";
+import type {
+  ExecutionContext,
+  ScheduleDoc,
+  RunBrowserState,
+  VaultRole,
+} from "../../store/types.js";
 import type { ScheduleManager } from "../../schedules/manager.js";
+import {
+  activeProjectListFilter,
+  getActiveProjectDoc,
+} from "../../store/projects.js";
 
 /** Тело создания/обновления расписания. */
 interface ScheduleInput {
@@ -13,6 +22,9 @@ interface ScheduleInput {
   env?: string;
   scenarios?: unknown;
   accountId?: string;
+  accountRole?: VaultRole;
+  sessionName?: string;
+  browserProfile?: string;
   browserState?: RunBrowserState;
   enabled?: boolean;
   webhookUrl?: string;
@@ -33,6 +45,9 @@ function validateInput(body: ScheduleInput):
       suite?: string;
       scenarios?: string[];
       accountId?: string;
+      accountRole?: VaultRole;
+      sessionName?: string;
+      browserProfile?: string;
       browserState?: RunBrowserState;
       enabled: boolean;
       webhookUrl?: string;
@@ -60,6 +75,11 @@ function validateInput(body: ScheduleInput):
     ...(suite ? { suite } : {}),
     ...(scenarios.length > 0 ? { scenarios } : {}),
     ...(body.accountId ? { accountId: body.accountId } : {}),
+    ...(body.accountRole ? { accountRole: body.accountRole } : {}),
+    ...(body.sessionName !== undefined
+      ? { sessionName: body.sessionName }
+      : {}),
+    ...(body.browserProfile ? { browserProfile: body.browserProfile } : {}),
     ...(body.browserState ? { browserState: body.browserState } : {}),
     enabled: body.enabled !== false,
     ...(body.webhookUrl ? { webhookUrl: body.webhookUrl } : {}),
@@ -83,8 +103,9 @@ export function schedulesRouter(deps: {
   const r = Router();
 
   r.get("/schedules", async (_req, res) => {
+    const scope = await activeProjectListFilter(deps.store);
     const schedules = await deps.store.schedules
-      .find()
+      .find(scope)
       .sort({ createdAt: -1 })
       .toArray();
     res.json({ schedules });
@@ -97,7 +118,65 @@ export function schedulesRouter(deps: {
       return;
     }
     const now = new Date();
-    const doc: ScheduleDoc = { ...parsed, createdAt: now, updatedAt: now };
+    let projectId: string | undefined;
+    let executionContext: ExecutionContext | undefined;
+    // Старые embedded-клиенты и узкие тестовые Store могут не иметь project
+    // collections. Для них сохраняем legacy-документ; полный control-plane
+    // всегда фиксирует неизменяемый project/target snapshot.
+    if (deps.store.projects && deps.store.settings) {
+      const project = await getActiveProjectDoc(deps.store);
+      const target =
+        project.targets.find((candidate) => candidate.env === parsed.env) ??
+        project.targets.find(
+          (candidate) => candidate.id === project.activeTargetId,
+        );
+      if (!project._id || !target) {
+        res.status(400).json({
+          error: `У активного проекта нет цели для окружения ${parsed.env}`,
+        });
+        return;
+      }
+      projectId = String(project._id);
+      executionContext = {
+        projectId,
+        targetId: target.id,
+        target: {
+          id: target.id,
+          name: target.name,
+          env: target.env,
+          webUrl: target.webUrl,
+          ...(target.apiUrl ? { apiUrl: target.apiUrl } : {}),
+          ...(target.adminUrl ? { adminUrl: target.adminUrl } : {}),
+          ...(target.endpoints ? { endpoints: { ...target.endpoints } } : {}),
+          ...(target.sessionCookieName
+            ? { sessionCookieName: target.sessionCookieName }
+            : {}),
+          ...(target.sessionCookieDomain
+            ? { sessionCookieDomain: target.sessionCookieDomain }
+            : {}),
+        },
+        packRefs:
+          project.packRefs && project.packRefs.length > 0
+            ? project.packRefs.map((ref) => ({ ...ref }))
+            : [{ id: "generic-web", version: "1" }],
+        ...(parsed.accountId ? { accountId: parsed.accountId } : {}),
+        ...(parsed.accountRole ? { accountRole: parsed.accountRole } : {}),
+        ...(parsed.sessionName !== undefined
+          ? { sessionName: parsed.sessionName }
+          : {}),
+        ...(parsed.browserProfile
+          ? { browserProfile: parsed.browserProfile }
+          : {}),
+        safetyMode: "safe",
+      };
+    }
+    const doc: ScheduleDoc = {
+      ...parsed,
+      ...(projectId ? { projectId } : {}),
+      ...(executionContext ? { executionContext } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
     const result = await deps.store.schedules.insertOne(doc);
     doc._id = result.insertedId;
     deps.scheduleManager?.register(doc);
@@ -110,7 +189,8 @@ export function schedulesRouter(deps: {
       return;
     }
     const _id = new ObjectId(req.params.id);
-    const existing = await deps.store.schedules.findOne({ _id });
+    const scope = await activeProjectListFilter(deps.store);
+    const existing = await deps.store.schedules.findOne({ _id, ...scope });
     if (!existing) {
       res.status(404).json({ error: "schedule not found" });
       return;
@@ -128,6 +208,9 @@ export function schedulesRouter(deps: {
       env: body.env ?? existing.env,
       scenarios: body.scenarios ?? existing.scenarios,
       accountId: body.accountId ?? existing.accountId,
+      accountRole: body.accountRole ?? existing.accountRole,
+      sessionName: body.sessionName ?? existing.sessionName,
+      browserProfile: body.browserProfile ?? existing.browserProfile,
       browserState: body.browserState ?? existing.browserState,
       enabled: body.enabled ?? existing.enabled,
       webhookUrl: body.webhookUrl ?? existing.webhookUrl,
@@ -136,6 +219,51 @@ export function schedulesRouter(deps: {
     if ("error" in parsed) {
       res.status(400).json({ error: parsed.error });
       return;
+    }
+    let nextExecutionContext = existing.executionContext;
+    if (deps.store.projects && deps.store.settings) {
+      const project = await getActiveProjectDoc(deps.store);
+      const target = project.targets.find(
+        (candidate) => candidate.env === parsed.env,
+      );
+      if (!project._id || !target) {
+        res.status(400).json({
+          error: `У активного проекта нет цели для окружения ${parsed.env}`,
+        });
+        return;
+      }
+      nextExecutionContext = {
+        projectId: String(project._id),
+        targetId: target.id,
+        target: {
+          id: target.id,
+          name: target.name,
+          env: target.env,
+          webUrl: target.webUrl,
+          ...(target.apiUrl ? { apiUrl: target.apiUrl } : {}),
+          ...(target.adminUrl ? { adminUrl: target.adminUrl } : {}),
+          ...(target.endpoints ? { endpoints: { ...target.endpoints } } : {}),
+          ...(target.sessionCookieName
+            ? { sessionCookieName: target.sessionCookieName }
+            : {}),
+          ...(target.sessionCookieDomain
+            ? { sessionCookieDomain: target.sessionCookieDomain }
+            : {}),
+        },
+        packRefs:
+          project.packRefs && project.packRefs.length > 0
+            ? project.packRefs.map((ref) => ({ ...ref }))
+            : [{ id: "generic-web", version: "1" }],
+        ...(parsed.accountId ? { accountId: parsed.accountId } : {}),
+        ...(parsed.accountRole ? { accountRole: parsed.accountRole } : {}),
+        ...(parsed.sessionName !== undefined
+          ? { sessionName: parsed.sessionName }
+          : {}),
+        ...(parsed.browserProfile
+          ? { browserProfile: parsed.browserProfile }
+          : {}),
+        safetyMode: "safe",
+      };
     }
     await deps.store.schedules.updateOne(
       { _id },
@@ -147,9 +275,15 @@ export function schedulesRouter(deps: {
           suite: parsed.suite ?? "",
           scenarios: parsed.scenarios ?? [],
           accountId: parsed.accountId ?? "",
+          accountRole: parsed.accountRole,
+          sessionName: parsed.sessionName ?? "",
+          browserProfile: parsed.browserProfile ?? "",
           browserState: parsed.browserState ?? {},
           enabled: parsed.enabled,
           webhookUrl: parsed.webhookUrl ?? "",
+          ...(nextExecutionContext
+            ? { executionContext: nextExecutionContext }
+            : {}),
           updatedAt: new Date(),
         },
       },
@@ -166,7 +300,8 @@ export function schedulesRouter(deps: {
       return;
     }
     const _id = new ObjectId(req.params.id);
-    const result = await deps.store.schedules.deleteOne({ _id });
+    const scope = await activeProjectListFilter(deps.store);
+    const result = await deps.store.schedules.deleteOne({ _id, ...scope });
     deps.scheduleManager?.unregister(String(_id));
     res
       .status(result.deletedCount > 0 ? 200 : 404)

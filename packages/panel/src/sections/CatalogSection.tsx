@@ -19,8 +19,17 @@ import { suiteAccentStyle } from "../catalogAccent";
 import { listScenarioGroups, type ScenarioGroup } from "../api/scenarioGroups";
 import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
-import { CATALOG_NO_GROUP_ID, CatalogFolderBoard, catalogFolderIdOf } from "../components/CatalogFolderBoard";
-import { CatalogScenarioCard, effectiveOverride, type CatalogDragHandle, type OverridesPatch } from "../components/CatalogScenarioCard";
+import {
+  CATALOG_NO_GROUP_ID,
+  CatalogFolderBoard,
+  catalogFolderIdOf,
+} from "../components/CatalogFolderBoard";
+import {
+  CatalogScenarioCard,
+  effectiveOverride,
+  type CatalogDragHandle,
+  type OverridesPatch,
+} from "../components/CatalogScenarioCard";
 import { confirmDialog } from "../components/ConfirmModal";
 import { LiveDot } from "../components/LiveDot";
 import { ScenarioGroupModal } from "../components/ScenarioGroupModal";
@@ -30,8 +39,19 @@ import { SelectionBar } from "../components/SelectionBar";
 import { SkeletonRows } from "../components/Skeleton";
 import { IconChevron } from "../components/icons";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
-import { takeCatalogSearchIntent, useFetch, useSelectedAccount, useSelectedEnv, type Route } from "../hooks";
-import { findSimilarScenarios, searchScenarios, type ScenarioSearchMatch } from "../search";
+import {
+  takeCatalogSearchIntent,
+  useFetch,
+  useSelectedAccount,
+  useSelectedEnv,
+  useSelectedSession,
+  type Route,
+} from "../hooks";
+import {
+  findSimilarScenarios,
+  searchScenarios,
+  type ScenarioSearchMatch,
+} from "../search";
 import type { CatalogOverride, ScenarioMeta } from "../types";
 import "../styles/catalog-extra.css";
 import "../styles/catalog-search.css";
@@ -41,10 +61,17 @@ import "../styles/scenario-groups.css";
  * Страница каталога: аккордеоны по suite, чипы, счётчики, инлайн-override,
  * запуск + «Мои папки» (свои папки кастомных сценариев, drag&drop, копирование).
  */
-export function CatalogSection({ navigate }: { navigate: (route: Route) => void }): JSX.Element {
-  const { data, error, loading, refresh, updatedAt } = useFetch((signal) => getCatalog(signal), {
-    intervalMs: 30000,
-  });
+export function CatalogSection({
+  navigate,
+}: {
+  navigate: (route: Route) => void;
+}): JSX.Element {
+  const { data, error, loading, refresh, updatedAt } = useFetch(
+    (signal) => getCatalog(signal),
+    {
+      intervalMs: 30000,
+    },
+  );
   // Начальный поиск может прийти из деталки прогона («Открыть в Каталоге →»).
   const [search, setSearch] = useState(() => takeCatalogSearchIntent());
   const [customOnly, setCustomOnly] = useState(false);
@@ -57,6 +84,7 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
   // Глобальный выбор аккаунта — один AccountPicker в шапке страницы (см. ниже),
   // без дублирования пикера на каждой строке/в плавающей панели.
   const [account] = useSelectedAccount();
+  const [sessionName] = useSelectedSession();
   const parsedAccount = parseAccountKeyForRun(account);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [singleRunning, setSingleRunning] = useState<Set<string>>(new Set());
@@ -68,9 +96,12 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
   //
   // /catalog-groups может ещё не быть примонтирован бэкенд-агентом — 404/501
   // трактуем как «модуль скоро появится» (groupsNotReady), НЕ как поломку.
-  const groupsFetch = useFetch((signal) => listCatalogGroups(signal), { intervalMs: 30000 });
+  const groupsFetch = useFetch((signal) => listCatalogGroups(signal), {
+    intervalMs: 30000,
+  });
   const groupsNotReady =
-    groupsFetch.error instanceof ApiError && (groupsFetch.error.status === 404 || groupsFetch.error.status === 501);
+    groupsFetch.error instanceof ApiError &&
+    (groupsFetch.error.status === 404 || groupsFetch.error.status === 501);
   const groups = groupsFetch.data?.groups ?? [];
   const groupsOtherError = groupsNotReady ? null : groupsFetch.error;
   const [copyingIds, setCopyingIds] = useState<Set<string>>(new Set());
@@ -83,42 +114,62 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
   // ── Копирование СВОЕГО теста в другой проект (задача #33 copy-to-project) —
   // список целей: все проекты, кроме активного (тот же источник, что у
   // ProjectSwitcher: GET /projects).
-  const projectsFetch = useFetch((signal) => listProjects(signal), { intervalMs: 30000 });
-  const activeProjectFetch = useFetch((signal) => getActiveProject(signal), { intervalMs: 30000 });
+  const projectsFetch = useFetch((signal) => listProjects(signal), {
+    intervalMs: 30000,
+  });
+  const activeProjectFetch = useFetch((signal) => getActiveProject(signal), {
+    intervalMs: 30000,
+  });
   const activeProjectId = activeProjectFetch.data?.project?._id ?? "";
-  const copyProjectOptions: SelectOption[] = (projectsFetch.data?.projects ?? [])
+  const copyProjectOptions: SelectOption[] = (
+    projectsFetch.data?.projects ?? []
+  )
     .filter((p) => p._id !== activeProjectId)
     .map((p) => ({ value: p._id, label: p.name }));
-  const [copyingProjectIds, setCopyingProjectIds] = useState<Set<string>>(new Set());
+  const [copyingProjectIds, setCopyingProjectIds] = useState<Set<string>>(
+    new Set(),
+  );
 
   // ── Мои наборы: именованные запускаемые списки сценариев поверх выбранных
   // чекбоксами id (см. ScenarioGroupsBoard/ScenarioGroupModal). /groups может
   // ещё не быть примонтирован — 404/501 трактуем так же, как groupsNotReady выше.
-  const scenarioGroupsFetch = useFetch((signal) => listScenarioGroups(signal), { intervalMs: 30000 });
+  const scenarioGroupsFetch = useFetch((signal) => listScenarioGroups(signal), {
+    intervalMs: 30000,
+  });
   const scenarioGroupsNotReady =
     scenarioGroupsFetch.error instanceof ApiError &&
-    (scenarioGroupsFetch.error.status === 404 || scenarioGroupsFetch.error.status === 501);
+    (scenarioGroupsFetch.error.status === 404 ||
+      scenarioGroupsFetch.error.status === 501);
   const scenarioGroups = scenarioGroupsFetch.data?.groups ?? [];
-  const scenarioGroupsOtherError = scenarioGroupsNotReady ? null : scenarioGroupsFetch.error;
-  const [scenarioGroupModal, setScenarioGroupModal] = useState<{ scenarioIds: string[]; editing?: ScenarioGroup } | null>(
-    null,
-  );
+  const scenarioGroupsOtherError = scenarioGroupsNotReady
+    ? null
+    : scenarioGroupsFetch.error;
+  const [scenarioGroupModal, setScenarioGroupModal] = useState<{
+    scenarioIds: string[];
+    editing?: ScenarioGroup;
+  } | null>(null);
   // Имя набора, чей состав сейчас правится через чекбоксы (см. onEditGroup) — по
   // имени, не снапшотом объекта, чтобы подхватывать актуальный title/scenarioIds
   // после обновления списка наборов. «Сохранить как набор» в этом режиме
   // превращается в «Обновить набор «X»» и шлёт ТЕКУЩИЕ отметки чекбоксов, а не
   // исходный состав набора.
   const [editingGroupName, setEditingGroupName] = useState<string | null>(null);
-  const editingGroup = scenarioGroups.find((g) => g.name === editingGroupName) ?? null;
+  const editingGroup =
+    scenarioGroups.find((g) => g.name === editingGroupName) ?? null;
 
   const scenarios = data?.scenarios ?? [];
 
-  const customCount = useMemo(() => scenarios.filter((s) => s.kind === "custom").length, [scenarios]);
+  const customCount = useMemo(
+    () => scenarios.filter((s) => s.kind === "custom").length,
+    [scenarios],
+  );
 
   const groupOptions: SelectOption[] = useMemo(
     () => [
       { value: "", label: "Без папки" },
-      ...groups.filter((g) => g._id !== undefined).map((g) => ({ value: g._id as string, label: g.name })),
+      ...groups
+        .filter((g) => g._id !== undefined)
+        .map((g) => ({ value: g._id as string, label: g.name })),
     ],
     [groups],
   );
@@ -132,7 +183,8 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
   const searchQuery = search.trim();
 
   const baseScenarios = useMemo(
-    () => (customOnly ? scenarios.filter((s) => s.kind === "custom") : scenarios),
+    () =>
+      customOnly ? scenarios.filter((s) => s.kind === "custom") : scenarios,
     [scenarios, customOnly],
   );
 
@@ -140,16 +192,21 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
   // полям с подсветкой (см. ../search). Пустой запрос — ведём себя как раньше,
   // просто список без ранжирования (папки/наборы ниже не зависят от поиска).
   const searchMatches = useMemo(
-    () => (searchQuery === "" ? null : searchScenarios(baseScenarios, searchQuery)),
+    () =>
+      searchQuery === "" ? null : searchScenarios(baseScenarios, searchQuery),
     [baseScenarios, searchQuery],
   );
 
-  const filtered = searchMatches !== null ? searchMatches.map((m) => m.scenario) : baseScenarios;
+  const filtered =
+    searchMatches !== null
+      ? searchMatches.map((m) => m.scenario)
+      : baseScenarios;
 
   /** Карта id → совпадение умного поиска (для подсветки/«совпало по» в карточке). */
   const matchById = useMemo(() => {
     const map = new Map<string, ScenarioSearchMatch>();
-    if (searchMatches !== null) for (const m of searchMatches) map.set(m.scenario.id, m);
+    if (searchMatches !== null)
+      for (const m of searchMatches) map.set(m.scenario.id, m);
     return map;
   }, [searchMatches]);
 
@@ -170,7 +227,8 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
    * (не с отфильтрованным), чтобы «похожее» не пряталось из-за поиска/фильтра
    * «только свои». Сама функция — чистый search.ts, здесь только замыкание.
    */
-  const getSimilarFor = (s: ScenarioMeta) => findSimilarScenarios(s, scenarios, 5);
+  const getSimilarFor = (s: ScenarioMeta) =>
+    findSimilarScenarios(s, scenarios, 5);
 
   /** Клик по «похожему» — переводим поиск на его id; снимаем «только свои», если он спрятал бы результат. */
   const selectSimilar = (id: string): void => {
@@ -180,11 +238,19 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
     setSearch(target.id);
   };
 
-  const quarantinedCount = scenarios.filter((s) => effectiveOverride(s, patch).quarantined === true).length;
+  const quarantinedCount = scenarios.filter(
+    (s) => effectiveOverride(s, patch).quarantined === true,
+  ).length;
 
-  const applyOverride = async (scenario: ScenarioMeta, next: Partial<CatalogOverride>): Promise<boolean> => {
+  const applyOverride = async (
+    scenario: ScenarioMeta,
+    next: Partial<CatalogOverride>,
+  ): Promise<boolean> => {
     const prevPatchValue = patch[scenario.id];
-    setPatch((p) => ({ ...p, [scenario.id]: { ...effectiveOverride(scenario, p), ...next } }));
+    setPatch((p) => ({
+      ...p,
+      [scenario.id]: { ...effectiveOverride(scenario, p), ...next },
+    }));
     try {
       const eff = { ...effectiveOverride(scenario, patch), ...next };
       await putCatalogOverride(scenario.id, {
@@ -197,7 +263,9 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
     } catch (err) {
       // откат оптимистичного изменения
       setPatch((p) => ({ ...p, [scenario.id]: prevPatchValue ?? {} }));
-      pushErrorToast(`Не сохранено (${scenario.id}): ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не сохранено (${scenario.id}): ${err instanceof Error ? err.message : String(err)}`,
+      );
       return false;
     }
   };
@@ -238,14 +306,21 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
         scenarios: [scenario.id],
         actor: "panel",
         ...(parsedAccount !== null
-          ? { accountId: parsedAccount.accountId, role: parsedAccount.role }
+          ? {
+              accountId: parsedAccount.accountId,
+              role: parsedAccount.role,
+              ...(sessionName !== "" ? { sessionName } : {}),
+            }
           : {}),
       });
-      pushSuccessToast(`Прогон #${res.seq} (${scenario.title}) поставлен в очередь — открыть →`, () =>
-        navigate({ name: "run-detail", seq: res.seq }),
+      pushSuccessToast(
+        `Прогон #${res.seq} (${scenario.title}) поставлен в очередь — открыть →`,
+        () => navigate({ name: "run-detail", seq: res.seq }),
       );
     } catch (err) {
-      pushErrorToast(`Не удалось запустить ${scenario.id}: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось запустить ${scenario.id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setSingleRunning((prev) => {
         const next = new Set(prev);
@@ -272,7 +347,9 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
       pushSuccessToast(`Тест «${scenario.title}» отправлен в архив`);
       refresh();
     } catch (err) {
-      pushErrorToast(`Не удалось архивировать: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось архивировать: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setArchivingIds((prev) => {
         const next = new Set(prev);
@@ -290,11 +367,17 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
     setCopyingIds((prev) => new Set(prev).add(scenario.id));
     try {
       const res =
-        scenario.kind === "custom" ? await copyCustomScenario(scenario.id) : await copyBuiltinScenario(scenario.id);
-      pushSuccessToast(`Копия «${res.scenario.title}» создана`, () => setSearch(res.scenario.title));
+        scenario.kind === "custom"
+          ? await copyCustomScenario(scenario.id)
+          : await copyBuiltinScenario(scenario.id);
+      pushSuccessToast(`Копия «${res.scenario.title}» создана`, () =>
+        setSearch(res.scenario.title),
+      );
       refresh();
     } catch (err) {
-      pushErrorToast(`Не удалось скопировать «${scenario.title}»: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось скопировать «${scenario.title}»: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setCopyingIds((prev) => {
         const next = new Set(prev);
@@ -311,16 +394,23 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
    * перемещаем). Работает только для custom.* сценариев (см. CatalogFolderBoard
    * — туда попадают только они).
    */
-  const copyTestToOtherProject = async (scenario: ScenarioMeta, toProjectId: string): Promise<void> => {
+  const copyTestToOtherProject = async (
+    scenario: ScenarioMeta,
+    toProjectId: string,
+  ): Promise<void> => {
     setCopyingProjectIds((prev) => new Set(prev).add(scenario.id));
     try {
       const res = await copyTestToProject(scenario.id, toProjectId);
-      pushSuccessToast(`«${scenario.title}» скопирован в проект как «${res.scenario.title}»`);
+      pushSuccessToast(
+        `«${scenario.title}» скопирован в проект как «${res.scenario.title}»`,
+      );
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         pushErrorToast("Тест или целевой проект не найден");
       } else {
-        pushErrorToast(`Не удалось скопировать «${scenario.title}»: ${err instanceof Error ? err.message : String(err)}`);
+        pushErrorToast(
+          `Не удалось скопировать «${scenario.title}»: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     } finally {
       setCopyingProjectIds((prev) => {
@@ -332,14 +422,23 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
   };
 
   /** Переместить кастомный сценарий в папку (null — «Без папки») — DnD и фолбэк-селект ведут сюда. */
-  const moveScenarioToGroup = async (scenario: ScenarioMeta, groupId: string | null): Promise<void> => {
+  const moveScenarioToGroup = async (
+    scenario: ScenarioMeta,
+    groupId: string | null,
+  ): Promise<void> => {
     setMovingIds((prev) => new Set(prev).add(scenario.id));
     try {
       await moveScenario({ scenarioId: scenario.id, groupId });
-      pushSuccessToast(groupId === null ? `«${scenario.title}» — без папки` : `«${scenario.title}» перемещён`);
+      pushSuccessToast(
+        groupId === null
+          ? `«${scenario.title}» — без папки`
+          : `«${scenario.title}» перемещён`,
+      );
       refresh();
     } catch (err) {
-      pushErrorToast(`Не удалось переместить «${scenario.title}»: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось переместить «${scenario.title}»: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setMovingIds((prev) => {
         const next = new Set(prev);
@@ -351,17 +450,25 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
 
   /** Массово переместить выбранные (чекбоксами) свои тесты в папку bulkMoveTarget. */
   const runBulkMove = async (): Promise<void> => {
-    const ids = Array.from(selectedIds).filter((id) => scenarios.find((s) => s.id === id)?.kind === "custom");
+    const ids = Array.from(selectedIds).filter(
+      (id) => scenarios.find((s) => s.id === id)?.kind === "custom",
+    );
     if (ids.length === 0) return;
     setBulkMoving(true);
     const targetGroupId = bulkMoveTarget === "" ? null : bulkMoveTarget;
     try {
-      await Promise.all(ids.map((id) => moveScenario({ scenarioId: id, groupId: targetGroupId })));
+      await Promise.all(
+        ids.map((id) =>
+          moveScenario({ scenarioId: id, groupId: targetGroupId }),
+        ),
+      );
       pushSuccessToast(`Перемещено тестов: ${ids.length}`);
       setSelectedIds(new Set());
       refresh();
     } catch (err) {
-      pushErrorToast(`Не удалось переместить часть тестов: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось переместить часть тестов: ${err instanceof Error ? err.message : String(err)}`,
+      );
       refresh();
     } finally {
       setBulkMoving(false);
@@ -370,7 +477,9 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
 
   /** Массово скопировать выбранные (чекбоксами) свои тесты — по одному через copyCustomScenario. */
   const runBulkCopy = async (): Promise<void> => {
-    const ids = Array.from(selectedIds).filter((id) => scenarios.find((s) => s.id === id)?.kind === "custom");
+    const ids = Array.from(selectedIds).filter(
+      (id) => scenarios.find((s) => s.id === id)?.kind === "custom",
+    );
     if (ids.length === 0) return;
     setBulkCopying(true);
     try {
@@ -379,7 +488,9 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
       setSelectedIds(new Set());
       refresh();
     } catch (err) {
-      pushErrorToast(`Не удалось скопировать часть тестов: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось скопировать часть тестов: ${err instanceof Error ? err.message : String(err)}`,
+      );
       refresh();
     } finally {
       setBulkCopying(false);
@@ -388,7 +499,9 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
 
   /** Массово архивировать (мягко удалить) выбранные свои тесты — с одним подтверждением на всю пачку. */
   const runBulkDelete = async (): Promise<void> => {
-    const ids = Array.from(selectedIds).filter((id) => scenarios.find((s) => s.id === id)?.kind === "custom");
+    const ids = Array.from(selectedIds).filter(
+      (id) => scenarios.find((s) => s.id === id)?.kind === "custom",
+    );
     if (ids.length === 0) return;
     const ok = await confirmDialog({
       title: `Убрать ${ids.length} тест(ов) из каталога?`,
@@ -406,7 +519,9 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
       setSelectedIds(new Set());
       refresh();
     } catch (err) {
-      pushErrorToast(`Не удалось архивировать часть тестов: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось архивировать часть тестов: ${err instanceof Error ? err.message : String(err)}`,
+      );
       refresh();
     } finally {
       setBulkDeleting(false);
@@ -422,25 +537,38 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
       const res = await createRun({
         env: bulkEnv,
         scenarios: ids,
-        platforms: bulkPlatforms.size > 0 ? Array.from(bulkPlatforms).join(",") : undefined,
+        platforms:
+          bulkPlatforms.size > 0
+            ? Array.from(bulkPlatforms).join(",")
+            : undefined,
         actor: "panel",
         ...(parsedAccount !== null
-          ? { accountId: parsedAccount.accountId, role: parsedAccount.role }
+          ? {
+              accountId: parsedAccount.accountId,
+              role: parsedAccount.role,
+              ...(sessionName !== "" ? { sessionName } : {}),
+            }
           : {}),
       });
-      pushSuccessToast(`Прогон #${res.seq} (${ids.length} сценариев) поставлен в очередь — открыть →`, () =>
-        navigate({ name: "run-detail", seq: res.seq }),
+      pushSuccessToast(
+        `Прогон #${res.seq} (${ids.length} сценариев) поставлен в очередь — открыть →`,
+        () => navigate({ name: "run-detail", seq: res.seq }),
       );
       setSelectedIds(new Set());
     } catch (err) {
-      pushErrorToast(`Не удалось запустить набор: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось запустить набор: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setBulkSubmitting(false);
     }
   };
 
   /** Единая точка рендера карточки сценария — используется и в аккордеонах suite, и в «Моих папках». */
-  const renderScenarioCard = (s: ScenarioMeta, dragHandle?: CatalogDragHandle): JSX.Element => (
+  const renderScenarioCard = (
+    s: ScenarioMeta,
+    dragHandle?: CatalogDragHandle,
+  ): JSX.Element => (
     <CatalogScenarioCard
       key={s.id}
       scenario={s}
@@ -473,13 +601,19 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
   );
 
   const selectedCustomCount = useMemo(
-    () => Array.from(selectedIds).filter((id) => scenarios.find((s) => s.id === id)?.kind === "custom").length,
+    () =>
+      Array.from(selectedIds).filter(
+        (id) => scenarios.find((s) => s.id === id)?.kind === "custom",
+      ).length,
     [selectedIds, scenarios],
   );
 
   return (
     <div className="page">
-      <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
+      <section
+        className="panel-block"
+        data-augmented-ui="tl-clip br-clip border"
+      >
         <div className="panel-block__header">
           <h2>Каталог сценариев</h2>
           <div className="panel-block__header-actions">
@@ -487,7 +621,11 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
               {data !== null ? `${filtered.length} из ${scenarios.length}` : ""}
               {quarantinedCount > 0 ? ` · ${quarantinedCount} в карантине` : ""}
             </span>
-            <LiveDot updatedAt={updatedAt} intervalMs={30000} stalled={error !== null} />
+            <LiveDot
+              updatedAt={updatedAt}
+              intervalMs={30000}
+              stalled={error !== null}
+            />
             <button
               type="button"
               className="new-test-btn"
@@ -515,11 +653,15 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
           </label>
           <button
             type="button"
-            className={"catalog-filter-chip" + (customOnly ? " catalog-filter-chip--active" : "")}
+            className={
+              "catalog-filter-chip" +
+              (customOnly ? " catalog-filter-chip--active" : "")
+            }
             onClick={() => setCustomOnly((v) => !v)}
             title="Показать только свои тесты (созданные в мастере)"
           >
-            {customOnly ? "✓ " : ""}Только свои{customCount > 0 ? ` (${customCount})` : ""}
+            {customOnly ? "✓ " : ""}Только свои
+            {customCount > 0 ? ` (${customCount})` : ""}
           </button>
           <button className="link-button" onClick={refresh}>
             обновить
@@ -528,38 +670,45 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
 
         {error !== null && <ApiErrorBanner error={error} />}
         {loading && data === null && <SkeletonRows rows={8} cols={1} />}
-        {data !== null && (searchMatches !== null ? searchMatches.length === 0 : bySuite.length === 0) && (
-          <div className="empty-state">
-            <div className="empty-state__title">
-              {scenarios.length === 0
-                ? "▸ Каталог пуст"
-                : customOnly && customCount === 0
-                  ? "▸ Своих тестов пока нет"
-                  : "▸ Ничего не найдено"}
+        {data !== null &&
+          (searchMatches !== null
+            ? searchMatches.length === 0
+            : bySuite.length === 0) && (
+            <div className="empty-state">
+              <div className="empty-state__title">
+                {scenarios.length === 0
+                  ? "▸ Каталог пуст"
+                  : customOnly && customCount === 0
+                    ? "▸ Своих тестов пока нет"
+                    : "▸ Ничего не найдено"}
+              </div>
+              <div className="empty-state__hint">
+                {scenarios.length === 0 ? (
+                  "Control-plane не отдал ни одного сценария — проверь, что каталог собран (npm run catalog) и сервис его читает."
+                ) : customOnly && customCount === 0 ? (
+                  <>
+                    Ты ещё не создал ни одного своего теста.{" "}
+                    <button
+                      className="link-button"
+                      onClick={() => navigate({ name: "create" })}
+                    >
+                      ➕ Создать первый
+                    </button>
+                  </>
+                ) : (
+                  `По запросу «${searchQuery}» совпадений нет (даже с учётом опечаток) — попробуй короче или по-другому. Очисти поиск, чтобы увидеть все наборы.`
+                )}
+              </div>
             </div>
-            <div className="empty-state__hint">
-              {scenarios.length === 0 ? (
-                "Control-plane не отдал ни одного сценария — проверь, что каталог собран (npm run catalog) и сервис его читает."
-              ) : customOnly && customCount === 0 ? (
-                <>
-                  Ты ещё не создал ни одного своего теста.{" "}
-                  <button className="link-button" onClick={() => navigate({ name: "create" })}>
-                    ➕ Создать первый
-                  </button>
-                </>
-              ) : (
-                `По запросу «${searchQuery}» совпадений нет (даже с учётом опечаток) — попробуй короче или по-другому. Очисти поиск, чтобы увидеть все наборы.`
-              )}
-            </div>
-          </div>
-        )}
+          )}
 
         {/* Умный поиск активен — плоский список по релевантности (вместо папок по suite),
             см. searchScenarios в ../search. Пустой запрос — обычные аккордеоны, как раньше. */}
         {searchMatches !== null ? (
           <div className="search-results">
             <div className="search-results__hint hint">
-              Умный поиск: опечатко-устойчиво, по id/заголовку/описанию/suite/тегам/шагам/проверкам — от самого
+              Умный поиск: опечатко-устойчиво, по
+              id/заголовку/описанию/suite/тегам/шагам/проверкам — от самого
               релевантного.
             </div>
             {searchMatches.map((m) => renderScenarioCard(m.scenario))}
@@ -568,18 +717,34 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
           <div className="suite-accordions">
             {bySuite.map(([suite, list]) => {
               const isOpen = openSuites.has(suite);
-              const quarantinedInSuite = list.filter((s) => effectiveOverride(s, patch).quarantined === true).length;
+              const quarantinedInSuite = list.filter(
+                (s) => effectiveOverride(s, patch).quarantined === true,
+              ).length;
               return (
-                <div className="suite-accordion" key={suite} style={suiteAccentStyle(suite)}>
-                  <button className="suite-accordion__header" onClick={() => toggleSuite(suite)}>
+                <div
+                  className="suite-accordion"
+                  key={suite}
+                  style={suiteAccentStyle(suite)}
+                >
+                  <button
+                    className="suite-accordion__header"
+                    onClick={() => toggleSuite(suite)}
+                  >
                     <IconChevron open={isOpen} />
                     <span className="cat-accent-dot" aria-hidden="true" />
                     <strong>{suite}</strong>
                     <span className="hint">
-                      {list.length} сценариев{quarantinedInSuite > 0 ? `, ${quarantinedInSuite} в карантине` : ""}
+                      {list.length} сценариев
+                      {quarantinedInSuite > 0
+                        ? `, ${quarantinedInSuite} в карантине`
+                        : ""}
                     </span>
                   </button>
-                  {isOpen && <div className="scenario-list">{list.map((s) => renderScenarioCard(s))}</div>}
+                  {isOpen && (
+                    <div className="scenario-list">
+                      {list.map((s) => renderScenarioCard(s))}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -607,7 +772,9 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
         onCopy={(s) => void copyScenario(s)}
         copyProjectOptions={copyProjectOptions}
         copyingProjectIds={copyingProjectIds}
-        onCopyToProject={(s, toProjectId) => void copyTestToOtherProject(s, toProjectId)}
+        onCopyToProject={(s, toProjectId) =>
+          void copyTestToOtherProject(s, toProjectId)
+        }
         movingIds={movingIds}
         onMoveToGroup={(s, groupId) => void moveScenarioToGroup(s, groupId)}
         navigate={navigate}
@@ -622,18 +789,24 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
         selectedCount={selectedIds.size}
         editingGroup={editingGroup}
         onSaveSelectedAsGroup={() =>
-          setScenarioGroupModal({ scenarioIds: Array.from(selectedIds), editing: editingGroup ?? undefined })
+          setScenarioGroupModal({
+            scenarioIds: Array.from(selectedIds),
+            editing: editingGroup ?? undefined,
+          })
         }
         onEditGroup={(group) => {
           setSelectedIds(new Set(group.scenarioIds));
           setEditingGroupName(group.name);
-          pushSuccessToast(`Чекбоксы предзаполнены составом набора «${group.title}» — поправь и «Обновить набор»`);
+          pushSuccessToast(
+            `Чекбоксы предзаполнены составом набора «${group.title}» — поправь и «Обновить набор»`,
+          );
         }}
         onCancelEdit={() => setEditingGroupName(null)}
         scenarios={scenarios}
         env={globalEnv}
         accountId={parsedAccount?.accountId}
         role={parsedAccount?.role}
+        sessionName={sessionName !== "" ? sessionName : undefined}
         navigate={navigate}
       />
 
@@ -656,7 +829,8 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
       {selectedIds.size > 0 && !groupsNotReady && selectedCustomCount > 0 && (
         <div className="catalog-bulk-actions-bar">
           <span className="hint">
-            Выбрано {selectedCustomCount} свои{selectedCustomCount === 1 ? "й" : "х"} тест(ов):
+            Выбрано {selectedCustomCount} свои
+            {selectedCustomCount === 1 ? "й" : "х"} тест(ов):
           </span>
           <span className="catalog-bulk-actions-bar__group">
             <Select
@@ -666,11 +840,21 @@ export function CatalogSection({ navigate }: { navigate: (route: Route) => void 
               ariaLabel="Папка для массового перемещения"
               placement="up"
             />
-            <button type="button" className="btn-sm" disabled={bulkMoving} onClick={() => void runBulkMove()}>
+            <button
+              type="button"
+              className="btn-sm"
+              disabled={bulkMoving}
+              onClick={() => void runBulkMove()}
+            >
               {bulkMoving ? "Перемещаю…" : "Переместить"}
             </button>
           </span>
-          <button type="button" className="btn-sm" disabled={bulkCopying} onClick={() => void runBulkCopy()}>
+          <button
+            type="button"
+            className="btn-sm"
+            disabled={bulkCopying}
+            onClick={() => void runBulkCopy()}
+          >
             {bulkCopying ? "Копирую…" : "⧉ Копировать"}
           </button>
           <button

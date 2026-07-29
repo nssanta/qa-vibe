@@ -24,6 +24,7 @@ import {
   type LlmConnection,
   type LlmFeature,
   type LlmModel,
+  type LlmPolicy,
   type LlmProvider,
   type LlmRoute,
   type LlmScope,
@@ -41,7 +42,34 @@ const TIERS: Array<{ value: LlmTier; label: string }> = [
   { value: "advanced", label: "Продвинутая" },
 ];
 type PickerTarget = "main" | "route" | "compare";
+type EffectiveFeature = "draft" | "agent" | "diagnose" | "compare";
 const PROBE_CONTRACT_VERSION = 2;
+const EFFECTIVE_FEATURES: Array<{
+  value: EffectiveFeature;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: "draft",
+    label: "Создание тестов",
+    description: "Черновик шагов по описанию",
+  },
+  {
+    value: "agent",
+    label: "Браузерный агент",
+    description: "Inspect и проверочный dry-run",
+  },
+  {
+    value: "diagnose",
+    label: "Диагностика",
+    description: "Разбор причин падения",
+  },
+  {
+    value: "compare",
+    label: "Сравнение",
+    description: "Базовая модель до добавления других",
+  },
+];
 
 function routeKey(route: LlmRoute): string {
   return `${route.connectionId}:${route.modelId}`;
@@ -57,6 +85,60 @@ function modelForRoute(
       option.connectionId === route.connectionId &&
       option.model.modelId === route.modelId,
   )?.model;
+}
+
+interface EffectivePolicy {
+  routes: LlmRoute[];
+  source: string;
+}
+
+/**
+ * Повторяет порядок наследования backend `LlmSettingsStore.resolve`.
+ * Для compare отдельной policy backend не имеет: базовой считается effective
+ * default-модель, а дополнительные routes пользователь выбирает явно.
+ */
+function resolveEffectivePolicy(
+  policies: LlmPolicy[],
+  feature: LlmFeature | "compare",
+  tier: LlmTier,
+): EffectivePolicy | null {
+  const requestedFeature: LlmFeature =
+    feature === "compare" ? "default" : feature;
+  const featureCandidates: LlmFeature[] =
+    requestedFeature === "default"
+      ? ["default"]
+      : [requestedFeature, "default"];
+  const tierCandidates: LlmTier[] =
+    tier === "advanced" ? ["advanced", "standard"] : ["standard"];
+
+  for (const scope of ["project", "platform"] as const) {
+    for (const candidateTier of tierCandidates) {
+      for (const candidateFeature of featureCandidates) {
+        const policy = policies.find(
+          (item) =>
+            item.scope === scope &&
+            item.feature === candidateFeature &&
+            item.tier === candidateTier &&
+            item.routes.length > 0,
+        );
+        if (policy === undefined) continue;
+        const scopeLabel =
+          scope === "project" ? "текущий проект" : "вся платформа";
+        const source =
+          feature === "compare"
+            ? `основная модель · ${scopeLabel}`
+            : candidateFeature === requestedFeature
+              ? `отдельная настройка · ${scopeLabel}`
+              : `унаследована из основной · ${scopeLabel}`;
+        return {
+          routes: policy.routes,
+          source:
+            candidateTier === tier ? source : `${source} · уровень standard`,
+        };
+      }
+    }
+  }
+  return null;
 }
 
 export function LlmSettingsSection(): JSX.Element {
@@ -111,13 +193,20 @@ export function LlmSettingsSection(): JSX.Element {
         ),
     [enabledConnectionIds, models],
   );
-  const mainPolicy = policies.data?.policies.find(
-    (policy) =>
-      policy.scope === "project" &&
-      policy.feature === "default" &&
-      policy.tier === "standard",
+  const visiblePolicies = policies.data?.policies ?? [];
+  const effectiveMain = resolveEffectivePolicy(
+    visiblePolicies,
+    "default",
+    "standard",
   );
-  const activeMainRoute = mainPolicy?.routes[0] ?? null;
+  const activeMainRoute = effectiveMain?.routes[0] ?? null;
+  const effectiveFeatures = EFFECTIVE_FEATURES.map((item) => ({
+    ...item,
+    effective: resolveEffectivePolicy(visiblePolicies, item.value, "standard"),
+  }));
+  const effectiveCompareRoute =
+    effectiveFeatures.find((item) => item.value === "compare")?.effective
+      ?.routes[0] ?? null;
   const selectedPolicy = policies.data?.policies.find(
     (policy) =>
       policy.scope === policyScope &&
@@ -589,18 +678,63 @@ export function LlmSettingsSection(): JSX.Element {
         </div>
       </article>
 
+      <article
+        className="panel llm-effective"
+        aria-label="Фактические модели функций"
+      >
+        <header className="llm-effective__header">
+          <div>
+            <span className="llm-eyebrow">Что используется сейчас</span>
+            <h2>Модели по функциям</h2>
+          </div>
+          <p>
+            Здесь показан итог наследования: отдельная настройка функции,
+            основная модель проекта или общая модель платформы.
+          </p>
+        </header>
+        <div className="llm-effective__grid">
+          {effectiveFeatures.map((item) => {
+            const route = item.effective?.routes[0];
+            const model = modelForRoute(route, modelOptions);
+            const connection = allConnections.find(
+              (candidate) => candidate.id === route?.connectionId,
+            );
+            return (
+              <section
+                className={`llm-effective__card${
+                  route === undefined ? " is-missing" : ""
+                }`}
+                key={item.value}
+              >
+                <span>{item.label}</span>
+                <strong>
+                  {model?.name ?? route?.modelId ?? "Не настроена"}
+                </strong>
+                {route !== undefined && <code>{route.modelId}</code>}
+                <small>{item.description}</small>
+                <em>
+                  {item.effective?.source ?? "Нет доступного маршрута"}
+                  {connection !== undefined ? ` · ${connection.name}` : ""}
+                </em>
+              </section>
+            );
+          })}
+        </div>
+      </article>
+
       <details className="panel llm-advanced">
         <summary>
           <span className="llm-advanced__summary-copy">
-            <strong>Расширенные настройки</strong>
+            <strong>Дополнительные настройки — необязательно</strong>
             <small>
-              Необязательно: резервные модели, разные модели для функций и
-              сравнение
+              Откройте только для fallback, отдельной модели функции, управления
+              подключениями или сравнения. Для обычной работы ничего менять не
+              нужно.
             </small>
           </span>
           <span className="llm-advanced__toggle" aria-hidden="true">
             <span className="llm-advanced__open-label">
-              Открыть настройки ↓
+              Настроить вручную ↓
             </span>
             <span className="llm-advanced__close-label">Свернуть ↑</span>
           </span>
@@ -781,13 +915,30 @@ export function LlmSettingsSection(): JSX.Element {
             aria-label="Запрос для сравнения"
             onChange={(event) => setPrompt(event.target.value)}
           />
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setPickerTarget("compare")}
-          >
-            + Добавить модель
-          </button>
+          <div className="llm-actions">
+            {effectiveCompareRoute !== null &&
+              compareRoutes.length < 5 &&
+              !compareRoutes.some(
+                (route) => routeKey(route) === routeKey(effectiveCompareRoute),
+              ) && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    setCompareRoutes((old) => [effectiveCompareRoute, ...old])
+                  }
+                >
+                  Использовать основную модель
+                </button>
+              )}
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setPickerTarget("compare")}
+            >
+              + Добавить другую модель
+            </button>
+          </div>
           <RouteChain
             routes={compareRoutes}
             connections={allConnections}
@@ -1161,7 +1312,7 @@ function ConnectionModal({
           />
         </label>
         <details className="llm-connection-modal__extra">
-          <summary>Дополнительно</summary>
+          <summary>Необязательно: своё название подключения</summary>
           <label>
             Название подключения
             <input
