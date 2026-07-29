@@ -109,6 +109,36 @@ Quick-wins поверх run store, целиком в `packages/control` (чис�
   каждый `failed`-результат с активным known issue получает аннотацию
   `knownIssue: {reason, link?}`; статус прогона/сводка не меняются.
 
+## Журнал шагов (run_events)
+
+Полный живой лог шагов прогона (в отличие от `progress.currentStep` — это
+только «текущий указатель», сбрасывается на каждом тесте). Хронология:
+`test-begin` / `test-end` / `step-end` каждого теста пишется в отдельную
+Mongo-коллекцию `run_events` ({`seq`, `ts`, `type`, `payload`}, индекс
+`{seq:1,_id:1}`); порядок `_id` == порядок вставки == хронология.
+
+- **Reporter** (`packages/e2e/src/reporters/controlReporter.ts`) шлёт новое
+  событие `step-end` из `onStepEnd`: именованные `test.step` — всегда, из
+  `pw:api` — только навигация/действия (goto/click/fill/press/check/
+  selectOption/upload и т.п. по префиксу человекочитаемого title; геттеры и
+  `expect` не попадают), глубина вложенности `depth` ≤ 2. `step-end` копится и
+  шлётся пачкой (не чаще раза в ~700мс + финальный flush в `onEnd`) одним
+  POST-массивом на `.../events` — эндпоинт принимает и одиночный объект
+  (обратная совместимость), и массив. Событие `step` (текущий шаг для
+  `progress.currentStep`) осталось без изменений.
+- **Control** (`src/runner/events.ts`): `parseRunEvents` разбирает тело
+  запроса (объект или массив); `applyRunEvents` за один `findOne` применяет
+  прогрессные обновления по каждому событию и одним `insertMany` пишет
+  `test-begin`/`test-end`/`step-end` в `run_events` (событие `step` в журнал
+  не попадает — оно эфемерно).
+- **Чтение** — `GET /runs/:seq/log?after=<id>&limit=<N≤500,деф.300>&onlyErrors=1`:
+  события по возрастанию `_id` после `after`, ответ
+  `{events:[{id,ts,type,payload}], nextAfter, hasMore}`.
+- **Ретенция**: `Runner.applyRetention` вместе со снятием `artifactsPath`
+  сверх лимита (`QA_RETENTION_RUNS`) чистит `run_events` этих прогонов
+  (`deleteMany({seq})`) — иначе журнал рос бы бесконечно даже после того, как
+  сами артефакты уже подчищены.
+
 ## Кастомные сценарии и LLM (Фаза 5)
 
 Ядро волн C/D ревизии: «создание тестов без кода» + LLM-ассистент. Безопасно по
