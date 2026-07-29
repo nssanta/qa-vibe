@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { KNOWN_ENVS } from "./constants";
 
 // ── useFetch: опрос API с поддержкой AbortController и polling ──────────────
 
@@ -464,9 +463,7 @@ const ENV_STORAGE_KEY = "qa-panel-env";
 
 function readStoredEnv(): string {
   const stored = window.localStorage.getItem(ENV_STORAGE_KEY);
-  return stored !== null && (KNOWN_ENVS as string[]).includes(stored)
-    ? stored
-    : "dev";
+  return stored !== null && stored.trim() !== "" ? stored : "dev";
 }
 
 let globalEnv: string = readStoredEnv();

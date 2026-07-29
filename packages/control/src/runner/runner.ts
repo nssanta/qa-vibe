@@ -14,6 +14,7 @@ import {
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { resolveTestPack } from "@qa/catalog";
 import type { Store } from "../store/mongo.js";
 import type {
   ExecutionContext,
@@ -215,22 +216,24 @@ export class Runner {
   async validatePackRuntimes(
     refs: ReadonlyArray<{ id: string; version: string }>,
   ): Promise<{ ok: boolean; detail: string }> {
-    const nonGeneric = refs.filter((ref) => ref.id !== "generic-web");
-    if (refs.some((ref) => ref.id === "generic-web" && ref.version !== "1")) {
-      return { ok: false, detail: "unsupported generic-web version" };
+    let manifests;
+    try {
+      manifests = refs.map((ref) => resolveTestPack(ref));
+    } catch (error) {
+      return { ok: false, detail: String(error) };
     }
-    if (
-      nonGeneric.length > 1 ||
-      nonGeneric.some(
-        (ref) => ref.id !== "maracuya" || ref.version !== "2026-07-29-full-v8",
-      )
-    ) {
-      return { ok: false, detail: "unknown or ambiguous test-pack runtime" };
+    const nonGeneric = manifests.filter((pack) => pack.id !== "generic-web");
+    if (nonGeneric.length > 1) {
+      return { ok: false, detail: "ambiguous test-pack runtime" };
     }
     if (nonGeneric.length === 0) {
       return { ok: true, detail: "generic-web@1" };
     }
-    const source = resolve(this.opts.e2eDir, "../../packs/maracuya/source-v8");
+    const pack = nonGeneric[0]!;
+    if (!pack.runtime?.sourceDir) {
+      return { ok: false, detail: `${pack.id}@${pack.version} has no runtime` };
+    }
+    const source = resolve(this.opts.e2eDir, "../../", pack.runtime.sourceDir);
     try {
       await Promise.all([
         access(join(source, "playwright.config.ts")),
@@ -241,7 +244,7 @@ export class Runner {
       ]);
       return {
         ok: true,
-        detail: "generic-web@1 + maracuya@2026-07-29-full-v8",
+        detail: `generic-web@1 + ${pack.id}@${pack.version}`,
       };
     } catch (error) {
       return {
@@ -251,11 +254,15 @@ export class Runner {
     }
   }
 
-  private async materializeMaracuyaRuntime(): Promise<{
+  private async materializeMaracuyaRuntime(version: string): Promise<{
     dir: string;
     cleanup: () => Promise<void>;
   }> {
-    const source = resolve(this.opts.e2eDir, "../../packs/maracuya/source-v8");
+    const pack = resolveTestPack({ id: "maracuya", version });
+    if (!pack.runtime?.sourceDir) {
+      throw new Error(`maracuya@${version} has no executable runtime`);
+    }
+    const source = resolve(this.opts.e2eDir, "../../", pack.runtime.sourceDir);
     const dir = await mkdtemp(join(tmpdir(), "qa-maracuya-pack-"));
     await cp(source, dir, { recursive: true });
     await symlink(
@@ -269,34 +276,16 @@ export class Runner {
   }
 
   /**
-   * Выбирает storageState для прогона кастомных сценариев конструктора.
-   *
-   * Кастомные сценарии должны исполняться ПОД захваченной авторизованной
-   * сессией (`.auth/user.json`), чтобы бот отвечал под логином, а не упирался в
-   * дневной лимит гостя. Признак настоящей сессии — непустой `origins` (куки +
-   * localStorage от `auth:capture`, см. e2e/src/global-setup.ts). Если файла
-   * нет / он без `origins` — фолбэк на гостевой `.auth/guest.json` (прогон не
-   * падает, идёт как раньше — гостем).
-   *
-   * @returns Путь к storageState и флаг `authed` (для лога/отчёта).
+   * Resolves an explicitly anonymous browser state. A guest run must never
+   * inherit `.auth/user.json`: doing so makes the identity shown in the panel
+   * differ from the identity that actually executed the test.
    */
-  private async resolveCustomStorageState(): Promise<{
+  private async resolveGuestStorageState(): Promise<{
     path: string | null;
     authed: boolean;
   }> {
     const authDirPath = resolve(this.opts.e2eDir, ".auth");
-    const userPath = join(authDirPath, "user.json");
     const guestPath = join(authDirPath, "guest.json");
-    try {
-      const parsed = JSON.parse(await readFile(userPath, "utf8")) as {
-        origins?: unknown[];
-      };
-      if (Array.isArray(parsed.origins) && parsed.origins.length > 0) {
-        return { path: userPath, authed: true };
-      }
-    } catch {
-      // нет файла/невалиден — гостевой фолбэк ниже
-    }
     try {
       await readFile(guestPath, "utf8");
       return { path: guestPath, authed: false };
@@ -361,6 +350,12 @@ export class Runner {
     const catalog = (await this.readCatalog()) as {
       scenarios?: Array<{
         id: string;
+        title?: string;
+        description?: string;
+        kind?: "auto" | "semi" | "manual" | "custom" | "system";
+        checks?: Array<{ text: string }>;
+        steps?: import("@qa/catalog").Step[];
+        sourceFile?: string;
         suites?: string[];
         envPolicy?: Record<string, "full" | "safe" | "skip">;
         destructive?: boolean;
@@ -440,16 +435,14 @@ export class Runner {
     let executionContext = input.executionContext;
     if (!executionContext && projectStamp.projectId) {
       const project = await getActiveProjectDoc(this.store);
-      const target =
-        (input.targetId
-          ? project.targets.find((candidate) => candidate.id === input.targetId)
-          : project.targets.find((candidate) => candidate.env === input.env)) ??
-        project.targets.find(
-          (candidate) => candidate.id === project.activeTargetId,
-        );
+      const target = input.targetId
+        ? project.targets.find((candidate) => candidate.id === input.targetId)
+        : project.targets.find((candidate) => candidate.env === input.env);
       if (!target) {
         throw new Error(
-          `У проекта «${project.name}» нет цели для окружения ${input.env}`,
+          input.targetId
+            ? `У проекта «${project.name}» нет цели ${input.targetId}`
+            : `У проекта «${project.name}» нет цели для окружения ${input.env}`,
         );
       }
       const targetSnapshot: ExecutionTargetSnapshot = {
@@ -457,6 +450,11 @@ export class Runner {
         name: target.name,
         env: target.env,
         webUrl: target.webUrl,
+        riskClass:
+          target.riskClass ?? (target.env === "prod" ? "live" : "safe"),
+        ...(target.allowedOrigins
+          ? { allowedOrigins: [...target.allowedOrigins] }
+          : {}),
         ...(target.apiUrl ? { apiUrl: target.apiUrl } : {}),
         ...(target.adminUrl ? { adminUrl: target.adminUrl } : {}),
         ...(target.endpoints ? { endpoints: { ...target.endpoints } } : {}),
@@ -487,6 +485,24 @@ export class Runner {
       };
     }
     if (executionContext) {
+      if (input.env !== executionContext.target.env) {
+        throw new Error(
+          `Цель ${executionContext.target.name} имеет env=${executionContext.target.env}, ` +
+            `но запуск запросил env=${input.env}`,
+        );
+      }
+      const targetRisk =
+        executionContext.target.riskClass ??
+        (executionContext.target.env === "prod" ? "live" : "safe");
+      if (
+        targetRisk === "live" &&
+        executionContext.safetyMode !== "confirmed"
+      ) {
+        throw new Error(
+          `Живая цель ${executionContext.target.name} (${executionContext.target.webUrl}) ` +
+            "требует явного safetyMode=confirmed",
+        );
+      }
       const runtime = await this.validatePackRuntimes(
         executionContext.packRefs,
       );
@@ -511,6 +527,38 @@ export class Runner {
       }
     }
 
+    const scenarioSnapshots = selectedWithCustom.map((scenario) => {
+      const meta = scenario as typeof scenario & {
+        kind?: "auto" | "semi" | "manual" | "custom" | "system";
+        checks?: Array<{ text: string }>;
+        sourceFile?: string;
+      };
+      return {
+        id: scenario.id,
+        title:
+          typeof scenario.title === "string" && scenario.title.trim() !== ""
+            ? scenario.title
+            : scenario.id,
+        ...(typeof scenario.description === "string"
+          ? { description: scenario.description }
+          : {}),
+        ...(meta.kind
+          ? { kind: meta.kind }
+          : scenario.id.startsWith("custom.")
+            ? { kind: "custom" as const }
+            : {}),
+        ...(Array.isArray(meta.checks)
+          ? { checks: meta.checks.map((check) => ({ ...check })) }
+          : {}),
+        ...(Array.isArray(scenario.steps)
+          ? { steps: scenario.steps.map((step) => ({ ...step })) }
+          : {}),
+        ...(typeof meta.sourceFile === "string"
+          ? { sourceFile: meta.sourceFile }
+          : {}),
+      };
+    });
+
     const doc: RunDoc = {
       seq: await this.store.nextRunSeq(),
       suite: input.suite ?? "",
@@ -530,6 +578,12 @@ export class Runner {
       ...(input.browserProfile ? { browserProfile: input.browserProfile } : {}),
       ...(input.timeouts ? { timeouts: input.timeouts } : {}),
       ...(executionContext ? { executionContext } : {}),
+      snapshot: {
+        capturedAt: new Date(),
+        ...(input.suite ? { suite: input.suite } : {}),
+        scenarios: scenarioSnapshots,
+        ...(executionContext ? { executionContext } : {}),
+      },
       ...projectStamp,
     };
     const res = await this.store.runs.insertOne(doc);
@@ -804,7 +858,8 @@ export class Runner {
    * в vault есть валидная сессия — материализует её во временный файл ВНЕ
    * каталога артефактов (используется и для web-auth-стадий как
    * QA_AUTH_STORAGE_STATE, и для custom-стадии как QA_CUSTOM_STORAGE_STATE).
-   * Иначе — фолбэк на диск (.auth/user.json → guest) как раньше.
+   * Explicit account selection is strict: a missing/expired session is an
+   * actionable preflight error. An omitted account is always a true guest.
    *
    * Выбор аккаунта — реальный: email берётся из `run.accountId` (accountId =
    * email аккаунта) и прокидывается в vault, чтобы поднялась сессия ИМЕННО
@@ -866,26 +921,29 @@ export class Runner {
             };
           }
         } catch (err) {
-          log.warn("vault session lookup failed — фолбэк на диск", {
+          log.warn("vault session lookup failed", {
             seq: run.seq,
             err: String(err),
           });
+          throw err;
         }
       }
+      throw new Error(
+        `Для выбранного аккаунта нет валидной сессии: ${run.accountId ?? role}`,
+      );
     }
-    // Фолбэк: захваченная сессия с диска (.auth/user.json) → гость.
-    const disk = await this.resolveCustomStorageState();
+    const guest = await this.resolveGuestStorageState();
     log.info("run session resolved", {
       seq: run.seq,
-      source: disk.authed ? "disk" : "guest",
-      authed: disk.authed,
+      source: "guest",
+      authed: false,
     });
     return {
       authStoragePath: null,
-      customStoragePath: disk.path,
+      customStoragePath: guest.path,
       cleanup: null,
-      authed: disk.authed,
-      source: disk.authed ? "disk" : "guest",
+      authed: false,
+      source: "guest",
     };
   }
 
@@ -1081,17 +1139,17 @@ export class Runner {
         }
       } else {
         const hasMaracuya = claimed.executionContext?.packRefs.some(
-          (ref) =>
-            ref.id === "maracuya" && ref.version === "2026-07-29-full-v8",
+          (ref) => ref.id === "maracuya",
         );
         stages = hasMaracuya
           ? maracuyaSuiteStages(claimed.suite, catalog)
           : suiteStages(claimed.suite, catalog);
       }
 
-      const hasMaracuya = claimed.executionContext?.packRefs.some(
-        (ref) => ref.id === "maracuya" && ref.version === "2026-07-29-full-v8",
+      const maracuyaRef = claimed.executionContext?.packRefs.find(
+        (ref) => ref.id === "maracuya",
       );
+      const hasMaracuya = maracuyaRef !== undefined;
       if (hasMaracuya) {
         stages = stages.map((stage) =>
           stage.runtime ? stage : { ...stage, runtime: "maracuya" as const },
@@ -1107,7 +1165,9 @@ export class Runner {
       }
 
       if (stages.some((stage) => stage.runtime === "maracuya")) {
-        const runtime = await this.materializeMaracuyaRuntime();
+        const runtime = await this.materializeMaracuyaRuntime(
+          maracuyaRef?.version ?? resolveTestPack({ id: "maracuya" }).version,
+        );
         maracuyaRuntimeDir = runtime.dir;
         cleanupPackRuntime = runtime.cleanup;
       }

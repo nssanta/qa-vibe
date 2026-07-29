@@ -11,6 +11,10 @@ import type { RunDoc } from "../store/types.js";
 import type { Store } from "../store/mongo.js";
 import type { LlmClient, LlmCompleteOpts } from "../llm/client.js";
 import type { WebFetchClient, WebFetchResult } from "../llm/webFetch.js";
+import type {
+  AgentBrowserEvidence,
+  AgentBrowserSession,
+} from "../llm/agentBrowserSession.js";
 import {
   runAgentSession,
   type AgentEvent,
@@ -503,4 +507,155 @@ test("runAgentSession: web_fetch не сконфигурирован → тек�
     { type: "tool_result" }
   >;
   assert.match(toolResult.result, /недоступен/);
+});
+
+const BROWSER_EVIDENCE: AgentBrowserEvidence = {
+  id: "evidence-1",
+  ts: new Date(0).toISOString(),
+  action: "click",
+  url: "https://target.example/",
+  title: "Target",
+  text: "Done",
+  elements: [],
+  consoleErrors: [],
+  networkFailures: [],
+  screenshotId: "shot-1",
+  screenshotSha256: "abc",
+};
+
+test("runAgentSession v2: risky action ждёт approval, сохраняет evidence и подтверждает fresh replay", async () => {
+  const { store, runs } = makeStore();
+  const llm = fakeLlm([
+    JSON.stringify({
+      tool: "click",
+      args: { selector: "#delete" },
+    }),
+    JSON.stringify({ tool: "dry_run", args: { steps: VALID_STEPS } }),
+    JSON.stringify({
+      done: { steps: VALID_STEPS, summary: "проверено после replay" },
+    }),
+  ]);
+  let browserCalls = 0;
+  const browserSession: AgentBrowserSession = {
+    async execute(_action, _args, opts) {
+      browserCalls += 1;
+      if (!opts?.approvalId) {
+        return {
+          status: "approval_required",
+          request: {
+            requestId: "approval-1",
+            action: "click",
+            risk: "destructive",
+            summary: "delete",
+            args: { selector: "#delete" },
+          },
+        };
+      }
+      return { status: "ok", evidence: BROWSER_EVIDENCE };
+    },
+    evidence: () => [BROWSER_EVIDENCE],
+    close: async () => {},
+  };
+  const { events, onEvent } = collectEvents();
+  const result = await runAgentSession(
+    {
+      llm,
+      webFetch: fakeWebFetch(),
+      store,
+      catalogPath: "/nonexistent/catalog.json",
+      runner: makeFakeRunner(runs),
+      browserSession,
+      requestHuman: async (request) => {
+        assert.equal(request.kind, "approval");
+        return { approved: true };
+      },
+      dryRunPollMs: 5,
+    },
+    {
+      sessionId: "v2-session",
+      description: "проверить удаление",
+    },
+    onEvent,
+  );
+
+  assert.equal(result.stopReason, "done");
+  assert.equal(browserCalls, 2);
+  assert.deepEqual(result.evidence, [BROWSER_EVIDENCE]);
+  assert.ok(events.some((event) => event.type === "approval_required"));
+  assert.ok(
+    events.some(
+      (event) => event.type === "resumed" && event.response === "approved",
+    ),
+  );
+  assert.ok(events.some((event) => event.type === "evidence"));
+  assert.ok(events.some((event) => event.type === "replay_started"));
+  assert.ok(
+    events.some((event) => event.type === "replay_result" && event.passed),
+  );
+});
+
+test("runAgentSession v2: maxIterations ставит loop на pause/ask и продолжает после message", async () => {
+  const { store, runs } = makeStore();
+  const llm = fakeLlm([
+    JSON.stringify({ tool: "inspect", args: { kind: "steps" } }),
+    JSON.stringify({ tool: "inspect", args: { kind: "selectors" } }),
+    JSON.stringify({ tool: "dry_run", args: { steps: VALID_STEPS } }),
+    JSON.stringify({ done: { steps: VALID_STEPS, summary: "готово" } }),
+  ]);
+  const { events, onEvent } = collectEvents();
+  let prompts = 0;
+  const result = await runAgentSession(
+    {
+      llm,
+      webFetch: fakeWebFetch(),
+      store,
+      catalogPath: "/nonexistent/catalog.json",
+      runner: makeFakeRunner(runs),
+      maxIterations: 2,
+      requestHuman: async (request) => {
+        assert.equal(request.kind, "message");
+        prompts += 1;
+        return { message: "Продолжи и проверь текущий черновик" };
+      },
+      dryRunPollMs: 5,
+    },
+    { description: "сложная задача" },
+    onEvent,
+  );
+
+  assert.equal(result.stopReason, "done");
+  assert.equal(prompts, 1);
+  assert.ok(events.some((event) => event.type === "needs_input"));
+  assert.ok(
+    events.some(
+      (event) => event.type === "resumed" && event.response === "message",
+    ),
+  );
+});
+
+test("runAgentSession v2: failure возвращает последний валидный partial draft", async () => {
+  const { store, runs } = makeStore();
+  const llm = fakeLlm([
+    JSON.stringify({ tool: "dry_run", args: { steps: VALID_STEPS } }),
+    "invalid",
+    "still invalid",
+  ]);
+  const result = await runAgentSession(
+    {
+      llm,
+      webFetch: fakeWebFetch(),
+      store,
+      catalogPath: "/nonexistent/catalog.json",
+      runner: makeFakeRunner(runs, {
+        status: "failed",
+        errorMessage: "expected failure",
+      }),
+      dryRunPollMs: 5,
+    },
+    { description: "верни partial" },
+    () => {},
+  );
+
+  assert.equal(result.stopReason, "invalid_response");
+  assert.deepEqual(result.partialSteps, VALID_STEPS);
 });

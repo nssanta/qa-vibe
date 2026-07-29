@@ -207,6 +207,42 @@ export function projectsRouter(deps: { store: Store }): Router {
       res.status(400).json({ error: "name, env и webUrl обязательны" });
       return;
     }
+    let webOrigin: string;
+    try {
+      const parsed = new URL(webUrl);
+      if (!["http:", "https:"].includes(parsed.protocol)) throw new Error();
+      webOrigin = parsed.origin;
+    } catch {
+      res.status(400).json({ error: "webUrl должен быть HTTP(S) URL" });
+      return;
+    }
+    const riskClass =
+      body.riskClass === "live" || body.riskClass === "safe"
+        ? body.riskClass
+        : env === "prod"
+          ? "live"
+          : "safe";
+    const requestedOrigins = Array.isArray(body.allowedOrigins)
+      ? body.allowedOrigins
+      : [];
+    const allowedOrigins: string[] = [];
+    try {
+      for (const value of requestedOrigins) {
+        if (typeof value !== "string") throw new Error();
+        const parsed = new URL(value);
+        if (!["http:", "https:"].includes(parsed.protocol)) throw new Error();
+        if (
+          parsed.origin !== webOrigin &&
+          !allowedOrigins.includes(parsed.origin)
+        )
+          allowedOrigins.push(parsed.origin);
+      }
+    } catch {
+      res.status(400).json({
+        error: "allowedOrigins должен содержать только HTTP(S) origins",
+      });
+      return;
+    }
     const targets = [...(project.targets ?? [])];
     // Body с `id` существующей цели ⇒ обновление на месте; иначе — новая цель.
     const existingIdx =
@@ -222,6 +258,8 @@ export function projectsRouter(deps: { store: Store }): Router {
       name,
       env,
       webUrl,
+      riskClass,
+      ...(allowedOrigins.length > 0 ? { allowedOrigins } : {}),
       ...(apiUrl ? { apiUrl } : {}),
       ...(body.adminUrl ? { adminUrl: body.adminUrl } : {}),
       ...(body.sessionCookieName
@@ -232,6 +270,9 @@ export function projectsRouter(deps: { store: Store }): Router {
         : {}),
       ...(body.note ? { note: body.note } : {}),
       ...(body.endpoints ? { endpoints: body.endpoints } : {}),
+      ...(existingIdx >= 0 && targets[existingIdx]?.logSource
+        ? { logSource: targets[existingIdx]!.logSource }
+        : {}),
     };
     if (existingIdx >= 0) targets[existingIdx] = target;
     else targets.push(target);

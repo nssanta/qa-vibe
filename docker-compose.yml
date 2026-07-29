@@ -25,6 +25,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        QA_BUILD_SHA: ${QA_BUILD_SHA:-unknown}
+        QA_BUILD_TIME: ${QA_BUILD_TIME:-unknown}
     # Имя контейнера НЕ фиксируем (см. комментарий у mongo) — будет
     # qa-service-control-1, скоупленное проектом, без глобальных коллизий.
     restart: unless-stopped

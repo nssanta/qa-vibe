@@ -156,6 +156,10 @@ export interface RunBrowserStateInput {
 export function createRun(body: {
   suite?: string;
   env: string;
+  /** Exact target chosen in the active project. */
+  targetId?: string;
+  /** Required for targets classified as live. */
+  safetyMode?: "safe" | "confirmed";
   platforms?: string;
   scenarios?: string[];
   actor?: string;
@@ -441,8 +445,18 @@ export function aiDraft(description: string): Promise<AiDraftResponse> {
 export interface AiAgentSessionResponse {
   session: {
     sessionId: string;
-    status: "running" | "done" | "stopped" | "error";
+    status:
+      "running" | "approval_required" | "paused" | "done" | "stopped" | "error";
+    pendingRequest?: {
+      kind: "approval" | "message";
+      requestId: string;
+      summary?: string;
+      question?: string;
+      action?: string;
+      risk?: string;
+    };
     steps?: DraftStep[];
+    partialSteps?: DraftStep[];
     summary?: string;
     detail?: string;
     errorMessage?: string;
@@ -453,8 +467,11 @@ export interface AiAgentSessionResponse {
 export function startAiAgent(body: {
   description: string;
   env: string;
+  targetId: string;
+  safetyMode: "safe" | "confirmed";
   accountId?: string;
   accountRole?: "user" | "admin";
+  sessionName?: string;
 }): Promise<{ sessionId: string }> {
   return apiFetch<{ sessionId: string }>("/ai/agent", {
     method: "POST",
@@ -462,9 +479,42 @@ export function startAiAgent(body: {
   });
 }
 
+export function respondAiAgent(
+  sessionId: string,
+  body: { requestId: string; approved?: boolean; message?: string },
+): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(
+    `/ai/agent/${encodeURIComponent(sessionId)}/respond`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+}
+
 export function getAiAgent(sessionId: string): Promise<AiAgentSessionResponse> {
   return apiFetch<AiAgentSessionResponse>(
     `/ai/agent/${encodeURIComponent(sessionId)}`,
+  );
+}
+
+export interface AiAgentEvent {
+  seq: number;
+  ts: string;
+  type: string;
+  payload: Record<string, unknown>;
+}
+
+export function getAiAgentEvents(
+  sessionId: string,
+  after = 0,
+): Promise<{
+  events: AiAgentEvent[];
+  nextAfter: number;
+  hasMore: boolean;
+}> {
+  return apiFetch(
+    `/ai/agent/${encodeURIComponent(sessionId)}/events?after=${after}&limit=100`,
   );
 }
 

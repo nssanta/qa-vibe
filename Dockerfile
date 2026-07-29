@@ -12,6 +12,9 @@
 # этот файл именно для «поднять целиком одной командой».
 FROM node:24-bookworm
 
+ARG QA_BUILD_SHA=unknown
+ARG QA_BUILD_TIME=unknown
+
 WORKDIR /app
 
 # Сначала манифесты — слой зависимостей кешируется отдельно от кода.
@@ -38,6 +41,8 @@ COPY . .
 RUN npm run build --workspace @qa/panel
 
 ENV NODE_ENV=production \
+    QA_BUILD_SHA=${QA_BUILD_SHA} \
+    QA_BUILD_TIME=${QA_BUILD_TIME} \
     PORT=8091 \
     QA_PANEL_DIR=/app/packages/panel/dist \
     QA_E2E_DIR=/app/packages/e2e \

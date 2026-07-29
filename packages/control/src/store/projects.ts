@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import { MARACUYA_PACK } from "@qa/catalog";
 import type { Store } from "./mongo.js";
 import type { ProjectDoc, TargetProfile } from "./types.js";
 
@@ -125,12 +126,21 @@ export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
     let changed = false;
     const patched = (proj.targets ?? []).map((t) => {
       const b = BUILTIN_GATEWAY_TARGETS[t.env];
-      if (b && t.sessionCookieName === undefined) {
+      if (
+        t.riskClass === undefined ||
+        (b && t.sessionCookieName === undefined)
+      ) {
         changed = true;
         return {
           ...t,
-          sessionCookieName: b.sessionCookieName,
-          sessionCookieDomain: t.sessionCookieDomain ?? b.sessionCookieDomain,
+          riskClass: t.riskClass ?? (t.env === "prod" ? "live" : "safe"),
+          ...(b
+            ? {
+                sessionCookieName: t.sessionCookieName ?? b.sessionCookieName,
+                sessionCookieDomain:
+                  t.sessionCookieDomain ?? b.sessionCookieDomain,
+              }
+            : {}),
         };
       }
       return t;
@@ -140,15 +150,26 @@ export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
         ? proj.packRefs
         : [
             { id: "generic-web", version: "1" },
-            { id: "maracuya", version: "2026-07-29-full-v8" },
+            { id: "maracuya", version: MARACUYA_PACK.version },
           ];
-    if (!proj.packRefs || proj.packRefs.length === 0) changed = true;
+    const currentPackRefs = packRefs.map((ref) =>
+      ref.id === "maracuya" && ref.version === "2026-07-29-full-v8"
+        ? { ...ref, version: MARACUYA_PACK.version }
+        : ref,
+    );
+    if (
+      !proj.packRefs ||
+      proj.packRefs.length === 0 ||
+      currentPackRefs.some((ref, index) => ref !== packRefs[index])
+    ) {
+      changed = true;
+    }
     if (changed) {
       await store.projects.updateOne(
         { _id: proj._id },
-        { $set: { targets: patched, packRefs } },
+        { $set: { targets: patched, packRefs: currentPackRefs } },
       );
-      return { ...proj, targets: patched, packRefs };
+      return { ...proj, targets: patched, packRefs: currentPackRefs };
     }
     return proj;
   }
@@ -160,6 +181,7 @@ export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
       id: newTargetId(),
       name: env,
       env,
+      riskClass: env === "prod" ? "live" : "safe",
       webUrl: BUILTIN_GATEWAY_TARGETS[env]!.webUrl,
       apiUrl: BUILTIN_GATEWAY_TARGETS[env]!.apiUrl,
       // Имя/домен сессионной куки цели — чтобы менеджер сессий (paste/headed)
@@ -173,7 +195,7 @@ export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
       targets,
       packRefs: [
         { id: "generic-web", version: "1" },
-        { id: "maracuya", version: "2026-07-29-full-v8" },
+        { id: "maracuya", version: MARACUYA_PACK.version },
       ],
       activeTargetId: targets[0]!.id, // dev
       isDefault: true,

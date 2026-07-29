@@ -1,12 +1,47 @@
 {
   "id": "maracuya",
-  "version": "2026-07-29-full-v8",
+  "version": "2026-07-29-full-v9",
   "title": "Maracuya acceptance pack",
+  "runtime": {
+    "sourceDir": "packs/maracuya/source-v9",
+    "inventoryPath": "packs/maracuya/inventory-v9.json"
+  },
+  "compatibleRuntimes": [
+    {
+      "version": "2026-07-29-full-v8",
+      "sourceDir": "packs/maracuya/source-v8"
+    }
+  ],
+  "acceptanceProjects": [
+    "unit",
+    "web-guest",
+    "web-auth",
+    "web-free",
+    "web-air",
+    "web-plus",
+    "web-pro",
+    "admin",
+    "telegram"
+  ],
   "source": {
     "path": "/mnt/ssd1tb/___PROGRAMS/1_RABOTA/2026/may_2026/e2e-qa/e2e",
-    "suiteVersion": "2026-07-29-full-v8",
-    "sourceOnlyChecksum": "52e172ac6f77bfd8e81c7b1494f29681eaeafc7b3d92b481ccc1e4d4746888c5",
+    "suiteVersion": "2026-07-29-full-v9",
+    "sourceOnlyChecksum": "673e8285bf51b7d2f115276bbf6c52c9521621311cd61cfebdc473e23f8c1553",
+    "checksumAlgorithm": "sha256-file-list-v1",
     "importedAt": "2026-07-29",
+    "included": [
+      "package.json",
+      "playwright.config.ts",
+      "suite-manifest.json",
+      "tsconfig.json",
+      "scripts/check-suite.mjs",
+      "scripts/collect.mjs",
+      "scripts/list-tests.mjs",
+      "scripts/qa-reporter.mjs",
+      "scripts/suite-meta.mjs",
+      "src/**",
+      "tests/**"
+    ],
     "excluded": [
       ".env",
       ".env.example",
@@ -15,12 +50,17 @@
       "playwright-report",
       "test-results",
       "reports",
-      "artifacts"
+      "artifacts",
+      "playwright.local.config.ts",
+      "tests-local"
     ]
   },
   "expected": {
-    "acceptanceTests": 198,
+    "acceptanceTests": 197,
+    "acceptanceFiles": 78,
     "playwrightProjects": 9,
+    "setupTests": 1,
+    "setupFiles": 1,
     "nonAcceptance": 13
   },
   "credentialSlots": [

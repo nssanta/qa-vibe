@@ -73,10 +73,14 @@ export interface TargetProfile {
   name: string;
   /** Метка окружения цели (свободная строка: prod / staging / dev / …). */
   env: string;
+  /** Safety classification is independent from the target's display name/env. */
+  riskClass?: "safe" | "live";
+  /** Additional trusted origins for SSO and popups. */
+  allowedOrigins?: string[];
   /** Базовый URL веб-приложения. */
   webUrl: string;
   /** Базовый URL API. */
-  apiUrl: string;
+  apiUrl?: string;
   /** URL админ-панели (опционально). */
   adminUrl?: string;
   /** Имя cookie сессии (опционально) — для входа/пробинга. */
@@ -120,8 +124,10 @@ export interface TargetInput {
   id?: string;
   name: string;
   env: string;
+  riskClass?: "safe" | "live";
+  allowedOrigins?: string[];
   webUrl: string;
-  apiUrl: string;
+  apiUrl?: string;
   adminUrl?: string;
   sessionCookieName?: string;
   sessionCookieDomain?: string;

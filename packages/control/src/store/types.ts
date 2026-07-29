@@ -116,6 +116,10 @@ export interface ExecutionTargetSnapshot {
   name: string;
   env: string;
   webUrl: string;
+  /** Safety is attached to the concrete target, not inferred by the panel. */
+  riskClass?: "safe" | "live";
+  /** Origins that browser automation may visit without a separate approval. */
+  allowedOrigins?: string[];
   apiUrl?: string;
   adminUrl?: string;
   endpoints?: Record<string, string>;
@@ -139,6 +143,29 @@ export interface ExecutionContext {
   safetyMode: "safe" | "confirmed";
 }
 
+/** One immutable test/scenario head captured before a run enters the queue. */
+export interface RunScenarioSnapshot {
+  id: string;
+  title: string;
+  description?: string;
+  kind?: "auto" | "semi" | "manual" | "custom" | "system";
+  checks?: Array<{ text: string }>;
+  steps?: Step[];
+  sourceFile?: string;
+  packId?: string;
+  packVersion?: string;
+  project?: string;
+  line?: number;
+}
+
+/** Immutable source and execution identity for a queued run. */
+export interface RunSnapshot {
+  capturedAt: Date;
+  suite?: string;
+  scenarios: RunScenarioSnapshot[];
+  executionContext?: ExecutionContext;
+}
+
 /** Документ прогона в qa_db.runs. */
 export interface RunDoc {
   _id?: ObjectId;
@@ -155,6 +182,11 @@ export interface RunDoc {
   projectId?: string;
   /** Immutable project/target/account snapshot used by every execution path. */
   executionContext?: ExecutionContext;
+  /**
+   * Immutable description of what was requested at enqueue time. New run
+   * details and repeats use this snapshot instead of a mutable catalog head.
+   */
+  snapshot?: RunSnapshot;
   /**
    * Явный список id сценариев каталога (запуск «выбранных сценариев»).
    * Если задан и непуст — раннер игнорирует suite и резолвит стадии по нему.
@@ -1013,6 +1045,13 @@ export interface TargetProfile {
   name: string;
   /** Имя окружения (dev/prod/local/…) — используется для резолва по env. */
   env: string;
+  /**
+   * User-facing safety classification. Legacy targets are interpreted as
+   * live only when env=prod; every other legacy target is safe.
+   */
+  riskClass?: "safe" | "live";
+  /** Additional trusted origins for SSO/popups. webUrl origin is implicit. */
+  allowedOrigins?: string[];
   /** URL веб-фронтенда стенда. */
   webUrl: string;
   /** Базовый URL API-шлюза; для обычного web-проекта необязателен. */

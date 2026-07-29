@@ -31,13 +31,7 @@ import { SuiteBreakdownBars } from "../components/SuiteBreakdownBars";
 import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { confirmDialog } from "../components/ConfirmModal";
-import {
-  ENV_LABELS,
-  ENV_WARNINGS,
-  KNOWN_ENVS,
-  KNOWN_SUITES,
-  SUITE_PRESETS,
-} from "../constants";
+import { KNOWN_ENVS, KNOWN_SUITES, SUITE_PRESETS } from "../constants";
 import {
   isPhosphorTheme,
   useFetch,
@@ -157,7 +151,19 @@ export function DashboardSection({
 
   const effectiveSuite =
     suiteCustom.trim() !== "" ? suiteCustom.trim() : suiteSelect;
-  const envWarning = ENV_WARNINGS[env as keyof typeof ENV_WARNINGS];
+  const selectedTarget =
+    activeProject?.targets.find((target) => target.env === env) ?? null;
+  const isLiveTarget =
+    selectedTarget?.riskClass === "live" ||
+    (selectedTarget?.riskClass === undefined && selectedTarget?.env === "prod");
+  const targetOptions =
+    activeProject?.targets.map((target) => ({
+      value: target.env,
+      label: `${target.name} · ${target.webUrl}`,
+    })) ?? KNOWN_ENVS.map((value) => ({ value, label: value }));
+  const envWarning = isLiveTarget
+    ? "⚠️ Live-цель: перед запуском будет показан точный адрес и запрошено подтверждение."
+    : undefined;
   const parsedAccount = parseAccountKeyForRun(account);
   // Аккаунт сохранён в vault для другого env, чем выбран для прогона — сессия
   // резолвится раннером по env+role самого прогона (см. api.ts,
@@ -182,15 +188,15 @@ export function DashboardSection({
     title: string;
     scenarioIds: string[];
   }): Promise<void> => {
-    if (env === "prod") {
+    if (isLiveTarget) {
       const ok = await confirmDialog({
-        title: "Запуск по БОЕВОМУ проду",
-        message: `Набор «${group.title}» пойдёт на боевом ${resolveTargetHost(
+        title: "Запуск на живом сайте",
+        message: `Набор «${group.title}» пойдёт на ${resolveTargetHost(
           activeProject,
-          activeTarget,
+          selectedTarget,
           env,
-        )} в ПОЛНОМ режиме — деструктивные действия и трата кредитов разрешены. Продолжить?`,
-        confirmLabel: "Запустить на проде",
+        )}. Продолжить?`,
+        confirmLabel: "Подтвердить запуск",
         cancelLabel: "Отмена",
         danger: true,
       });
@@ -200,6 +206,8 @@ export function DashboardSection({
     try {
       const res = await createRun({
         env,
+        ...(selectedTarget ? { targetId: selectedTarget.id } : {}),
+        ...(isLiveTarget ? { safetyMode: "confirmed" as const } : {}),
         scenarios: group.scenarioIds,
         actor: "panel",
         ...(parsedAccount !== null
@@ -228,15 +236,15 @@ export function DashboardSection({
     e.preventDefault();
     // Боевой прод работает в полном режиме (деструктив/трата разрешены) — один
     // явный клик подтверждения, чтобы не запустить по проду случайно.
-    if (env === "prod") {
+    if (isLiveTarget) {
       const ok = await confirmDialog({
-        title: "Запуск по БОЕВОМУ проду",
-        message: `Прогон «${effectiveSuite}» пойдёт на боевом ${resolveTargetHost(
+        title: "Запуск на живом сайте",
+        message: `Прогон «${effectiveSuite}» пойдёт на ${resolveTargetHost(
           activeProject,
-          activeTarget,
+          selectedTarget,
           env,
-        )} в ПОЛНОМ режиме — деструктивные действия и трата кредитов разрешены. Продолжить?`,
-        confirmLabel: "Запустить на проде",
+        )}. Продолжить?`,
+        confirmLabel: "Подтвердить запуск",
         cancelLabel: "Отмена",
         danger: true,
       });
@@ -251,6 +259,8 @@ export function DashboardSection({
       const res = await createRun({
         suite: effectiveSuite,
         env,
+        ...(selectedTarget ? { targetId: selectedTarget.id } : {}),
+        ...(isLiveTarget ? { safetyMode: "confirmed" as const } : {}),
         platforms:
           platforms.size > 0 ? Array.from(platforms).join(",") : undefined,
         actor: "panel",
@@ -425,9 +435,8 @@ export function DashboardSection({
               ежедневной приёмки — «Ежедневный чек-лист»).
             </li>
             <li>
-              Проверь <strong>окружение</strong>: dev — тестовый стенд, там
-              можно всё; prod — боевой стенд, работает в полном режиме (как
-              dev), запуск подтверждается вручную.
+              Проверь <strong>цель</strong>: это конкретный адрес проекта.
+              Live-цель перед запуском потребует отдельного подтверждения.
             </li>
             <li>
               Жми <strong>Запустить</strong> — прогон появится в блоке «Сейчас»,
@@ -524,17 +533,14 @@ export function DashboardSection({
             </label>
             <label data-tour="env">
               <span className="field-label-row">
-                Env
-                <InfoTip text="Окружение, в котором выполняются тесты. dev/local — без ограничений. prod — боевой стенд, полный режим (как dev): деструктив/трата разрешены, запуск подтверждается вручную. Общий выбор для всей панели (см. также сайдбар)." />
+                Цель
+                <InfoTip text="Конкретная цель проекта, на которой выполняются тесты. Live-цель всегда требует отдельного подтверждения перед запуском." />
               </span>
               <Select
                 value={env}
                 onChange={setEnv}
-                options={KNOWN_ENVS.map((s) => ({
-                  value: s,
-                  label: ENV_LABELS[s] ?? s,
-                }))}
-                ariaLabel="Окружение"
+                options={targetOptions}
+                ariaLabel="Цель запуска"
               />
               {envWarning !== undefined && (
                 <span className="env-selector__warning">{envWarning}</span>

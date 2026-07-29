@@ -25,9 +25,13 @@ export function scenarioTemplatesRouter(deps: { store: Store }): Router {
   async function availableTemplates() {
     if (!deps.store.projects || !deps.store.settings) return SCENARIO_TEMPLATES;
     const project = await getActiveProjectDoc(deps.store);
-    const schema = stepsSchemaForPacks(project.packRefs ?? []);
+    const refs = project.packRefs ?? [{ id: "generic-web", version: "1" }];
+    const activePackIds = new Set(refs.map((ref) => ref.id));
+    const schema = stepsSchemaForPacks(refs);
     return SCENARIO_TEMPLATES.filter(
-      (template) => schema.safeParse(template.steps).success,
+      (template) =>
+        activePackIds.has(template.packId) &&
+        schema.safeParse(template.steps).success,
     );
   }
 

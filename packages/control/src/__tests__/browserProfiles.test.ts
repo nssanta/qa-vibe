@@ -586,6 +586,74 @@ test("Runner.enqueue: повтор с executionContext не перечитыва
   });
 });
 
+test("Runner.enqueue: живая цель требует confirmed для любого запуска", async () => {
+  const store = {
+    runs: new FakeCollection(),
+    nextRunSeq: async () => 1,
+  } as unknown as Store;
+  const runner = new RunnerClass(store, {
+    e2eDir: "/tmp",
+    artifactsDir: "/tmp",
+    retentionRuns: 5,
+  });
+  await assert.rejects(
+    () =>
+      runner.enqueue({
+        suite: "daily",
+        env: "production",
+        trigger: { type: "api" },
+        executionContext: {
+          projectId: "project-a",
+          targetId: "target-live",
+          target: {
+            id: "target-live",
+            name: "Основной сайт",
+            env: "production",
+            webUrl: "https://example.test",
+            riskClass: "live",
+          },
+          packRefs: [{ id: "generic-web", version: "1" }],
+          safetyMode: "safe",
+        },
+      }),
+    /требует явного safetyMode=confirmed/,
+  );
+});
+
+test("Runner.enqueue: target snapshot и запрошенный env не расходятся молча", async () => {
+  const store = {
+    runs: new FakeCollection(),
+    nextRunSeq: async () => 1,
+  } as unknown as Store;
+  const runner = new RunnerClass(store, {
+    e2eDir: "/tmp",
+    artifactsDir: "/tmp",
+    retentionRuns: 5,
+  });
+  await assert.rejects(
+    () =>
+      runner.enqueue({
+        suite: "daily",
+        env: "dev",
+        trigger: { type: "api" },
+        executionContext: {
+          projectId: "project-a",
+          targetId: "target-stage",
+          target: {
+            id: "target-stage",
+            name: "Staging",
+            env: "staging",
+            webUrl: "https://staging.example.test",
+            riskClass: "safe",
+          },
+          packRefs: [{ id: "generic-web", version: "1" }],
+          safetyMode: "safe",
+        },
+      }),
+    /имеет env=staging, но запуск запросил env=dev/,
+  );
+});
+
 test("Runner.enqueue: без browserProfile и без browserState — ключи отсутствуют в RunDoc (байт-в-байт прежнее поведение)", async () => {
   const runs = new FakeCollection();
   const store = { runs, nextRunSeq: async () => 1 } as unknown as Store;

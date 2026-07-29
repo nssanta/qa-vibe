@@ -1,0 +1,33 @@
+/**
+ * Suite identity shared by the runner (scripts/run-qa.mjs) and the packer
+ * (scripts/pack.mjs).
+ *
+ * Kept in one module on purpose: while the version and the removed-test list
+ * lived inside the runner only, nothing stopped an archive from shipping a
+ * file that same runner rejects as "stale" — which is exactly how the
+ * 2026-07-28 handoff shipped registration.spec.ts inside the zip while the
+ * runner refused to start because of it. The packer now reads the same list
+ * and cannot build such an archive.
+ */
+
+/** Bump on every handoff archive; it names the zip and is printed in every log. */
+export const suiteVersion = '2026-07-29-full-v9';
+
+/**
+ * Tests deleted or renamed in this suite version. A copy left behind by
+ * unzipping over an older folder would run dead scenarios or duplicate live
+ * ones, so the runner deletes them before the run.
+ *
+ * A path belongs here ONLY while the file is absent from the suite. Bringing a
+ * test back means removing its line here too.
+ */
+export const removedLegacyTests = [
+  'tests/web/auth/chat-ops/branch.spec.ts',
+  'tests/web/auth/misc/two-agents-chat.spec.ts',
+  'tests/web/auth/chat-ops/prompt-trace.spec.ts',
+  'tests/web/auth/rag/file-in-chat.spec.ts',
+  'tests/web/auth/rag/file-refresh.spec.ts',
+  // Renamed to rag-attachment.spec.ts when the "known defect" marking was dropped —
+  // a leftover copy would run the same scenarios twice.
+  'tests/web/auth/rag/known-prod-defects.spec.ts',
+];

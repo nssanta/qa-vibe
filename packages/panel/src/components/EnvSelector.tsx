@@ -1,4 +1,6 @@
-import { ENV_LABELS, ENV_WARNINGS, KNOWN_ENVS } from "../constants";
+import { useEffect } from "react";
+import { getActiveProject } from "../api/projects";
+import { useFetch } from "../hooks";
 import { InfoTip } from "./InfoTip";
 import { Select } from "./Select";
 
@@ -16,20 +18,44 @@ export function EnvSelector({
   onChange: (env: string) => void;
   compact?: boolean;
 }): JSX.Element {
-  const warning = ENV_WARNINGS[env as keyof typeof ENV_WARNINGS];
+  const projectQuery = useFetch((signal) => getActiveProject(signal), {
+    intervalMs: 30000,
+  });
+  const targets = projectQuery.data?.project.targets ?? [];
+  const selected = targets.find((target) => target.env === env);
+  useEffect(() => {
+    if (targets.length === 0 || selected) return;
+    const active =
+      targets.find(
+        (target) => target.id === projectQuery.data?.project.activeTargetId,
+      ) ?? targets[0];
+    if (active) onChange(active.env);
+  }, [onChange, projectQuery.data?.project.activeTargetId, selected, targets]);
+  const live =
+    selected?.riskClass === "live" ||
+    (selected?.riskClass === undefined && selected?.env === "prod");
   return (
-    <div className={`env-selector ${compact ? "env-selector--compact" : ""} ${env === "prod" ? "env-selector--danger" : ""}`}>
+    <div
+      className={`env-selector ${compact ? "env-selector--compact" : ""} ${live ? "env-selector--danger" : ""}`}
+    >
       <div className="field-label-row">
-        <span>Окружение</span>
-        <InfoTip text="Окружение, в котором выполняются тесты. dev/local — без ограничений. prod — только safe smoke (щадящий набор), чтобы не тратить продовые ресурсы/деньги. Общий выбор для всей панели." />
+        <span>Цель запуска</span>
+        <InfoTip text="Конкретный сайт активного проекта. Название может быть любым; для живых целей платформа всегда просит подтверждение." />
       </div>
       <Select
         value={env}
         onChange={onChange}
-        options={KNOWN_ENVS.map((e) => ({ value: e, label: ENV_LABELS[e] ?? e }))}
-        ariaLabel="Окружение"
+        options={targets.map((target) => ({
+          value: target.env,
+          label: `${target.name} · ${target.webUrl}`,
+        }))}
+        ariaLabel="Цель запуска"
       />
-      {warning !== undefined && <div className="env-selector__warning">{warning}</div>}
+      {live && (
+        <div className="env-selector__warning">
+          Живой сайт — перед запуском потребуется подтверждение.
+        </div>
+      )}
     </div>
   );
 }

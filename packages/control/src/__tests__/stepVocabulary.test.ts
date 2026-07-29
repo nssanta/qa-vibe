@@ -88,8 +88,11 @@ test("draftScenario: generic pack не показывает модели Maracuy
     packRefs: [{ id: "generic-web", version: "1" }],
   });
   const instructions = llm.calls[0]?.instructions ?? "";
-  assert.doesNotMatch(instructions, /chat_ask|login_email_code|select_model/);
-  assert.match(instructions, /upload_file/);
+  assert.doesNotMatch(
+    instructions,
+    /chat_ask|login_email_code|select_model|upload_file|logout/,
+  );
+  assert.match(instructions, /open_page/);
 });
 
 test("editScenario: системный промпт тоже содержит eval_js и EVAL_JS_GUIDANCE", async () => {

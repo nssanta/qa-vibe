@@ -9,13 +9,16 @@ import {
   getCustomScenario,
   getStepTemplates,
   parseAccountKeyForRun,
+  respondAiAgent,
   startAiAgent,
   updateCustomScenario,
 } from "../api";
 import { moveScenario } from "../api/catalogGroups";
+import { getActiveProject } from "../api/projects";
 import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
 import { InfoTip } from "../components/InfoTip";
+import { confirmDialog } from "../components/ConfirmModal";
 import { SkeletonRows } from "../components/Skeleton";
 import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
@@ -49,7 +52,7 @@ import type { DraftStep, StepParamDoc, StepTemplateDoc } from "../types";
 
 /** Плейсхолдер поля описания — начинается с «Например: …», задаёт тон «как писать». */
 const DESCRIPTION_PLACEHOLDER =
-  "Например: открой чат гостем, проверь что есть поле ввода, спроси у бота сколько будет 2+2 и дождись ответа";
+  "Например: открой главную страницу, нажми «Войти» и проверь, что появилась форма авторизации";
 
 /** Готовый пример для галереи: заголовок-ярлык + осмысленное описание под шаблоны шагов. */
 interface Example {
@@ -64,20 +67,20 @@ interface Example {
  */
 const EXAMPLES: Example[] = [
   {
-    title: "Гость: бот отвечает на вопрос",
-    text: "Открой чат гостем, проверь что видно поле ввода сообщения, спроси у бота сколько будет два плюс два и дождись непустого ответа.",
+    title: "Форма входа открывается",
+    text: "Открой главную страницу, нажми кнопку «Войти» и проверь, что появилась форма с полем email.",
   },
   {
-    title: "Переключение языка RU→EN",
-    text: "Открой главную страницу, переключи язык интерфейса с русского на английский и проверь, что на странице появился английский текст (например «Chat»).",
+    title: "Навигация работает",
+    text: "Открой главную страницу, нажми ссылку «О нас» и проверь, что открылся нужный раздел и виден его заголовок.",
   },
   {
-    title: "Смена темы сохраняется",
-    text: "Открой настройки, переключи тему оформления на светлую, подожди секунду и проверь, что светлая тема применилась.",
+    title: "Форма показывает ошибку",
+    text: "Открой форму обратной связи, оставь обязательные поля пустыми, нажми «Отправить» и проверь, что появилось сообщение об ошибке.",
   },
   {
-    title: "Поиск по чатам",
-    text: "Открой страницу чатов, впиши в поле поиска слово «привет» и проверь, что в списке появились результаты поиска.",
+    title: "Поиск на сайте",
+    text: "Открой страницу поиска, введи слово «тест», запусти поиск и проверь, что появился список результатов.",
   },
 ];
 
@@ -513,6 +516,9 @@ export function CreateSection({
   const [account] = useSelectedAccount();
   const [sessionName] = useSelectedSession();
   const [selectedEnv] = useSelectedEnv();
+  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), {
+    intervalMs: 30_000,
+  });
 
   // ── Режим правки: подгрузка существующего сценария ──────────────────────────
   const [editLoading, setEditLoading] = useState(editId !== undefined);
@@ -587,9 +593,33 @@ export function CreateSection({
     setDraftError(null);
     try {
       const selected = parseAccountKeyForRun(account);
+      const runEnv = selectedEnv;
+      const target = activeProjectQuery.data?.project.targets.find(
+        (candidate) => candidate.env === runEnv,
+      );
+      if (!target) {
+        throw new Error(
+          `В активном проекте нет точной цели для «${runEnv}». Сначала добавь её в «Проекты».`,
+        );
+      }
+      const isLive =
+        target.riskClass === "live" ||
+        (target.riskClass === undefined && target.env === "prod");
+      if (isLive) {
+        const confirmed = await confirmDialog({
+          title: "Браузерный агент на live-сайте",
+          message: `Агент откроет ${target.webUrl}. Опасные действия всё равно потребуют отдельного подтверждения. Продолжить?`,
+          confirmLabel: "Открыть live-сайт",
+          cancelLabel: "Отмена",
+          danger: true,
+        });
+        if (!confirmed) return;
+      }
       const started = await startAiAgent({
         description: text,
-        env: selected?.env ?? selectedEnv,
+        env: runEnv,
+        targetId: target.id,
+        safetyMode: isLive ? "confirmed" : "safe",
         ...(selected
           ? {
               accountId: selected.accountId,
@@ -603,6 +633,32 @@ export function CreateSection({
         await new Promise((resolve) => setTimeout(resolve, 1000));
         const current = await getAiAgent(started.sessionId);
         if (current.session.status === "running") continue;
+        if (current.session.status === "approval_required") {
+          const pending = current.session.pendingRequest;
+          if (!pending?.requestId) {
+            throw new Error("Агент запросил подтверждение без requestId");
+          }
+          const approved = await confirmDialog({
+            title: "Агент просит подтверждение",
+            message:
+              pending.summary ??
+              "Действие может изменить данные на сайте. Разрешить?",
+            confirmLabel: "Разрешить один раз",
+            cancelLabel: "Запретить",
+            danger: true,
+          });
+          await respondAiAgent(started.sessionId, {
+            requestId: pending.requestId,
+            approved,
+          });
+          continue;
+        }
+        if (current.session.status === "paused") {
+          throw new Error(
+            current.session.pendingRequest?.question ??
+              "Агенту нужны дополнительные данные от пользователя",
+          );
+        }
         if (current.session.status !== "done" || !current.session.steps) {
           throw new Error(
             current.session.detail ??
@@ -1052,6 +1108,13 @@ export function CreateSection({
                     или собери вручную →
                   </button>
                 </div>
+                <p className="hint">
+                  Браузерный агент откроет:{" "}
+                  {activeProjectQuery.data?.project.targets.find(
+                    (target) => target.env === selectedEnv,
+                  )?.webUrl ?? `цель «${selectedEnv}» не настроена`}
+                  {account !== "" ? ` · аккаунт: ${account}` : " · гость"}
+                </p>
 
                 {!drafting && description.trim() === "" && (
                   <p className="hint">

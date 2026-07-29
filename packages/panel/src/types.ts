@@ -118,6 +118,37 @@ export interface RunDoc {
   accountRole?: "user" | "admin";
   /** Точное имя именованной сессии; отсутствие означает серверный автовыбор. */
   sessionName?: string;
+  /** Immutable project/target/account context captured by the server. */
+  executionContext?: {
+    projectId: string;
+    targetId: string;
+    target: {
+      id: string;
+      name: string;
+      env: string;
+      webUrl: string;
+      riskClass?: "safe" | "live";
+    };
+    safetyMode: "safe" | "confirmed";
+  };
+  /** Immutable scenario heads used by run details after catalog changes. */
+  snapshot?: {
+    capturedAt: string;
+    suite?: string;
+    scenarios: Array<{
+      id: string;
+      title: string;
+      description?: string;
+      kind?: string;
+      checks?: Array<{ text: string }>;
+      steps?: DraftStep[];
+      sourceFile?: string;
+      packId?: string;
+      packVersion?: string;
+      project?: string;
+      line?: number;
+    }>;
+  };
   /** Снимок применённых настроек браузера — нужен в том числе для точного repeat. */
   browserState?: {
     clearCookies?: boolean;

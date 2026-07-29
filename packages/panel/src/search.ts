@@ -83,7 +83,10 @@ export interface HighlightSegment {
 }
 
 /** Собрать сегменты из списка (возможно пересекающихся) диапазонов [start, end). */
-function buildSegments(text: string, ranges: Array<[number, number]>): HighlightSegment[] {
+function buildSegments(
+  text: string,
+  ranges: Array<[number, number]>,
+): HighlightSegment[] {
   if (ranges.length === 0) return [{ text, matched: false }];
   const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
   const merged: Array<[number, number]> = [];
@@ -98,11 +101,13 @@ function buildSegments(text: string, ranges: Array<[number, number]>): Highlight
   const segments: HighlightSegment[] = [];
   let cursor = 0;
   for (const [s, e] of merged) {
-    if (s > cursor) segments.push({ text: text.slice(cursor, s), matched: false });
+    if (s > cursor)
+      segments.push({ text: text.slice(cursor, s), matched: false });
     segments.push({ text: text.slice(s, e), matched: true });
     cursor = e;
   }
-  if (cursor < text.length) segments.push({ text: text.slice(cursor), matched: false });
+  if (cursor < text.length)
+    segments.push({ text: text.slice(cursor), matched: false });
   return segments;
 }
 
@@ -132,7 +137,11 @@ const NO_MATCH: FieldMatch = { score: 0, ranges: [] };
  * @param text Исходный (НЕ свёрнутый) текст поля — сохраняем для индексов подсветки.
  * @returns Скор 0..1 и диапазоны совпадений в исходном тексте.
  */
-function matchField(queryFolded: string, queryTokens: string[], text: string): FieldMatch {
+function matchField(
+  queryFolded: string,
+  queryTokens: string[],
+  text: string,
+): FieldMatch {
   if (text === "" || queryFolded === "") return NO_MATCH;
   const textFolded = fold(text);
 
@@ -140,7 +149,10 @@ function matchField(queryFolded: string, queryTokens: string[], text: string): F
   const idx = textFolded.indexOf(queryFolded);
   if (idx !== -1) {
     const lengthRatio = Math.min(1, queryFolded.length / textFolded.length);
-    return { score: 0.7 + 0.3 * lengthRatio, ranges: [[idx, idx + queryFolded.length]] };
+    return {
+      score: 0.7 + 0.3 * lengthRatio,
+      ranges: [[idx, idx + queryFolded.length]],
+    };
   }
 
   // 2) Токенное покрытие с нечётким сравнением.
@@ -235,7 +247,10 @@ export interface ScenarioSearchMatch {
  * @param rawQuery Запрос пользователя как есть, из инпута.
  * @returns Совпадения (score > 0), отсортированные по убыванию релевантности.
  */
-export function searchScenarios(scenarios: ScenarioMeta[], rawQuery: string): ScenarioSearchMatch[] {
+export function searchScenarios(
+  scenarios: ScenarioMeta[],
+  rawQuery: string,
+): ScenarioSearchMatch[] {
   const query = rawQuery.trim();
   if (query === "") return [];
   const queryFolded = fold(query);
@@ -342,12 +357,21 @@ export function searchScenarios(scenarios: ScenarioMeta[], rawQuery: string): Sc
       score: total + breadthBonus,
       titleSegments: buildSegments(s.title, titleMatch.ranges),
       idSegments: buildSegments(s.id, idMatch.ranges),
-      descriptionSegments: descText !== "" ? buildSegments(descText, descMatch.ranges) : [],
+      descriptionSegments:
+        descText !== "" ? buildSegments(descText, descMatch.ranges) : [],
       via: via.slice(0, 4),
     });
   }
 
-  results.sort((a, b) => b.score - a.score || a.scenario.title.localeCompare(b.scenario.title, "ru"));
+  results.sort((a, b) => {
+    const aExactId = fold(a.scenario.id) === queryFolded ? 1 : 0;
+    const bExactId = fold(b.scenario.id) === queryFolded ? 1 : 0;
+    return (
+      bExactId - aExactId ||
+      b.score - a.score ||
+      a.scenario.title.localeCompare(b.scenario.title, "ru")
+    );
+  });
   return results;
 }
 
@@ -379,11 +403,17 @@ export interface SimilarScenario {
  * @param limit Сколько вернуть (по умолчанию 5).
  * @returns Похожие, отсортированные по убыванию score.
  */
-export function findSimilarScenarios(target: ScenarioMeta, all: ScenarioMeta[], limit = 5): SimilarScenario[] {
+export function findSimilarScenarios(
+  target: ScenarioMeta,
+  all: ScenarioMeta[],
+  limit = 5,
+): SimilarScenario[] {
   const targetSuites = new Set(target.suites);
   const targetTags = new Set((target.tags ?? []).map((t) => fold(t)));
   const targetStepTypes = new Set((target.steps ?? []).map((st) => st.type));
-  const targetTitleWords = new Set(tokenize(fold(target.title)).filter((t) => t.length >= 3));
+  const targetTitleWords = new Set(
+    tokenize(fold(target.title)).filter((t) => t.length >= 3),
+  );
 
   const out: SimilarScenario[] = [];
 
@@ -394,7 +424,9 @@ export function findSimilarScenarios(target: ScenarioMeta, all: ScenarioMeta[], 
     const sharedTags = (c.tags ?? []).filter((t) => targetTags.has(fold(t)));
     const cStepTypes = [...new Set((c.steps ?? []).map((st) => st.type))];
     const sharedStepTypes = cStepTypes.filter((t) => targetStepTypes.has(t));
-    const cTitleWords = [...new Set(tokenize(fold(c.title)).filter((t) => t.length >= 3))];
+    const cTitleWords = [
+      ...new Set(tokenize(fold(c.title)).filter((t) => t.length >= 3)),
+    ];
     const sharedTitleWords = cTitleWords.filter((w) => targetTitleWords.has(w));
     const sameKind = c.kind === target.kind;
 
@@ -408,14 +440,21 @@ export function findSimilarScenarios(target: ScenarioMeta, all: ScenarioMeta[], 
     if (score <= 0) continue;
 
     const reasons: string[] = [];
-    if (sharedSuites.length > 0) reasons.push(`suite: ${sharedSuites.join(", ")}`);
+    if (sharedSuites.length > 0)
+      reasons.push(`suite: ${sharedSuites.join(", ")}`);
     if (sharedTags.length > 0) reasons.push(`тег: ${sharedTags.join(", ")}`);
-    if (sharedStepTypes.length > 0) reasons.push(`общих типов шагов: ${sharedStepTypes.length}`);
-    if (sharedTitleWords.length > 0) reasons.push(`общие слова: ${sharedTitleWords.slice(0, 3).join(", ")}`);
+    if (sharedStepTypes.length > 0)
+      reasons.push(`общих типов шагов: ${sharedStepTypes.length}`);
+    if (sharedTitleWords.length > 0)
+      reasons.push(`общие слова: ${sharedTitleWords.slice(0, 3).join(", ")}`);
 
     out.push({ scenario: c, score, reasons });
   }
 
-  out.sort((a, b) => b.score - a.score || a.scenario.title.localeCompare(b.scenario.title, "ru"));
+  out.sort(
+    (a, b) =>
+      b.score - a.score ||
+      a.scenario.title.localeCompare(b.scenario.title, "ru"),
+  );
   return out.slice(0, limit);
 }

@@ -38,12 +38,24 @@ export {
 export {
   GENERIC_WEB_PACK,
   MARACUYA_PACK,
+  MARACUYA_PACK_V8,
   listTestPacks,
+  resolveTestPack,
   resolveTestPacks,
   stepTemplatesForPacks,
   stepsSchemaForPacks,
 } from "./packs.js";
 export type { TestPackManifest } from "./packs.js";
+export {
+  TestPackInventorySchema,
+  TestPackInventoryProjectSchema,
+  TestPackInventoryTestSchema,
+} from "./inventory.js";
+export type {
+  TestPackInventory,
+  TestPackInventoryProject,
+  TestPackInventoryTest,
+} from "./inventory.js";
 export type {
   Step,
   StepType,

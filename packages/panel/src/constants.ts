@@ -65,13 +65,13 @@ export function targetHost(env: string): string {
 /** Расшифровки окружений для селекта. */
 export const ENV_LABELS: Record<string, string> = {
   dev: "dev — тестовый стенд (безопасно)",
-  prod: "prod — боевой, полный режим (как dev)",
+  prod: "prod — live-сайт",
   local: "local — локальный стек разработчика",
 };
 
 /** Предупреждение под селектом окружения — показывается, когда выбран рискованный env. */
 export const ENV_WARNINGS: Partial<Record<EnvName, string>> = {
-  prod: "⚠️ prod — БОЕВОЙ стенд, полный режим (как dev): деструктив и трата кредитов разрешены. Запуск подтверждается вручную.",
+  prod: "⚠️ Live-цель: перед запуском платформа покажет адрес и попросит подтверждение.",
 };
 
 /**

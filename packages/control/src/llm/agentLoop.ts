@@ -13,6 +13,7 @@
  * невалидный ответ модели за ход — по тому же принципу, что и `draft.ts`.
  */
 
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { StepsSchema, stepsSchemaForPacks } from "@qa/catalog";
@@ -23,15 +24,35 @@ import { allStepTemplates, EVAL_JS_GUIDANCE } from "./stepVocabulary.js";
 import type { WebFetchClient } from "./webFetch.js";
 import type { Store } from "../store/mongo.js";
 import type { ExecutionContext, RunDoc } from "../store/types.js";
+import type {
+  AgentApprovalRequest,
+  AgentBrowserActionName,
+  AgentBrowserEvidence,
+  AgentBrowserSession,
+} from "./agentBrowserSession.js";
 
 // ── Публичные типы протокола ────────────────────────────────────────────────
 
 /** Имя тула, доступного модели в цикле. */
 export type AgentToolName =
-  "browser_inspect" | "web_fetch" | "inspect" | "dry_run";
+  | "browser_inspect"
+  | AgentBrowserActionName
+  | "web_fetch"
+  | "inspect"
+  | "dry_run";
 
 const KNOWN_TOOLS: readonly AgentToolName[] = [
   "browser_inspect",
+  "navigate",
+  "snapshot",
+  "screenshot",
+  "click",
+  "fill",
+  "select",
+  "check",
+  "press",
+  "upload",
+  "wait",
   "web_fetch",
   "inspect",
   "dry_run",
@@ -39,10 +60,18 @@ const KNOWN_TOOLS: readonly AgentToolName[] = [
 
 /** Причина остановки цикла (терминальная — дальше модель не спрашивается). */
 export type AgentStopReason =
-  "done" | "max_iterations" | "time_budget" | "loop" | "invalid_response";
+  | "done"
+  | "max_iterations"
+  | "time_budget"
+  | "loop"
+  | "invalid_response"
+  | "needs_input"
+  | "approval_rejected";
 
 /** Входные данные сессии («на чём» и «про что» строить сценарий). */
 export interface AgentSessionInput {
+  /** HTTP session id; also scopes the persistent browser and dry-run draft. */
+  sessionId?: string;
   /** Описание намерения на русском (что проверить). */
   description?: string;
   /** Целевая страница — агенту стоит начать с `web_fetch` по этому URL. */
@@ -68,6 +97,28 @@ export type AgentEvent =
   | { type: "thought"; thought: string }
   | { type: "tool_call"; tool: AgentToolName; args: unknown }
   | { type: "tool_result"; tool: AgentToolName; result: string }
+  | { type: "evidence"; evidence: AgentBrowserEvidence }
+  | {
+      type: "approval_required";
+      request: AgentApprovalRequest;
+    }
+  | {
+      type: "needs_input";
+      requestId: string;
+      question: string;
+    }
+  | {
+      type: "resumed";
+      requestId: string;
+      response: "approved" | "rejected" | "message";
+    }
+  | { type: "replay_started"; steps: Step[] }
+  | {
+      type: "replay_result";
+      passed: boolean;
+      runSeq?: number;
+      errors: string[];
+    }
   | { type: "retry"; reason: string }
   | { type: "done"; steps: Step[]; summary: string }
   | { type: "stopped"; reason: AgentStopReason; detail?: string };
@@ -75,6 +126,10 @@ export type AgentEvent =
 /** Итог сессии (см. {@link runAgentSession}). */
 export interface AgentSessionResult {
   steps?: Step[];
+  /** Best valid draft when the session could not reach done. */
+  partialSteps?: Step[];
+  /** Sanitized browser evidence accumulated before success/failure. */
+  evidence?: AgentBrowserEvidence[];
   summary?: string;
   stopReason: AgentStopReason;
   detail?: string;
@@ -109,6 +164,21 @@ export interface AgentLoopDeps {
   /** Путь к catalog.json (для `inspect{kind:"catalog"}`). */
   catalogPath: string;
   runner: AgentRunnerLike;
+  /** One persistent Playwright context, already bound to the selected target. */
+  browserSession?: AgentBrowserSession;
+  /**
+   * Server-side human gate. The loop awaits this promise and resumes in the
+   * same browser context after POST /ai/agent/:id/respond.
+   */
+  requestHuman?: (
+    request:
+      | { kind: "approval"; request: AgentApprovalRequest }
+      | { kind: "message"; requestId: string; question: string },
+  ) => Promise<{
+    approved?: boolean;
+    message?: string;
+    cancelled?: boolean;
+  }>;
   /** Максимум ходов цикла (одна LLM-пара запрос/ретрай = один ход). Дефолт 8. */
   maxIterations?: number;
   /** Общий бюджет времени сессии, мс. Дефолт 5 минут. */
@@ -179,18 +249,30 @@ const SELECTOR_REFERENCE = [
 /** Строки протокола хода (формат ответа модели на каждом шаге). */
 function protocolReference(): string {
   return [
-    "На КАЖДОМ ходу верни РОВНО ОДИН JSON-объект (без пояснений и markdown-",
-    "обёрток вокруг него) — один из четырёх видов:",
-    '  1) {"thought":"план","tool":"browser_inspect","args":{"url":"необязательный путь активной цели"}}',
-    '  2) {"thought":"план","tool":"web_fetch","args":{"url":"https://..."}}',
-    '  3) {"thought":"план","tool":"inspect","args":{"kind":"steps"|"selectors"|"catalog","q":"необязательный фильтр"}}',
-    '  4) {"thought":"план","tool":"dry_run","args":{"steps":[{"type":"open_page","path":"/"},{"type":"element_visible","text":"DEBUG","name":"кнопка DEBUG"}]}}',
-    '  5) {"thought":"итог","done":{"steps":[{"type":"open_page","path":"/"}],"summary":"короткое резюме на русском"}}',
+    "На КАЖДОМ ходу верни РОВНО ОДИН JSON-объект (без пояснений и markdown):",
+    '  1) {"thought":"план","tool":"snapshot","args":{}}',
+    '  2) {"thought":"план","tool":"navigate","args":{"url":"/path"}}',
+    '  3) {"thought":"план","tool":"click","args":{"ref":"e3"}}',
+    '  4) {"thought":"план","tool":"fill","args":{"ref":"e4","value":"текст"}}',
+    '  5) {"thought":"план","tool":"select","args":{"ref":"e5","value":"option"}}',
+    '  6) {"thought":"план","tool":"check","args":{"ref":"e6","checked":true}}',
+    '  7) {"thought":"план","tool":"press","args":{"ref":"e4","key":"Enter"}}',
+    '  8) {"thought":"план","tool":"upload","args":{"ref":"e7","files":[{"name":"fixture.txt","mimeType":"text/plain","base64":"..."}]}}',
+    '  9) {"thought":"план","tool":"wait","args":{"ms":500}}',
+    ' 10) {"thought":"план","tool":"screenshot","args":{"fullPage":false}}',
+    ' 11) {"thought":"план","tool":"web_fetch","args":{"url":"https://..."}}',
+    ' 12) {"thought":"план","tool":"inspect","args":{"kind":"steps"|"selectors"|"catalog","q":"фильтр"}}',
+    ' 13) {"thought":"план","tool":"dry_run","args":{"steps":[{"type":"open_page","path":"/"},{"type":"element_visible","text":"DEBUG","name":"кнопка DEBUG"}]}}',
+    ' 14) {"thought":"нужно уточнение","ask":{"question":"короткий конкретный вопрос пользователю"}}',
+    ' 15) {"thought":"итог","done":{"steps":[{"type":"open_page","path":"/"}],"summary":"короткое резюме на русском"}}',
     "  Поля шага плоские рядом с type; НЕ оборачивай их в args и НЕ используй форму {open_page:{...}}.",
     "",
-    "tool:browser_inspect — открыть активную цель в реальном Playwright-браузере",
-    "  и получить очищенный DOM/ARIA-снимок, элементы, console/network ошибки.",
-    "  Это основной инструмент исследования; сессия QA применяется сервером и не раскрывается тебе.",
+    "Browser tools работают в ОДНОМ persistent Playwright-контексте выбранной цели.",
+    "После каждого действия сервер возвращает evidence: URL, текст, элементы с ref,",
+    "console/network ошибки и id скриншота. После изменения страницы вызывай snapshot",
+    "и используй только свежие ref. browser_inspect — совместимый alias snapshot.",
+    "navigate не может выйти за allowlist выбранной цели. Рискованные действия",
+    "сервер сам поставит на approval_required — не пытайся обходить подтверждение.",
     "tool:web_fetch — получить markdown публичной страницы по URL (дополнительное «зрение»).",
     "tool:inspect — локальная справка: steps (белый список шагов), selectors",
     "  (известные ориентиры DOM этого продукта), catalog (уже существующие",
@@ -198,6 +280,8 @@ function protocolReference(): string {
     "tool:dry_run — реально прогнать текущий черновик шагов и увидеть",
     "  passed/errors/logTail. Используй, чтобы проверить сценарий ПЕРЕД тем,",
     "  как объявить его готовым через done.",
+    "ask — честно попросить недостающий выбор/данные; сессия будет paused и",
+    "продолжится после ответа человека в том же браузерном контексте.",
     "done — финал: полный массив шагов сценария + короткое резюме по-русски.",
   ].join("\n");
 }
@@ -214,7 +298,7 @@ function systemPrompt(
     "Держись сдержанного, точного тона опытного дворецкого: по делу, без воды,",
     "предупреждаешь о рисках заранее.",
     "",
-    "Начинай работу с browser_inspect: это реальная страница в Playwright под",
+    "Начинай работу со snapshot: это реальная страница в Playwright под",
     "выбранной QA-сессией (или гостем). Только затем дополняй контекст web_fetch/inspect,",
     "а не с воображаемой разметкой конкретного продукта. Ничего не выдумывай:",
     "селекторы и текстовые ориентиры бери ТОЛЬКО из того, что реально увидел",
@@ -240,7 +324,7 @@ function systemPrompt(
     "- Прежде чем объявить done, обязательно прогони dry_run с текущим",
     "  черновиком шагов и получи passed:true. Иначе система не примет done.",
     "- Если видишь OTP, CAPTCHA, оплату, удаление данных или необратимое действие,",
-    "  не обходи его: опиши в summary, что нужен человек, и не выполняй действие.",
+    "  не обходи его: сервер запросит approval, либо сам вызови ask.",
     "",
     "Доступные шаги (type и параметры):",
     stepsReference(packRefs),
@@ -260,13 +344,13 @@ function initialUserPrompt(input: AgentSessionInput, env: string): string {
   if (input.url && input.url.trim() !== "") {
     lines.push(`Целевая страница: ${input.url.trim()}`);
     lines.push(
-      "Рекомендуется начать с tool browser_inspect — увидеть реальный DOM/контент",
+      "Начни с tool snapshot — увидеть реальный DOM/контент",
       "в Playwright перед тем, как предлагать шаги и селекторы.",
     );
   }
   if (!input.url) {
     lines.push(
-      "Начни с tool browser_inspect: он откроет активную цель проекта в Playwright.",
+      "Начни с tool snapshot: он откроет выбранную цель проекта в Playwright.",
     );
   }
   if (lines.length === 0) {
@@ -302,7 +386,8 @@ type ParsedAction =
       args: Record<string, unknown>;
       thought?: string;
     }
-  | { kind: "done"; steps: unknown; summary: string; thought?: string };
+  | { kind: "done"; steps: unknown; summary: string; thought?: string }
+  | { kind: "ask"; question: string; thought?: string };
 
 /**
  * Разбирает и структурно валидирует ответ модели за один ход.
@@ -319,6 +404,20 @@ function parseAgentAction(text: string): ParsedAction {
   }
   const obj = raw as Record<string, unknown>;
   const thought = typeof obj.thought === "string" ? obj.thought : undefined;
+
+  if (obj.ask !== undefined) {
+    if (obj.ask === null || typeof obj.ask !== "object") {
+      throw new SyntaxError('поле "ask" должно быть объектом {question}');
+    }
+    const question =
+      typeof (obj.ask as Record<string, unknown>).question === "string"
+        ? String((obj.ask as Record<string, unknown>).question).trim()
+        : "";
+    if (question === "") {
+      throw new SyntaxError('"ask.question" должен быть непустой строкой');
+    }
+    return { kind: "ask", question, thought };
+  }
 
   if (obj.done !== undefined) {
     if (obj.done === null || typeof obj.done !== "object") {
@@ -349,7 +448,7 @@ function parseAgentAction(text: string): ParsedAction {
     return { kind: "tool", tool: obj.tool as AgentToolName, args, thought };
   }
 
-  throw new SyntaxError('ответ должен содержать либо "tool", либо "done"');
+  throw new SyntaxError('ответ должен содержать "tool", "ask" или "done"');
 }
 
 // ── Тул: inspect ─────────────────────────────────────────────────────────────
@@ -505,6 +604,8 @@ async function runDryRun(
   if (!final) {
     return JSON.stringify({
       passed: false,
+      freshContext: true,
+      runSeq: run.seq,
       errors: [
         `dry_run: не дождались завершения прогона seq=${run.seq} за ${timeoutMs}мс ` +
           "(очередь раннера может быть занята — см. QA_AGENT_DRYRUN_TIMEOUT_MS)",
@@ -531,6 +632,8 @@ async function runDryRun(
 
   return JSON.stringify({
     passed: final.status === "passed",
+    freshContext: true,
+    runSeq: run.seq,
     errors,
     logTail,
   });
@@ -564,34 +667,92 @@ export async function runAgentSession(
   const env = input.env && input.env.trim() !== "" ? input.env.trim() : "dev";
   const maxIterations = deps.maxIterations ?? DEFAULT_MAX_ITERATIONS;
   const timeBudgetMs = deps.timeBudgetMs ?? DEFAULT_TIME_BUDGET_MS;
-  // sessionId локальный для dry_run (стабильный id временного сценария) —
-  // сама сессия (для хранения/HTTP) идентифицируется вызывающим отдельно;
-  // здесь достаточно чего-то уникального на процесс сессии.
-  const sessionId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const sessionId =
+    input.sessionId?.trim() ||
+    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
   const instructions = systemPrompt(input.executionContext?.packRefs);
   const messages: LlmMessage[] = [
     { role: "user", content: initialUserPrompt(input, env) },
   ];
 
-  const deadline = Date.now() + timeBudgetMs;
+  let deadline = Date.now() + timeBudgetMs;
   let lastToolKey: string | null = null;
   let repeatedToolCount = 0;
   let lastDryRunSignature: string | null = null;
+  let bestPartialSteps: Step[] | undefined;
+  const evidence: AgentBrowserEvidence[] = [];
+  let iteration = 0;
 
-  for (let iteration = 0; iteration < maxIterations; iteration++) {
+  const withPartial = (result: AgentSessionResult): AgentSessionResult => ({
+    ...result,
+    ...(bestPartialSteps ? { partialSteps: bestPartialSteps } : {}),
+    ...(evidence.length > 0 ? { evidence: [...evidence] } : {}),
+  });
+
+  const stop = async (
+    reason: AgentStopReason,
+    detail: string,
+  ): Promise<AgentSessionResult> => {
+    await emit(onEvent, { type: "stopped", reason, detail });
+    return withPartial({ stopReason: reason, detail });
+  };
+
+  const askHuman = async (question: string): Promise<string | null> => {
+    const requestId = randomUUID();
+    await emit(onEvent, { type: "needs_input", requestId, question });
+    if (!deps.requestHuman) return null;
+    const pausedAt = Date.now();
+    const response = await deps.requestHuman({
+      kind: "message",
+      requestId,
+      question,
+    });
+    deadline += Date.now() - pausedAt;
+    const message = response.message?.trim() ?? "";
+    if (response.cancelled || message === "") return null;
+    await emit(onEvent, {
+      type: "resumed",
+      requestId,
+      response: "message",
+    });
+    return message;
+  };
+
+  for (;;) {
     if (Date.now() >= deadline) {
-      const result: AgentSessionResult = {
-        stopReason: "time_budget",
-        detail: `исчерпан бюджет времени сессии (${timeBudgetMs}мс)`,
-      };
-      await emit(onEvent, {
-        type: "stopped",
-        reason: result.stopReason,
-        detail: result.detail,
-      });
-      return result;
+      return stop(
+        "time_budget",
+        `исчерпан бюджет времени сессии (${timeBudgetMs}мс)`,
+      );
     }
+    if (iteration >= maxIterations) {
+      if (!deps.requestHuman) {
+        return stop(
+          "max_iterations",
+          `достигнут лимит итераций (${maxIterations})`,
+        );
+      }
+      const answer = await askHuman(
+        "Агент исчерпал автономный цикл, но сохранил браузер и черновик. " +
+          "Уточните, что проверить или как продолжить.",
+      );
+      if (!answer) {
+        return stop(
+          "needs_input",
+          "сессия поставлена на паузу без ответа пользователя",
+        );
+      }
+      messages.push({
+        role: "user",
+        content: `Уточнение пользователя после паузы: ${answer}`,
+      });
+      iteration = 0;
+      lastToolKey = null;
+      repeatedToolCount = 0;
+      continue;
+    }
+    iteration += 1;
 
     // Ход: до 2 попыток (исходная + 1 ретрай на невалидный ответ), как draft.ts.
     let action: ParsedAction | null = null;
@@ -655,20 +816,39 @@ export async function runAgentSession(
     }
 
     if (!action) {
-      const result: AgentSessionResult = {
-        stopReason: "invalid_response",
-        detail: `модель не вернула валидный ответ после ретрая: ${lastError}`,
-      };
-      await emit(onEvent, {
-        type: "stopped",
-        reason: result.stopReason,
-        detail: result.detail,
-      });
-      return result;
+      return stop(
+        "invalid_response",
+        `модель не вернула валидный ответ после ретрая: ${lastError}`,
+      );
     }
 
     if (action.thought) {
       await emit(onEvent, { type: "thought", thought: action.thought });
+    }
+
+    if (action.kind === "ask") {
+      messages.push({
+        role: "assistant",
+        content: JSON.stringify({
+          thought: action.thought,
+          ask: { question: action.question },
+        }),
+      });
+      const answer = await askHuman(action.question);
+      if (!answer) {
+        return stop(
+          "needs_input",
+          "агент запросил уточнение, но ответ не был получен",
+        );
+      }
+      messages.push({
+        role: "user",
+        content: `Ответ пользователя: ${answer}`,
+      });
+      iteration = 0;
+      lastToolKey = null;
+      repeatedToolCount = 0;
+      continue;
     }
 
     if (action.kind === "done") {
@@ -696,7 +876,12 @@ export async function runAgentSession(
         }),
       });
       await emit(onEvent, { type: "done", steps, summary: action.summary });
-      return { steps, summary: action.summary, stopReason: "done" };
+      return {
+        steps,
+        summary: action.summary,
+        stopReason: "done",
+        ...(evidence.length > 0 ? { evidence: [...evidence] } : {}),
+      };
     }
 
     // action.kind === "tool"
@@ -704,16 +889,30 @@ export async function runAgentSession(
     if (toolKey === lastToolKey) {
       repeatedToolCount += 1;
       if (repeatedToolCount >= 3) {
-        const result: AgentSessionResult = {
-          stopReason: "loop",
-          detail: `модель повторила идентичный вызов ${action.tool} с теми же args три раза без прогресса`,
-        };
-        await emit(onEvent, {
-          type: "stopped",
-          reason: result.stopReason,
-          detail: result.detail,
+        if (!deps.requestHuman) {
+          return stop(
+            "loop",
+            `модель повторила идентичный вызов ${action.tool} с теми же args три раза без прогресса`,
+          );
+        }
+        const answer = await askHuman(
+          `Агент трижды повторил ${action.tool} без прогресса. ` +
+            "Подскажите следующий шаг или уточните ожидаемое состояние.",
+        );
+        if (!answer) {
+          return stop(
+            "needs_input",
+            `цикл ${action.tool} поставлен на паузу без ответа пользователя`,
+          );
+        }
+        messages.push({
+          role: "user",
+          content: `Пользователь прервал цикл и уточнил: ${answer}`,
         });
-        return result;
+        iteration = 0;
+        lastToolKey = null;
+        repeatedToolCount = 0;
+        continue;
       }
     } else {
       repeatedToolCount = 1;
@@ -734,18 +933,53 @@ export async function runAgentSession(
       }),
     });
 
+    let parsedDryRunSteps: Step[] | undefined;
+    if (action.tool === "dry_run") {
+      const parsed = (
+        input.executionContext?.packRefs
+          ? stepsSchemaForPacks(input.executionContext.packRefs)
+          : StepsSchema
+      ).safeParse(action.args.steps);
+      if (parsed.success) {
+        parsedDryRunSteps = parsed.data;
+        bestPartialSteps = parsed.data;
+        if (deps.browserSession) {
+          await emit(onEvent, {
+            type: "replay_started",
+            steps: parsed.data,
+          });
+        }
+      }
+    }
+
     let toolResult: string;
     try {
-      toolResult = await executeTool(
+      const executed = await executeTool(
         deps,
         sessionId,
         env,
         input,
         action.tool,
         action.args,
+        onEvent,
       );
+      toolResult = executed.result;
+      deadline += executed.pausedMs ?? 0;
+      if (executed.evidence) evidence.push(executed.evidence);
     } catch (err) {
       toolResult = `${action.tool} упал с ошибкой: ${(err as Error).message}`;
+      const failedEvidence = (
+        err as Error & {
+          evidence?: AgentBrowserEvidence;
+        }
+      ).evidence;
+      if (failedEvidence) {
+        evidence.push(failedEvidence);
+        await emit(onEvent, {
+          type: "evidence",
+          evidence: failedEvidence,
+        });
+      }
     }
     await emit(onEvent, {
       type: "tool_result",
@@ -758,34 +992,70 @@ export async function runAgentSession(
     });
     if (action.tool === "dry_run") {
       try {
-        const passed = JSON.parse(toolResult).passed === true;
-        const parsedSteps = (
-          input.executionContext?.packRefs
-            ? stepsSchemaForPacks(input.executionContext.packRefs)
-            : StepsSchema
-        ).safeParse(action.args.steps);
+        const dryRun = JSON.parse(toolResult) as {
+          passed?: boolean;
+          runSeq?: number;
+          errors?: unknown[];
+        };
+        const passed = dryRun.passed === true;
         lastDryRunSignature =
-          passed && parsedSteps.success
-            ? JSON.stringify(parsedSteps.data)
+          passed && parsedDryRunSteps
+            ? JSON.stringify(parsedDryRunSteps)
             : null;
+        if (deps.browserSession && parsedDryRunSteps) {
+          await emit(onEvent, {
+            type: "replay_result",
+            passed,
+            ...(typeof dryRun.runSeq === "number"
+              ? { runSeq: dryRun.runSeq }
+              : {}),
+            errors: Array.isArray(dryRun.errors)
+              ? dryRun.errors.map(String)
+              : [],
+          });
+        }
       } catch {
         lastDryRunSignature = null;
+        if (deps.browserSession && parsedDryRunSteps) {
+          await emit(onEvent, {
+            type: "replay_result",
+            passed: false,
+            errors: [toolResult.slice(0, 1000)],
+          });
+        }
       }
     } else {
       lastDryRunSignature = null;
     }
   }
+}
 
-  const result: AgentSessionResult = {
-    stopReason: "max_iterations",
-    detail: `достигнут лимит итераций (${maxIterations})`,
-  };
-  await emit(onEvent, {
-    type: "stopped",
-    reason: result.stopReason,
-    detail: result.detail,
-  });
-  return result;
+interface ToolExecution {
+  result: string;
+  evidence?: AgentBrowserEvidence;
+  pausedMs?: number;
+}
+
+const BROWSER_ACTIONS = new Set<AgentToolName>([
+  "browser_inspect",
+  "navigate",
+  "snapshot",
+  "screenshot",
+  "click",
+  "fill",
+  "select",
+  "check",
+  "press",
+  "upload",
+  "wait",
+]);
+
+function compactEvidence(evidence: AgentBrowserEvidence): string {
+  return JSON.stringify({
+    ...evidence,
+    text: evidence.text.slice(0, 7000),
+    elements: evidence.elements.slice(0, 100),
+  }).slice(0, 14_000);
 }
 
 /** Диспетчер исполнения одного тула. */
@@ -796,11 +1066,75 @@ async function executeTool(
   input: AgentSessionInput,
   tool: AgentToolName,
   args: Record<string, unknown>,
-): Promise<string> {
+  onEvent: (event: AgentEvent) => void | Promise<void>,
+): Promise<ToolExecution> {
+  if (BROWSER_ACTIONS.has(tool) && deps.browserSession) {
+    const action: AgentBrowserActionName =
+      tool === "browser_inspect"
+        ? "snapshot"
+        : (tool as AgentBrowserActionName);
+    let browserResult = await deps.browserSession.execute(action, args);
+    let pausedMs = 0;
+    if (browserResult.status === "approval_required") {
+      await emit(onEvent, {
+        type: "approval_required",
+        request: browserResult.request,
+      });
+      if (!deps.requestHuman) {
+        return {
+          result: JSON.stringify({
+            status: "approval_required",
+            request: browserResult.request,
+          }),
+        };
+      }
+      const pausedAt = Date.now();
+      const response = await deps.requestHuman({
+        kind: "approval",
+        request: browserResult.request,
+      });
+      pausedMs = Date.now() - pausedAt;
+      const approved = response.approved === true && !response.cancelled;
+      await emit(onEvent, {
+        type: "resumed",
+        requestId: browserResult.request.requestId,
+        response: approved ? "approved" : "rejected",
+      });
+      if (!approved) {
+        return {
+          result: JSON.stringify({
+            status: "rejected",
+            message:
+              response.message?.trim() ||
+              "Пользователь отклонил рискованное действие. Не повторяй его без нового плана.",
+          }),
+          pausedMs,
+        };
+      }
+      browserResult = await deps.browserSession.execute(action, args, {
+        approvalId: browserResult.request.requestId,
+      });
+      if (browserResult.status === "approval_required") {
+        throw new Error(
+          "server approval token was not accepted for the exact browser action",
+        );
+      }
+    }
+    await emit(onEvent, {
+      type: "evidence",
+      evidence: browserResult.evidence,
+    });
+    return {
+      result: compactEvidence(browserResult.evidence),
+      evidence: browserResult.evidence,
+      ...(pausedMs > 0 ? { pausedMs } : {}),
+    };
+  }
+
   switch (tool) {
     case "browser_inspect": {
       if (!deps.runner.inspectPage)
-        return "browser_inspect недоступен на этом runner";
+        return { result: "browser_inspect недоступен на этом runner" };
       const url =
         typeof args.url === "string" ? args.url.trim() : input.url?.trim();
       const snapshot = await deps.runner.inspectPage({
@@ -815,30 +1149,55 @@ async function executeTool(
           ? { executionContext: input.executionContext }
           : {}),
       });
-      return JSON.stringify(snapshot).slice(0, 14_000);
+      return { result: JSON.stringify(snapshot).slice(0, 14_000) };
     }
+    case "navigate":
+    case "snapshot":
+    case "screenshot":
+    case "click":
+    case "fill":
+    case "select":
+    case "check":
+    case "press":
+    case "upload":
+    case "wait":
+      return {
+        result:
+          `${tool} недоступен: persistent browser session не был создан ` +
+          "для этой совместимой/тестовой сессии",
+      };
     case "web_fetch": {
       const url = typeof args.url === "string" ? args.url.trim() : "";
       if (url === "")
-        return "web_fetch: параметр url обязателен и должен быть непустой строкой";
+        return {
+          result:
+            "web_fetch: параметр url обязателен и должен быть непустой строкой",
+        };
       if (!deps.webFetch.isConfigured()) {
-        return "web_fetch недоступен на этом стенде — опирайся на inspect/dry_run вместо него.";
+        return {
+          result:
+            "web_fetch недоступен на этом стенде — опирайся на inspect/dry_run вместо него.",
+        };
       }
       const res = await deps.webFetch.fetchPage(url);
-      if (res.error) return `web_fetch: ${res.error}`;
+      if (res.error) return { result: `web_fetch: ${res.error}` };
       const content = res.markdown ?? res.text ?? "";
       if (content.trim() === "")
-        return "web_fetch: страница вернула пустое содержимое";
-      return content;
+        return { result: "web_fetch: страница вернула пустое содержимое" };
+      return { result: content };
     }
     case "inspect":
-      return runInspect(
-        deps,
-        args.kind,
-        args.q,
-        input.executionContext?.packRefs,
-      );
+      return {
+        result: await runInspect(
+          deps,
+          args.kind,
+          args.q,
+          input.executionContext?.packRefs,
+        ),
+      };
     case "dry_run":
-      return runDryRun(deps, sessionId, env, args.steps, input);
+      return {
+        result: await runDryRun(deps, sessionId, env, args.steps, input),
+      };
   }
 }

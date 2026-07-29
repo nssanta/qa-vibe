@@ -46,7 +46,9 @@ import { log } from "../log.js";
 import {
   CustomScenarioInputSchema,
   StepsSchema,
+  TestPackInventorySchema,
   listTestPacks,
+  resolveTestPack,
 } from "@qa/catalog";
 import type { LlmClient } from "../llm/client.js";
 import { LlmError } from "../llm/client.js";
@@ -196,6 +198,8 @@ export function apiRouter(deps: {
   store: Store;
   runner: Runner;
   catalogPath: string;
+  /** Repository root containing immutable pack runtime and inventory files. */
+  testPackRoot?: string;
   hitl: HitlBroker;
   vault: Vault;
   /** Реестр живых кадров прогонов (CDP screencast, вариант A). */
@@ -221,6 +225,14 @@ export function apiRouter(deps: {
   r.use(json({ limit: "2mb" }));
   if (deps.llmSettings)
     r.use(llmSettingsRouter({ settings: deps.llmSettings }));
+
+  r.get("/version", (_req, res) => {
+    res.json({
+      sha: process.env.QA_BUILD_SHA?.trim() || "unknown",
+      builtAt: process.env.QA_BUILD_TIME?.trim() || "unknown",
+      node: process.version,
+    });
+  });
 
   r.get("/ready", async (_req, res) => {
     const checks: Record<
@@ -389,6 +401,41 @@ export function apiRouter(deps: {
     });
   });
 
+  r.get("/test-packs/:id/inventory", async (req, res) => {
+    try {
+      const pack = resolveTestPack({
+        id: req.params.id,
+        ...(typeof req.query.version === "string"
+          ? { version: req.query.version }
+          : {}),
+      });
+      if (!pack.runtime?.inventoryPath || !deps.testPackRoot) {
+        res.status(404).json({ error: "inventory для этого pack недоступен" });
+        return;
+      }
+      const root = resolve(deps.testPackRoot);
+      const inventoryPath = resolve(root, pack.runtime.inventoryPath);
+      if (inventoryPath !== root && !inventoryPath.startsWith(`${root}/`)) {
+        res.status(400).json({ error: "небезопасный путь inventory" });
+        return;
+      }
+      const inventory = TestPackInventorySchema.parse(
+        JSON.parse(await readFile(inventoryPath, "utf8")),
+      );
+      if (
+        inventory.pack.id !== pack.id ||
+        inventory.pack.version !== pack.version ||
+        inventory.source.checksum !== pack.source?.checksum
+      ) {
+        res.status(409).json({ error: "inventory не соответствует manifest" });
+        return;
+      }
+      res.json(inventory);
+    } catch (error) {
+      res.status(404).json({ error: String(error) });
+    }
+  });
+
   // ── Каталог ────────────────────────────────────────────────────────────────
   r.get("/catalog", async (_req, res) => {
     try {
@@ -398,18 +445,28 @@ export function apiRouter(deps: {
         scenarios?: { id: string }[];
       };
       const scopeFilter = await activeProjectListFilter(deps.store);
+      const activeProject =
+        deps.store.projects && deps.store.settings
+          ? await getActiveProjectDoc(deps.store)
+          : null;
+      const maracuyaEnabled =
+        activeProject?.packRefs?.some((ref) => ref.id === "maracuya") ??
+        activeProject === null;
       const overrides = await deps.store.overrides.find(scopeFilter).toArray();
       const byId = new Map(overrides.map((o) => [o.scenarioId, o]));
-      const scenarios = (raw.scenarios ?? []).map((s) => ({
-        ...s,
-        override: byId.get(s.id)
-          ? {
-              enabled: byId.get(s.id)?.enabled,
-              quarantined: byId.get(s.id)?.quarantined,
-              note: byId.get(s.id)?.note,
-            }
-          : null,
-      }));
+      const scenarios = (maracuyaEnabled ? (raw.scenarios ?? []) : []).map(
+        (s) => ({
+          ...s,
+          packId: "maracuya",
+          override: byId.get(s.id)
+            ? {
+                enabled: byId.get(s.id)?.enabled,
+                quarantined: byId.get(s.id)?.quarantined,
+                note: byId.get(s.id)?.note,
+              }
+            : null,
+        }),
+      );
       // Подмешиваем кастомные сценарии из Mongo (kind:"custom"), чтобы панель
       // видела их в общем каталоге без отдельного эндпоинта. Архивные — скрыты.
       // Скоуп по активному проекту (доки без projectId — старые данные — видны
@@ -645,6 +702,7 @@ export function apiRouter(deps: {
       browserState,
       browserProfile,
       safetyMode,
+      targetId,
     } = req.body as {
       suite?: string;
       env?: string;
@@ -665,9 +723,15 @@ export function apiRouter(deps: {
        */
       browserProfile?: string;
       safetyMode?: "safe" | "confirmed";
+      /** Exact target selected by the panel. Never resolved through active fallback. */
+      targetId?: string;
     };
     if (!env) {
       res.status(400).json({ error: "env обязателен" });
+      return;
+    }
+    if (role !== undefined && !VAULT_ROLES.includes(role as VaultRole)) {
+      res.status(400).json({ error: "role должен быть user или admin" });
       return;
     }
     // Список сценариев (если задан) должен быть массивом непустых строк.
@@ -684,6 +748,30 @@ export function apiRouter(deps: {
         .json({ error: "нужен suite или непустой список scenarios" });
       return;
     }
+    if (scenarioList.length > 0) {
+      let catalog: { scenarios?: Array<{ id: string; kind?: string }> } = {};
+      try {
+        catalog = JSON.parse(
+          await readFile(resolve(deps.catalogPath), "utf8"),
+        ) as typeof catalog;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT") throw error;
+      }
+      const manualIds = new Set(
+        (catalog.scenarios ?? [])
+          .filter((scenario) => scenario.kind === "manual")
+          .map((scenario) => scenario.id),
+      );
+      const requestedManual = scenarioList.filter((id) => manualIds.has(id));
+      if (requestedManual.length > 0) {
+        res.status(422).json({
+          error: "ручные проверки нельзя поставить в автоматическую очередь",
+          manualScenarioIds: requestedManual,
+        });
+        return;
+      }
+    }
     const run = await deps.runner.enqueue({
       ...(suite ? { suite } : {}),
       env,
@@ -697,6 +785,7 @@ export function apiRouter(deps: {
       ...(sessionName !== undefined ? { sessionName } : {}),
       ...(browserState ? { browserState } : {}),
       ...(browserProfile ? { browserProfile } : {}),
+      ...(targetId ? { targetId } : {}),
       ...(safetyMode === "confirmed"
         ? { safetyMode: "confirmed" as const }
         : {}),
@@ -1794,6 +1883,7 @@ export function apiRouter(deps: {
       store: deps.store,
       catalogPath: deps.catalogPath,
       runner: deps.runner,
+      vault: deps.vault,
       webFetch: deps.webFetch ?? UNCONFIGURED_WEB_FETCH,
       ...(deps.llm ? { llm: llmForFeature(deps.llm, "agent")! } : {}),
       ...(deps.agentDryRunTimeoutMs
