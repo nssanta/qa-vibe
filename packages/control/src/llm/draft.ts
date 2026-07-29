@@ -7,7 +7,7 @@
  * JSON/схеме — один ретрай с явным указанием ошибки, затем осмысленный провал.
  */
 
-import { StepsSchema } from "@qa/catalog";
+import { StepsSchema, stepsSchemaForPacks } from "@qa/catalog";
 import type { Step } from "@qa/catalog";
 import type { LlmClient } from "./client.js";
 import { LlmError } from "./client.js";
@@ -30,8 +30,10 @@ export class DraftError extends Error {}
  * дублировать список шаблонов. Источник — {@link allStepTemplates} (каталог
  * `@qa/catalog` + доп. шаблоны control-plane, сейчас — `eval_js`, задача #40).
  */
-export function stepsReference(): string {
-  return allStepTemplates()
+export function stepsReference(
+  packRefs?: Array<{ id: string; version?: string }>,
+): string {
+  return allStepTemplates(packRefs)
     .map((tpl) => {
       const params =
         tpl.params.length === 0
@@ -48,23 +50,32 @@ export function stepsReference(): string {
 }
 
 /** Системный промпт: роль, белый список, требования к формату. */
-function systemPrompt(): string {
+function systemPrompt(
+  packRefs?: Array<{ id: string; version?: string }>,
+): string {
+  const hasChatDsl = allStepTemplates(packRefs).some(
+    (template) => template.type === "chat_ask",
+  );
   return [
     "Ты — конструктор автотестов веб-приложения. По описанию на русском языке",
     "составь последовательность шагов теста СТРОГО из белого списка ниже.",
     "Запрещено выдумывать типы шагов и параметры — только перечисленные.",
     "",
     "Доступные шаги (type и параметры):",
-    stepsReference(),
+    stepsReference(packRefs),
     "",
     EVAL_JS_GUIDANCE,
     "",
     "Требования к ответу:",
     "- Верни ТОЛЬКО JSON-массив шагов (steps[]), без пояснений и markdown-обёрток.",
     '- Каждый элемент: объект с полем "type" и его параметрами.',
-    "- Для проверки ответа бота используй пару chat_ask + chat_expect_reply.",
-    "- Поле ввода сообщения чата НЕ проверяй отдельным element_visible с",
-    "  селектором input/textarea — шаг chat_ask сам находит и проверяет его.",
+    ...(hasChatDsl
+      ? [
+          "- Для проверки ответа бота используй пару chat_ask + chat_expect_reply.",
+          "- Поле ввода сообщения чата НЕ проверяй отдельным element_visible с",
+          "  селектором input/textarea — шаг chat_ask сам находит и проверяет его.",
+        ]
+      : []),
     "- В element_visible предпочитай параметр text (видимая надпись), а не",
     "  общие CSS-селекторы вроде input/div — они цепляются не за то.",
     "- Первым шагом обычно open_page с нужным путём (например /chat).",
@@ -134,7 +145,12 @@ export function formatIssues(err: import("zod").ZodError): string {
 }
 
 /** Системный промпт для правки существующего сценария по инструкции. */
-function editSystemPrompt(): string {
+function editSystemPrompt(
+  packRefs?: Array<{ id: string; version?: string }>,
+): string {
+  const hasChatDsl = allStepTemplates(packRefs).some(
+    (template) => template.type === "chat_ask",
+  );
   return [
     "Ты — редактор автотестов веб-приложения. Тебе дан ТЕКУЩИЙ сценарий",
     "(JSON-массив шагов) и инструкция на русском языке, что в нём изменить.",
@@ -143,7 +159,7 @@ function editSystemPrompt(): string {
     "Запрещено выдумывать типы шагов и параметры — только перечисленные.",
     "",
     "Доступные шаги (type и параметры):",
-    stepsReference(),
+    stepsReference(packRefs),
     "",
     EVAL_JS_GUIDANCE,
     "",
@@ -151,9 +167,13 @@ function editSystemPrompt(): string {
     "- Верни ТОЛЬКО JSON-массив шагов (steps[]), без пояснений и markdown-обёрток.",
     '- Каждый элемент: объект с полем "type" и его параметрами.',
     "- Шаги, которых инструкция не касается, оставь как есть (в исходном порядке).",
-    "- Для проверки ответа бота используй пару chat_ask + chat_expect_reply.",
-    "- Поле ввода сообщения чата НЕ проверяй отдельным element_visible с",
-    "  селектором input/textarea — шаг chat_ask сам находит и проверяет его.",
+    ...(hasChatDsl
+      ? [
+          "- Для проверки ответа бота используй пару chat_ask + chat_expect_reply.",
+          "- Поле ввода сообщения чата НЕ проверяй отдельным element_visible с",
+          "  селектором input/textarea — шаг chat_ask сам находит и проверяет его.",
+        ]
+      : []),
     "- В element_visible предпочитай параметр text (видимая надпись), а не",
     "  общие CSS-селекторы вроде input/div — они цепляются не за то.",
     "- Не более 12 шагов.",
@@ -180,7 +200,11 @@ export async function editScenario(
   llm: LlmClient,
   currentSteps: Step[],
   instruction: string,
-  opts: { pro?: boolean; timeoutMs?: number } = {},
+  opts: {
+    pro?: boolean;
+    timeoutMs?: number;
+    packRefs?: Array<{ id: string; version?: string }>;
+  } = {},
 ): Promise<DraftResult> {
   const warnings: string[] = [];
   const userContent = [
@@ -195,7 +219,7 @@ export async function editScenario(
   let lastError = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const reply = await llm.complete({
-      instructions: editSystemPrompt(),
+      instructions: editSystemPrompt(opts.packRefs),
       messages:
         attempt === 0
           ? messages
@@ -219,7 +243,9 @@ export async function editScenario(
       continue;
     }
 
-    const parsed = StepsSchema.safeParse(raw);
+    const parsed = (
+      opts.packRefs ? stepsSchemaForPacks(opts.packRefs) : StepsSchema
+    ).safeParse(raw);
     if (parsed.success) {
       if (attempt > 0) warnings.push("правка получена со второй попытки");
       return { steps: parsed.data, warnings };
@@ -245,7 +271,11 @@ export async function editScenario(
 export async function draftScenario(
   llm: LlmClient,
   description: string,
-  opts: { pro?: boolean; timeoutMs?: number } = {},
+  opts: {
+    pro?: boolean;
+    timeoutMs?: number;
+    packRefs?: Array<{ id: string; version?: string }>;
+  } = {},
 ): Promise<DraftResult> {
   const warnings: string[] = [];
   const messages = [{ role: "user" as const, content: description }];
@@ -253,7 +283,7 @@ export async function draftScenario(
   let lastError = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const reply = await llm.complete({
-      instructions: systemPrompt(),
+      instructions: systemPrompt(opts.packRefs),
       messages:
         attempt === 0
           ? messages
@@ -289,7 +319,9 @@ export async function draftScenario(
       continue;
     }
 
-    const parsed = StepsSchema.safeParse(raw);
+    const parsed = (
+      opts.packRefs ? stepsSchemaForPacks(opts.packRefs) : StepsSchema
+    ).safeParse(raw);
     if (parsed.success) {
       if (attempt > 0) warnings.push("черновик получен со второй попытки");
       return { steps: parsed.data, warnings };

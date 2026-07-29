@@ -97,6 +97,14 @@ export class Vault {
     }
   }
 
+  /** Структурный статус для readiness; ключ и секреты наружу не возвращаются. */
+  readiness(): { encrypted: boolean; mode: "encrypted" | "plaintext-local" } {
+    return {
+      encrypted: this.enabled,
+      mode: this.enabled ? "encrypted" : "plaintext-local",
+    };
+  }
+
   /** Шифрует значение (или возвращает как есть в открытом режиме). */
   private seal(plain: string): string {
     return this.enabled ? encrypt(plain, this.key) : plain;

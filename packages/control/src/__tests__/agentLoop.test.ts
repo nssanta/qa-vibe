@@ -343,13 +343,13 @@ test("runAgentSession: done с изменёнными steps требует но�
   );
 });
 
-// ── (c) Анти-зацикливание: идентичный tool+args 2 раза подряд → stopReason "loop" ─
+// ── (c) Анти-зацикливание: третий идентичный tool+args → stopReason "loop" ─
 
-test("runAgentSession: повтор идентичного tool+args подряд → stopReason loop", async () => {
+test("runAgentSession: третий идентичный tool+args подряд → stopReason loop", async () => {
   const { store, runs } = makeStore();
   const webFetch = fakeWebFetch();
   const repeated = JSON.stringify({ tool: "inspect", args: { kind: "steps" } });
-  const llm = fakeLlm([repeated, repeated]);
+  const llm = fakeLlm([repeated, repeated, repeated]);
   const runner = makeFakeRunner(runs);
   const { events, onEvent } = collectEvents();
 
@@ -367,8 +367,8 @@ test("runAgentSession: повтор идентичного tool+args подря�
   );
 
   assert.equal(result.stopReason, "loop");
-  // Ровно 2 обращения к LLM — цикл остановился, не дав третьего хода.
-  assert.equal(llm.calls.length, 2);
+  // Повторный inspect допустим после изменения страницы; третий подряд — цикл.
+  assert.equal(llm.calls.length, 3);
   const stopped = events.find((e) => e.type === "stopped") as Extract<
     AgentEvent,
     { type: "stopped" }

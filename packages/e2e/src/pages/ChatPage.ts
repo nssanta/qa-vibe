@@ -5,6 +5,7 @@ import { Composer } from "./components/Composer";
 import { Sidebar } from "./components/Sidebar";
 import { MessageList } from "./components/MessageList";
 import { ModelSwitcher } from "./components/ModelSwitcher";
+import { AttachmentPicker } from "./components/AttachmentPicker";
 
 /**
  * Страница чата (/chat): агрегирует компоненты композера, сайдбара, ленты
@@ -15,6 +16,7 @@ export class ChatPage extends BasePage {
   readonly sidebar: Sidebar;
   readonly messages: MessageList;
   readonly modelSwitcher: ModelSwitcher;
+  readonly attachments: AttachmentPicker;
 
   constructor(page: Page) {
     super(page);
@@ -22,6 +24,7 @@ export class ChatPage extends BasePage {
     this.sidebar = new Sidebar(page);
     this.messages = new MessageList(page);
     this.modelSwitcher = new ModelSwitcher(page);
+    this.attachments = new AttachmentPicker(page);
   }
 
   async open(): Promise<void> {

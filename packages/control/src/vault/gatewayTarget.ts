@@ -74,7 +74,7 @@ export async function gatewayTargetFromActiveProject(
   try {
     const { project } = await getActiveProjectAndTarget(store);
     const target = (project.targets ?? []).find((t) => t.env === envName);
-    if (target) return { apiUrl: target.apiUrl, webUrl: target.webUrl };
+    if (target?.apiUrl) return { apiUrl: target.apiUrl, webUrl: target.webUrl };
   } catch {
     // Неполный/тестовый стор (нет коллекций projects/settings) — считаем,
     // что активного проекта нет, и просто уходим в фолбэк ниже.

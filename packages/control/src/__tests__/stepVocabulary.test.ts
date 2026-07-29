@@ -45,9 +45,9 @@ function fakeLlm(replies: string[]): LlmClient & { calls: LlmCompleteOpts[] } {
 
 // ── Словарь: allStepTemplates()/stepsReference() ────────────────────────────
 
-test("allStepTemplates: содержит весь @qa/catalog STEP_TEMPLATES + доп. eval_js", () => {
+test("allStepTemplates: содержит весь @qa/catalog без дубля eval_js", () => {
   const all = allStepTemplates();
-  assert.equal(all.length, STEP_TEMPLATES.length + 1);
+  assert.equal(all.length, STEP_TEMPLATES.length);
   const evalJs = all.find((t) => t.type === "eval_js");
   assert.ok(evalJs, "eval_js должен быть в словаре");
   const paramNames = evalJs!.params.map((p) => p.name).sort();
@@ -80,6 +80,16 @@ test("draftScenario: системный промпт содержит eval_js и
   assert.ok(instructions);
   assert.match(instructions, /eval_js/);
   assert.ok(instructions.includes(EVAL_JS_GUIDANCE));
+});
+
+test("draftScenario: generic pack не показывает модели Maracuya chat DSL", async () => {
+  const llm = fakeLlm(['[{"type":"open_page","path":"/"}]']);
+  await draftScenario(llm, "открой главную", {
+    packRefs: [{ id: "generic-web", version: "1" }],
+  });
+  const instructions = llm.calls[0]?.instructions ?? "";
+  assert.doesNotMatch(instructions, /chat_ask|login_email_code|select_model/);
+  assert.match(instructions, /upload_file/);
 });
 
 test("editScenario: системный промпт тоже содержит eval_js и EVAL_JS_GUIDANCE", async () => {
@@ -160,8 +170,57 @@ test("GET /ai/step-templates: включает eval_js наравне с кат�
     const res = await fetch(`${api.url}/api/v1/qa/ai/step-templates`);
     assert.equal(res.status, 200);
     const body = (await res.json()) as { templates: { type: string }[] };
-    assert.equal(body.templates.length, STEP_TEMPLATES.length + 1);
+    assert.equal(body.templates.length, STEP_TEMPLATES.length);
     assert.ok(body.templates.some((t) => t.type === "eval_js"));
+  } finally {
+    await api.close();
+  }
+});
+
+test("GET /test-packs: legacy-store получает только generic-web", async () => {
+  const store = { overrides: new FakeCollection() } as unknown as Store;
+  const api = await startApi(store);
+  try {
+    const res = await fetch(`${api.url}/api/v1/qa/test-packs`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      activeProjectId: string | null;
+      activeRefs: { id: string }[];
+      packs: { id: string; active: boolean }[];
+    };
+    assert.equal(body.activeProjectId, null);
+    assert.deepEqual(body.activeRefs, [{ id: "generic-web", version: "1" }]);
+    assert.equal(
+      body.packs.find((pack) => pack.id === "generic-web")?.active,
+      true,
+    );
+    assert.equal(
+      body.packs.find((pack) => pack.id === "maracuya")?.active,
+      false,
+    );
+  } finally {
+    await api.close();
+  }
+});
+
+test("GET /ready: честно отличает structural readiness от live LLM probe", async () => {
+  const store = { overrides: new FakeCollection() } as unknown as Store;
+  const api = await startApi(store);
+  try {
+    const res = await fetch(`${api.url}/api/v1/qa/ready`);
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    const body = (await res.json()) as {
+      ok: boolean;
+      kind: string;
+      liveProviderProbe: boolean;
+      checks: Record<string, { ok: boolean; blocking: boolean }>;
+    };
+    assert.equal(body.ok, false);
+    assert.equal(body.kind, "structural");
+    assert.equal(body.liveProviderProbe, false);
+    assert.equal(body.checks.mongo?.blocking, true);
+    assert.equal(body.checks.llm?.blocking, true);
   } finally {
     await api.close();
   }

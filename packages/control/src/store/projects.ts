@@ -135,12 +135,20 @@ export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
       }
       return t;
     });
+    const packRefs =
+      proj.packRefs && proj.packRefs.length > 0
+        ? proj.packRefs
+        : [
+            { id: "generic-web", version: "1" },
+            { id: "maracuya", version: "2026-07-29-full-v8" },
+          ];
+    if (!proj.packRefs || proj.packRefs.length === 0) changed = true;
     if (changed) {
       await store.projects.updateOne(
         { _id: proj._id },
-        { $set: { targets: patched } },
+        { $set: { targets: patched, packRefs } },
       );
-      return { ...proj, targets: patched };
+      return { ...proj, targets: patched, packRefs };
     }
     return proj;
   }
@@ -163,6 +171,10 @@ export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
       name: DEFAULT_PROJECT_NAME,
       createdAt: new Date(),
       targets,
+      packRefs: [
+        { id: "generic-web", version: "1" },
+        { id: "maracuya", version: "2026-07-29-full-v8" },
+      ],
       activeTargetId: targets[0]!.id, // dev
       isDefault: true,
     };

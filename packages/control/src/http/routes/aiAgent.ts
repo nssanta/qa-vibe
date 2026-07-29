@@ -10,7 +10,8 @@ import { randomUUID } from "node:crypto";
 import type { Store } from "../../store/mongo.js";
 import type { LlmClient } from "../../llm/client.js";
 import type { WebFetchClient } from "../../llm/webFetch.js";
-import type { VaultRole } from "../../store/types.js";
+import type { ExecutionContext, VaultRole } from "../../store/types.js";
+import { getActiveProjectDoc } from "../../store/projects.js";
 import {
   runAgentSession,
   type AgentEvent,
@@ -74,7 +75,9 @@ async function runInBackground(
         store: deps.store,
         catalogPath: deps.catalogPath,
         runner: deps.runner,
-        ...(deps.dryRunTimeoutMs ? { dryRunTimeoutMs: deps.dryRunTimeoutMs } : {}),
+        ...(deps.dryRunTimeoutMs
+          ? { dryRunTimeoutMs: deps.dryRunTimeoutMs }
+          : {}),
       },
       input,
       onEvent,
@@ -124,15 +127,16 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
       res.status(503).json({ error: "LLM не сконфигурирован" });
       return;
     }
-    const { description, url, pro, env, accountId, accountRole, sessionName } = req.body as {
-      description?: string;
-      url?: string;
-      pro?: boolean;
-      env?: string;
-      accountId?: string;
-      accountRole?: VaultRole;
-      sessionName?: string;
-    };
+    const { description, url, pro, env, accountId, accountRole, sessionName } =
+      req.body as {
+        description?: string;
+        url?: string;
+        pro?: boolean;
+        env?: string;
+        accountId?: string;
+        accountRole?: VaultRole;
+        sessionName?: string;
+      };
     const hasDescription =
       typeof description === "string" && description.trim() !== "";
     const hasUrl = typeof url === "string" && url.trim() !== "";
@@ -142,16 +146,69 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
     }
     const resolvedEnv =
       typeof env === "string" && env.trim() !== "" ? env.trim() : "dev";
-    if (accountId !== undefined && (typeof accountId !== "string" || accountId.trim() === "")) {
+    if (
+      accountId !== undefined &&
+      (typeof accountId !== "string" || accountId.trim() === "")
+    ) {
       res.status(400).json({ error: "accountId должен быть непустой строкой" });
       return;
     }
-    if (accountRole !== undefined && accountRole !== "user" && accountRole !== "admin") {
+    if (
+      accountRole !== undefined &&
+      accountRole !== "user" &&
+      accountRole !== "admin"
+    ) {
       res.status(400).json({ error: "accountRole должен быть user или admin" });
       return;
     }
     const sessionId = randomUUID();
     const now = new Date();
+    let executionContext: ExecutionContext | undefined;
+    if (
+      (deps.store as unknown as { projects?: unknown }).projects !== undefined
+    ) {
+      const project = await getActiveProjectDoc(deps.store);
+      const target =
+        project.targets.find((candidate) => candidate.env === resolvedEnv) ??
+        project.targets.find(
+          (candidate) => candidate.id === project.activeTargetId,
+        );
+      if (!target || !project._id) {
+        res.status(400).json({
+          error: `У активного проекта нет цели для окружения ${resolvedEnv}`,
+        });
+        return;
+      }
+      executionContext = {
+        projectId: String(project._id),
+        targetId: target.id,
+        target: {
+          id: target.id,
+          name: target.name,
+          env: target.env,
+          webUrl: target.webUrl,
+          ...(target.apiUrl ? { apiUrl: target.apiUrl } : {}),
+          ...(target.adminUrl ? { adminUrl: target.adminUrl } : {}),
+          ...(target.endpoints ? { endpoints: { ...target.endpoints } } : {}),
+          ...(target.sessionCookieName
+            ? { sessionCookieName: target.sessionCookieName }
+            : {}),
+          ...(target.sessionCookieDomain
+            ? { sessionCookieDomain: target.sessionCookieDomain }
+            : {}),
+        },
+        packRefs:
+          project.packRefs && project.packRefs.length > 0
+            ? project.packRefs.map((ref) => ({ ...ref }))
+            : [{ id: "generic-web", version: "1" }],
+        ...(typeof accountId === "string"
+          ? { accountId: accountId.trim() }
+          : {}),
+        ...(accountRole ? { accountRole } : {}),
+        ...(typeof sessionName === "string" ? { sessionName } : {}),
+        safetyMode: "safe",
+      };
+    }
 
     try {
       await deps.store.aiAgentSessions.insertOne({
@@ -161,9 +218,12 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         ...(hasUrl ? { url: url!.trim() } : {}),
         env: resolvedEnv,
         pro: pro === true,
-        ...(typeof accountId === "string" ? { accountId: accountId.trim() } : {}),
+        ...(typeof accountId === "string"
+          ? { accountId: accountId.trim() }
+          : {}),
         ...(accountRole ? { accountRole } : {}),
         ...(typeof sessionName === "string" ? { sessionName } : {}),
+        ...(executionContext ? { executionContext } : {}),
         createdAt: now,
         updatedAt: now,
       });
@@ -189,7 +249,18 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
           : {}),
       },
       sessionId,
-      { description, url, pro, env: resolvedEnv, ...(typeof accountId === "string" ? { accountId: accountId.trim() } : {}), ...(accountRole ? { accountRole } : {}), ...(typeof sessionName === "string" ? { sessionName } : {}) },
+      {
+        description,
+        url,
+        pro,
+        env: resolvedEnv,
+        ...(typeof accountId === "string"
+          ? { accountId: accountId.trim() }
+          : {}),
+        ...(accountRole ? { accountRole } : {}),
+        ...(typeof sessionName === "string" ? { sessionName } : {}),
+        ...(executionContext ? { executionContext } : {}),
+      },
     );
   });
 

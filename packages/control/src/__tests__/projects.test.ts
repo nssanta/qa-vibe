@@ -41,10 +41,7 @@ import { gatewayTargetFromActiveProject } from "../vault/gatewayTarget.js";
  */
 class UniqueDefaultProjectsCollection extends FakeCollection {
   async insertOne(doc: Doc): Promise<{ insertedId: ObjectId }> {
-    if (
-      doc.isDefault === true &&
-      this.docs.some((d) => d.isDefault === true)
-    ) {
+    if (doc.isDefault === true && this.docs.some((d) => d.isDefault === true)) {
       throw Object.assign(
         new Error(
           "E11000 duplicate key error collection: qa_db.projects index: isDefault_1 dup key",
@@ -339,7 +336,7 @@ test("POST /projects: пустое имя → 400", async () => {
   }
 });
 
-test("POST /projects: создаёт НЕ-дефолтный проект и засеивает его шаблонами галереи", async () => {
+test("POST /projects: создаёт чистый generic-проект без Maracuya-шаблонов", async () => {
   const { store, customScenarios } = makeStore();
   const api = await startApi(store);
   try {
@@ -358,14 +355,7 @@ test("POST /projects: создаёт НЕ-дефолтный проект и з�
     assert.deepEqual(project.targets, []);
     assert.equal(project.isDefault, undefined);
 
-    // Засеяно ВСЕЙ галереей заготовок, с projectId нового проекта.
-    assert.equal(customScenarios.docs.length, SCENARIO_TEMPLATES.length);
-    assert.ok(
-      customScenarios.docs.every((d) => d.projectId === String(project._id)),
-    );
-    assert.ok(
-      customScenarios.docs.every((d) => (d.id as string).startsWith("custom.")),
-    );
+    assert.equal(customScenarios.docs.length, 0);
 
     // Дефолтный проект тоже гарантированно посеян (до создания доп. проекта).
     const list = await req(`${api.url}/api/v1/qa/projects`, "GET");
@@ -737,17 +727,11 @@ test("POST /custom-scenarios: штампует projectId активного пр
       projectId,
     );
 
-    // "Доп" активен: видны 24 шаблона (засеяны при создании проекта) + новый.
+    // Generic-проект стартует пустым: виден только созданный пользователем тест.
     const list = await req(`${api.url}/api/v1/qa/custom-scenarios`, "GET");
-    assert.equal(
-      (list.json.scenarios as unknown[]).length,
-      SCENARIO_TEMPLATES.length + 1,
-    );
+    assert.equal((list.json.scenarios as unknown[]).length, 1);
     const catalog = await req(`${api.url}/api/v1/qa/catalog`, "GET");
-    assert.equal(
-      (catalog.json.scenarios as unknown[]).length,
-      SCENARIO_TEMPLATES.length + 1,
-    );
+    assert.equal((catalog.json.scenarios as unknown[]).length, 1);
 
     // Переключаемся на дефолтный проект — сценарии "Доп" скрыты (не легаси).
     const projList = await req(`${api.url}/api/v1/qa/projects`, "GET");
@@ -994,10 +978,10 @@ test("POST /groups/:name/run: резолвит набор ИМЕННО акти�
     });
     assert.equal(run.status, 201);
     assert.equal(calls.length, 1);
-    assert.deepEqual(
-      [...(calls[0]?.scenarios as string[])].sort(),
-      ["custom.b", "custom.c"],
-    );
+    assert.deepEqual([...(calls[0]?.scenarios as string[])].sort(), [
+      "custom.b",
+      "custom.c",
+    ]);
 
     // Переключаемся на ДЕФОЛТНЫЙ — запуск того же имени берёт ЕГО набор (1 сценарий).
     const projList = await req(`${api.url}/api/v1/qa/projects`, "GET");
@@ -1139,7 +1123,11 @@ test("POST /custom-scenarios/:id/copy: дублирует сценарий в д
       archived: boolean;
       projectId?: string;
     };
-    assert.notEqual(copy.id, srcId, "копия получает НОВЫЙ id (id глобально уникален)");
+    assert.notEqual(
+      copy.id,
+      srcId,
+      "копия получает НОВЫЙ id (id глобально уникален)",
+    );
     assert.equal(copy.title, "Исходник");
     assert.equal(copy.description, "Описание исходника");
     assert.equal(copy.version, 1);
@@ -1154,7 +1142,10 @@ test("POST /custom-scenarios/:id/copy: дублирует сценарий в д
     assert.equal(src.status, 200);
 
     // Копия видна под ЦЕЛЕВЫМ проектом.
-    await req(`${api.url}/api/v1/qa/projects/${targetProjectId}/activate`, "POST");
+    await req(
+      `${api.url}/api/v1/qa/projects/${targetProjectId}/activate`,
+      "POST",
+    );
     const list = await req(`${api.url}/api/v1/qa/custom-scenarios`, "GET");
     const ids = (list.json.scenarios as { id: string }[]).map((s) => s.id);
     assert.ok(ids.includes(copy.id));
@@ -1171,9 +1162,11 @@ test("POST /custom-scenarios/:id/copy: сценарий не в активном
     const createdProject = await req(`${api.url}/api/v1/qa/projects`, "POST", {
       name: "Иное",
     });
-    const otherProjectId = (createdProject.json.project as { _id: string })
-      ._id;
-    await req(`${api.url}/api/v1/qa/projects/${otherProjectId}/activate`, "POST");
+    const otherProjectId = (createdProject.json.project as { _id: string })._id;
+    await req(
+      `${api.url}/api/v1/qa/projects/${otherProjectId}/activate`,
+      "POST",
+    );
     const created = await req(`${api.url}/api/v1/qa/custom-scenarios`, "POST", {
       title: "Чужой",
       steps: [{ type: "open_page", path: "/chat" }],

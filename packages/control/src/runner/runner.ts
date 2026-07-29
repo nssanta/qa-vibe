@@ -6,6 +6,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import type { Store } from "../store/mongo.js";
 import type {
+  ExecutionContext,
+  ExecutionTargetSnapshot,
   OverrideConfig,
   RunBrowserState,
   RunDoc,
@@ -24,8 +26,11 @@ import {
   timeoutsEnv,
 } from "./leases.js";
 import { materializeSession } from "./sessionMaterialize.js";
-import { activeProjectStamp } from "../store/projects.js";
-import { getActiveProjectAndTarget } from "../store/projects.js";
+import {
+  activeProjectStamp,
+  getActiveProjectAndTarget,
+  getActiveProjectDoc,
+} from "../store/projects.js";
 import { findBrowserProfileByName } from "../store/browserProfiles.js";
 import { browserProfileToState, mergeBrowserState } from "./browserProfile.js";
 import { log } from "../log.js";
@@ -207,7 +212,7 @@ export class Runner {
    * @returns Путь к storageState и флаг `authed` (для лога/отчёта).
    */
   private async resolveCustomStorageState(): Promise<{
-    path: string;
+    path: string | null;
     authed: boolean;
   }> {
     const authDirPath = resolve(this.opts.e2eDir, ".auth");
@@ -223,7 +228,12 @@ export class Runner {
     } catch {
       // нет файла/невалиден — гостевой фолбэк ниже
     }
-    return { path: guestPath, authed: false };
+    try {
+      await readFile(guestPath, "utf8");
+      return { path: guestPath, authed: false };
+    } catch {
+      return { path: null, authed: false };
+    }
   }
 
   /** Читает catalog.json (null, если недоступен — фолбэк на grep). */
@@ -273,13 +283,115 @@ export class Runner {
     browserProfile?: string;
     /** Таймауты прогона (см. RunDoc.timeouts / leases.ts timeoutsEnv). */
     timeouts?: OverrideConfig["timeouts"];
+    /** Reuse an already captured context (repeat/schedule/agent dry-run). */
+    executionContext?: ExecutionContext;
+    targetId?: string;
+    safetyMode?: "safe" | "confirmed";
   }): Promise<RunDoc> {
     const scenarios = input.scenarios?.filter((s) => s.trim() !== "");
+    const catalog = (await this.readCatalog()) as {
+      scenarios?: Array<{
+        id: string;
+        suites?: string[];
+        envPolicy?: Record<string, "full" | "safe" | "skip">;
+        destructive?: boolean;
+        requires?: string[];
+      }>;
+      suites?: Record<string, string[]>;
+    } | null;
+    const selectedIds =
+      scenarios && scenarios.length > 0
+        ? scenarios
+        : input.suite
+          ? (catalog?.suites?.[input.suite] ?? [])
+          : [];
+    const selected = (catalog?.scenarios ?? []).filter((scenario) =>
+      selectedIds.includes(scenario.id),
+    );
+    const skipped = selected.filter(
+      (scenario) => scenario.envPolicy?.[input.env] === "skip",
+    );
+    if (skipped.length > 0) {
+      throw new Error(
+        `Сценарии запрещены envPolicy для ${input.env}: ${skipped
+          .map((scenario) => scenario.id)
+          .join(", ")}`,
+      );
+    }
+    const risky = selected.filter(
+      (scenario) =>
+        scenario.destructive === true ||
+        scenario.requires?.some((requirement) =>
+          /spend|payment|sms|destructive/i.test(requirement),
+        ),
+    );
+    if (
+      risky.length > 0 &&
+      input.env === "prod" &&
+      input.safetyMode !== "confirmed"
+    ) {
+      throw new Error(
+        `PROD требует явного safetyMode=confirmed: ${risky
+          .map((scenario) => scenario.id)
+          .join(", ")}`,
+      );
+    }
     // Штамп активного проекта — единая точка для ВСЕХ путей создания прогона
     // (API /runs, cron-расписания, dry_run ИИ-агента, ежедневный крон), т.к.
     // все они идут через enqueue. Молча пусто, если проект не резолвится
     // (см. activeProjectStamp) — обратная совместимость.
-    const projectStamp = await activeProjectStamp(this.store);
+    const projectStamp = input.executionContext
+      ? { projectId: input.executionContext.projectId }
+      : await activeProjectStamp(this.store);
+    let executionContext = input.executionContext;
+    if (!executionContext && projectStamp.projectId) {
+      const project = await getActiveProjectDoc(this.store);
+      const target =
+        (input.targetId
+          ? project.targets.find((candidate) => candidate.id === input.targetId)
+          : project.targets.find((candidate) => candidate.env === input.env)) ??
+        project.targets.find(
+          (candidate) => candidate.id === project.activeTargetId,
+        );
+      if (!target) {
+        throw new Error(
+          `У проекта «${project.name}» нет цели для окружения ${input.env}`,
+        );
+      }
+      const targetSnapshot: ExecutionTargetSnapshot = {
+        id: target.id,
+        name: target.name,
+        env: target.env,
+        webUrl: target.webUrl,
+        ...(target.apiUrl ? { apiUrl: target.apiUrl } : {}),
+        ...(target.adminUrl ? { adminUrl: target.adminUrl } : {}),
+        ...(target.endpoints ? { endpoints: { ...target.endpoints } } : {}),
+        ...(target.sessionCookieName
+          ? { sessionCookieName: target.sessionCookieName }
+          : {}),
+        ...(target.sessionCookieDomain
+          ? { sessionCookieDomain: target.sessionCookieDomain }
+          : {}),
+      };
+      executionContext = {
+        projectId: projectStamp.projectId,
+        targetId: target.id,
+        target: targetSnapshot,
+        packRefs:
+          project.packRefs && project.packRefs.length > 0
+            ? project.packRefs.map((ref) => ({ ...ref }))
+            : [{ id: "generic-web", version: "1" }],
+        ...(input.accountId ? { accountId: input.accountId } : {}),
+        ...(input.accountRole ? { accountRole: input.accountRole } : {}),
+        ...(input.sessionName !== undefined
+          ? { sessionName: input.sessionName }
+          : {}),
+        ...(input.browserProfile
+          ? { browserProfile: input.browserProfile }
+          : {}),
+        safetyMode: input.safetyMode ?? "safe",
+      };
+    }
 
     // Именованный профиль браузера (задача #31) — профиль как БАЗА, явный
     // browserState этого вызова побеждает поле-в-поле (см. mergeBrowserState).
@@ -317,6 +429,7 @@ export class Runner {
       ...(effectiveBrowserState ? { browserState: effectiveBrowserState } : {}),
       ...(input.browserProfile ? { browserProfile: input.browserProfile } : {}),
       ...(input.timeouts ? { timeouts: input.timeouts } : {}),
+      ...(executionContext ? { executionContext } : {}),
       ...projectStamp,
     };
     const res = await this.store.runs.insertOne(doc);
@@ -342,8 +455,13 @@ export class Runner {
     accountId?: string;
     accountRole?: VaultRole;
     sessionName?: string;
+    executionContext?: ExecutionContext;
   }): Promise<BrowserInspection> {
-    const { project, target } = await getActiveProjectAndTarget(this.store);
+    const active = input.executionContext
+      ? null
+      : await getActiveProjectAndTarget(this.store);
+    const project = active?.project;
+    const target = input.executionContext?.target ?? active?.target;
     if (!target)
       throw new Error(
         "browser_inspect: у активного проекта нет целевой страницы",
@@ -374,16 +492,25 @@ export class Runner {
       ...(input.sessionName !== undefined
         ? { sessionName: input.sessionName }
         : {}),
-      projectId: String(project._id),
+      ...(input.executionContext
+        ? {
+            projectId: input.executionContext.projectId,
+            executionContext: input.executionContext,
+          }
+        : project
+          ? { projectId: String(project._id) }
+          : {}),
     });
     const consoleErrors: string[] = [];
     const networkFailures: string[] = [];
     const { chromium } = await import("playwright");
     const browser = await chromium.launch({ headless: true });
     try {
-      const context = await browser.newContext({
-        storageState: state.customStoragePath,
-      });
+      const context = await browser.newContext(
+        state.customStoragePath
+          ? { storageState: state.customStoragePath }
+          : undefined,
+      );
       try {
         const page = await context.newPage();
         page.on("console", (message) => {
@@ -403,51 +530,50 @@ export class Runner {
           timeout: 30_000,
         });
         await page.waitForTimeout(500);
-        const snapshot = await page.evaluate(() => {
-          const visible = (element: Element): boolean => {
+        // Строка намеренно самодостаточна: tsx/esbuild добавляет helper
+        // `__name` внутрь сериализуемых функций, которого нет в page context.
+        const snapshot = (await page.evaluate(`(() => {
+          const clean = (value, max) =>
+            (value || "").replace(/\\s+/g, " ").trim().slice(0, max);
+          const visible = (element) => {
             const style = window.getComputedStyle(element);
-            const rect = (element as HTMLElement).getBoundingClientRect();
-            return (
-              style.visibility !== "hidden" &&
+            const rect = element.getBoundingClientRect();
+            return style.visibility !== "hidden" &&
               style.display !== "none" &&
               rect.width > 0 &&
-              rect.height > 0
-            );
+              rect.height > 0;
           };
-          const clean = (
-            value: string | null | undefined,
-            max: number,
-          ): string => (value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
-          const elements = Array.from(
-            document.querySelectorAll(
-              "button,a,input,textarea,select,[role='button'],[role='link'],[role='textbox'],[role='checkbox'],[role='tab']",
+          const elements = Array.from(document.querySelectorAll(
+            "button,a,input,textarea,select,[role='button'],[role='link'],[role='textbox'],[role='checkbox'],[role='tab']"
+          )).filter(visible).slice(0, 160).map((element) => ({
+            tag: element.tagName.toLowerCase(),
+            role: clean(element.getAttribute("role"), 40) || undefined,
+            name: clean(
+              element.getAttribute("aria-label") ||
+              element.getAttribute("title") ||
+              element.textContent,
+              180
             ),
-          )
-            .filter(visible)
-            .slice(0, 160)
-            .map((element) => {
-              const input = element as HTMLInputElement;
-              return {
-                tag: element.tagName.toLowerCase(),
-                role: clean(element.getAttribute("role"), 40) || undefined,
-                name: clean(
-                  element.getAttribute("aria-label") ||
-                    element.getAttribute("title") ||
-                    element.textContent,
-                  180,
-                ),
-                type:
-                  element instanceof HTMLInputElement ? input.type : undefined,
-                placeholder:
-                  clean(element.getAttribute("placeholder"), 120) || undefined,
-              };
-            });
+            type: element.tagName === "INPUT" ? element.type : undefined,
+            placeholder:
+              clean(element.getAttribute("placeholder"), 120) || undefined
+          }));
           return {
             title: clean(document.title, 300),
-            text: clean(document.body?.innerText, 8000),
-            elements,
+            text: clean(document.body && document.body.innerText, 8000),
+            elements
           };
-        });
+        })()`)) as {
+          title: string;
+          text: string;
+          elements: Array<{
+            tag: string;
+            role?: string;
+            name: string;
+            type?: string;
+            placeholder?: string;
+          }>;
+        };
         return {
           url: page.url(),
           ...snapshot,
@@ -600,7 +726,7 @@ export class Runner {
     /** Путь для QA_AUTH_STORAGE_STATE (только для vault-сессии; иначе null). */
     authStoragePath: string | null;
     /** Путь для QA_CUSTOM_STORAGE_STATE (vault-сессия или диск/гость). */
-    customStoragePath: string;
+    customStoragePath: string | null;
     /** Очистка временного файла vault-сессии (null, если файла нет). */
     cleanup: (() => Promise<void>) | null;
     authed: boolean;
@@ -864,6 +990,29 @@ export class Runner {
       const runEnv: Record<string, string> = {
         ...browserStateEnv(claimed.browserState),
         ...timeoutsEnv(claimed.timeouts),
+        ...(claimed.executionContext
+          ? {
+              WEB_URL: claimed.executionContext.target.webUrl,
+              ...(claimed.executionContext.target.apiUrl
+                ? { API_URL: claimed.executionContext.target.apiUrl }
+                : {}),
+              ...(claimed.executionContext.target.adminUrl
+                ? { ADMIN_URL: claimed.executionContext.target.adminUrl }
+                : {}),
+              ...(claimed.executionContext.target.sessionCookieName
+                ? {
+                    E2E_SESSION_COOKIE_NAME:
+                      claimed.executionContext.target.sessionCookieName,
+                  }
+                : {}),
+              ...(claimed.executionContext.target.sessionCookieDomain
+                ? {
+                    SESSION_COOKIE_DOMAIN:
+                      claimed.executionContext.target.sessionCookieDomain,
+                  }
+                : {}),
+            }
+          : {}),
         ...(session.authStoragePath
           ? { QA_AUTH_STORAGE_STATE: session.authStoragePath }
           : {}),
@@ -1282,14 +1431,16 @@ export const CUSTOM_AUTH_PROJECT = "custom-auth";
  */
 export function buildCustomStage(
   scenariosFile: string,
-  storageStatePath: string,
+  storageStatePath: string | null,
 ): RunStage {
   return {
     args: [CUSTOM_SCENARIOS_SPEC, `--project=${CUSTOM_AUTH_PROJECT}`],
     workers: 1,
     env: {
       QA_CUSTOM_SCENARIOS_FILE: scenariosFile,
-      QA_CUSTOM_STORAGE_STATE: storageStatePath,
+      ...(storageStatePath
+        ? { QA_CUSTOM_STORAGE_STATE: storageStatePath }
+        : {}),
     },
   };
 }

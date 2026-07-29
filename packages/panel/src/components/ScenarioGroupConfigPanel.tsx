@@ -62,18 +62,49 @@ function networkSelectValue(n: NetworkConfig | undefined): string {
 /** Опции селекта сети — с пометкой «особые параметры», если сейчас там НЕ пресет (не теряем непонятное значение молча). */
 function networkOptionsFor(current: string): SelectOption[] {
   if (current !== NETWORK_CUSTOM) return NETWORK_BASE_OPTIONS;
-  return [...NETWORK_BASE_OPTIONS, { value: NETWORK_CUSTOM, label: "особые параметры (заданы не здесь)" }];
+  return [
+    ...NETWORK_BASE_OPTIONS,
+    { value: NETWORK_CUSTOM, label: "особые параметры (заданы не здесь)" },
+  ];
 }
 
 /** Одно числовое поле таймаутов — ключ/подпись/пояснение для формы редактора. */
-const TIMEOUT_FIELDS: { key: keyof TimeoutsConfig; label: string; hint: string }[] = [
-  { key: "test", label: "Тест целиком", hint: "Общий лимит на один тест (test timeout Playwright)." },
-  { key: "action", label: "Действие", hint: "Клик/ввод/и т.п. — таймаут одного действия." },
+const TIMEOUT_FIELDS: {
+  key: keyof TimeoutsConfig;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    key: "test",
+    label: "Тест целиком",
+    hint: "Общий лимит на один тест (test timeout Playwright).",
+  },
+  {
+    key: "action",
+    label: "Действие",
+    hint: "Клик/ввод/и т.п. — таймаут одного действия.",
+  },
   { key: "navigation", label: "Навигация", hint: "Переход/загрузка страницы." },
-  { key: "expect", label: "Проверка (expect)", hint: "Ожидание условия в assert’ах." },
-  { key: "element", label: "Ожидание элемента", hint: "Появление/видимость элемента на странице." },
-  { key: "chatReply", label: "Ответ бота", hint: "Ожидание ответа LLM/бота в чате — обычно самое долгое." },
-  { key: "download", label: "Скачивание файла", hint: "Ожидание завершения загрузки файла." },
+  {
+    key: "expect",
+    label: "Проверка (expect)",
+    hint: "Ожидание условия в assert’ах.",
+  },
+  {
+    key: "element",
+    label: "Ожидание элемента",
+    hint: "Появление/видимость элемента на странице.",
+  },
+  {
+    key: "chatReply",
+    label: "Ответ бота",
+    hint: "Ожидание ответа LLM/бота в чате — обычно самое долгое.",
+  },
+  {
+    key: "download",
+    label: "Скачивание файла",
+    hint: "Ожидание завершения загрузки файла.",
+  },
 ];
 
 /** Пустой буфер текстовых полей редактора таймаутов (все — «не задано»). */
@@ -99,6 +130,7 @@ export function ScenarioGroupConfigPanel({
   env,
   accountId,
   role,
+  sessionName,
   navigate,
   onSaved,
 }: {
@@ -110,6 +142,7 @@ export function ScenarioGroupConfigPanel({
   /** Глобально выбранный аккаунт запуска (парсинг accountKey) — дефолт для fan-out. */
   accountId?: string;
   role?: string;
+  sessionName?: string;
   navigate: (route: Route) => void;
   /** Список наборов у родителя мог устареть после сохранения — просим обновить. */
   onSaved: () => void;
@@ -123,23 +156,32 @@ export function ScenarioGroupConfigPanel({
   // Черновик оверрайдов — редактируется локально, на сервер уходит только по
   // явному «Сохранить конфиг» (PUT заменяет ВЕСЬ overrides набора, поэтому
   // копить правки в одном месте и слать пачкой логичнее, чем per-ячейку).
-  const [initialSnapshot, setInitialSnapshot] = useState<Record<string, OverrideConfig>>(
+  const [initialSnapshot, setInitialSnapshot] = useState<
+    Record<string, OverrideConfig>
+  >(() => group.overrides ?? {});
+  const [draft, setDraft] = useState<Record<string, OverrideConfig>>(
     () => group.overrides ?? {},
   );
-  const [draft, setDraft] = useState<Record<string, OverrideConfig>>(() => group.overrides ?? {});
-  const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(initialSnapshot), [draft, initialSnapshot]);
+  const dirty = useMemo(
+    () => JSON.stringify(draft) !== JSON.stringify(initialSnapshot),
+    [draft, initialSnapshot],
+  );
   const [saving, setSaving] = useState(false);
 
   // Аккаунты — для выпадающего списка ячейки «Аккаунт» (см. api/accounts.ts). Модуль
   // монтируется только пока панель развёрнута, поэтому фоновый опрос не копится
   // на свёрнутых карточках.
-  const accountsQuery = useFetch((signal) => listAccounts(signal), { intervalMs: 30000 });
+  const accountsQuery = useFetch((signal) => listAccounts(signal), {
+    intervalMs: 30000,
+  });
 
   // Активный проект — чтобы «цель» (адрес прод-стенда) в подтверждении фан-аута
   // бралась из реальной цели проекта, а не была захардкожена под один продукт
   // (задача #47). Недоступность (404/501/эндпоинт не смонтирован) не страшна —
   // resolveTargetHost сам откатится на нейтральный targetHost(env).
-  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), { intervalMs: 30000 });
+  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), {
+    intervalMs: 30000,
+  });
   const activeProject = activeProjectQuery.data?.project ?? null;
   const activeTarget = activeProjectQuery.data?.target ?? null;
   const accountOptions: SelectOption[] = useMemo(() => {
@@ -154,7 +196,10 @@ export function ScenarioGroupConfigPanel({
   }, [accountsQuery.data]);
 
   const envOptions: SelectOption[] = useMemo(
-    () => [{ value: "", label: "(как в запуске)" }, ...KNOWN_ENVS.map((e) => ({ value: e, label: e }))],
+    () => [
+      { value: "", label: "(как в запуске)" },
+      ...KNOWN_ENVS.map((e) => ({ value: e, label: e })),
+    ],
     [],
   );
 
@@ -162,14 +207,21 @@ export function ScenarioGroupConfigPanel({
   // (по конфигу)» (fan-out): резолвится ОДИН раз и передаётся в КАЖДЫЙ прогон
   // fan-out'а как база browserState (см. api/scenarioGroups.ts runGroupFanout).
   // Модуль может быть не примонтирован (404/501) — тогда просто прячем селект.
-  const browserProfilesFetch = useFetch((signal) => getBrowserProfiles(signal), { intervalMs: 30000 });
+  const browserProfilesFetch = useFetch(
+    (signal) => getBrowserProfiles(signal),
+    { intervalMs: 30000 },
+  );
   const browserProfilesNotReady =
     browserProfilesFetch.error instanceof ApiError &&
-    (browserProfilesFetch.error.status === 404 || browserProfilesFetch.error.status === 501);
+    (browserProfilesFetch.error.status === 404 ||
+      browserProfilesFetch.error.status === 501);
   const browserProfileOptions: SelectOption[] = useMemo(
     () => [
       { value: "", label: "(как в запуске)" },
-      ...(browserProfilesFetch.data?.profiles ?? []).map((p) => ({ value: p.name, label: p.title })),
+      ...(browserProfilesFetch.data?.profiles ?? []).map((p) => ({
+        value: p.name,
+        label: p.title,
+      })),
     ],
     [browserProfilesFetch.data],
   );
@@ -200,9 +252,15 @@ export function ScenarioGroupConfigPanel({
   };
 
   // ── Редактор таймаутов (компактная модалка на 7 полей) ────────────────────
-  const [timeoutsEditingId, setTimeoutsEditingId] = useState<string | null>(null);
-  const [timeoutsBuffer, setTimeoutsBuffer] = useState<Record<keyof TimeoutsConfig, string>>(EMPTY_TIMEOUTS_BUFFER);
-  useEscapeToClose(timeoutsEditingId !== null, () => setTimeoutsEditingId(null));
+  const [timeoutsEditingId, setTimeoutsEditingId] = useState<string | null>(
+    null,
+  );
+  const [timeoutsBuffer, setTimeoutsBuffer] = useState<
+    Record<keyof TimeoutsConfig, string>
+  >(EMPTY_TIMEOUTS_BUFFER);
+  useEscapeToClose(timeoutsEditingId !== null, () =>
+    setTimeoutsEditingId(null),
+  );
 
   const openTimeoutsEditor = (id: string): void => {
     const t = draft[id]?.timeouts ?? {};
@@ -227,7 +285,9 @@ export function ScenarioGroupConfigPanel({
       const n = Number(raw);
       if (Number.isFinite(n) && n > 0) next[f.key] = Math.round(n);
     }
-    updateRow(timeoutsEditingId, { timeouts: Object.keys(next).length > 0 ? next : undefined });
+    updateRow(timeoutsEditingId, {
+      timeouts: Object.keys(next).length > 0 ? next : undefined,
+    });
     setTimeoutsEditingId(null);
   };
 
@@ -248,7 +308,9 @@ export function ScenarioGroupConfigPanel({
       pushSuccessToast(`Конфиг набора «${group.title}» сохранён`);
       onSaved();
     } catch (err) {
-      pushErrorToast(`Не удалось сохранить конфиг: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось сохранить конфиг: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setSaving(false);
     }
@@ -256,7 +318,9 @@ export function ScenarioGroupConfigPanel({
 
   // ── Запуск по конфигу (fan-out) ─────────────────────────────────────────────
   const [fanoutRunning, setFanoutRunning] = useState(false);
-  const [fanoutResult, setFanoutResult] = useState<GroupFanoutRun[] | null>(null);
+  const [fanoutResult, setFanoutResult] = useState<GroupFanoutRun[] | null>(
+    null,
+  );
 
   const onRunFanout = async (): Promise<void> => {
     if (env === "prod") {
@@ -279,17 +343,29 @@ export function ScenarioGroupConfigPanel({
       const res = await runGroupFanout(group.name, {
         env,
         actor: "panel",
-        ...(accountId !== undefined ? { accountId, role } : {}),
-        ...(browserProfileName !== "" ? { browserProfile: browserProfileName } : {}),
+        ...(accountId !== undefined
+          ? {
+              accountId,
+              role,
+              ...(sessionName !== undefined ? { sessionName } : {}),
+            }
+          : {}),
+        ...(browserProfileName !== ""
+          ? { browserProfile: browserProfileName }
+          : {}),
       });
       setFanoutResult(res.runs);
       const first = res.runs[0];
       pushSuccessToast(
         `Набор «${group.title}»: поставлено ${res.runs.length} прогон(ов) по конфигу`,
-        first !== undefined ? () => navigate({ name: "run-detail", seq: first.seq }) : undefined,
+        first !== undefined
+          ? () => navigate({ name: "run-detail", seq: first.seq })
+          : undefined,
       );
     } catch (err) {
-      pushErrorToast(`Не удалось запустить набор по конфигу: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось запустить набор по конфигу: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setFanoutRunning(false);
     }
@@ -298,12 +374,16 @@ export function ScenarioGroupConfigPanel({
   return (
     <div className="group-config-panel">
       <p className="hint group-config-panel__lead">
-        Переопредели конфиг запуска для отдельных сценариев набора — пусто в ячейке значит «как в запуске» (общий
-        конфиг). Сценарии с одинаковым итоговым конфигом при запуске «по конфигу» пойдут ОДНИМ прогоном.
+        Переопредели конфиг запуска для отдельных сценариев набора — пусто в
+        ячейке значит «как в запуске» (общий конфиг). Сценарии с одинаковым
+        итоговым конфигом при запуске «по конфигу» пойдут ОДНИМ прогоном.
       </p>
 
       {group.scenarioIds.length === 0 ? (
-        <p className="hint">В наборе нет сценариев — добавь их через чекбоксы каталога и «Обновить набор».</p>
+        <p className="hint">
+          В наборе нет сценариев — добавь их через чекбоксы каталога и «Обновить
+          набор».
+        </p>
       ) : (
         <div className="table-wrap">
           <table className="table group-config-table">
@@ -330,13 +410,17 @@ export function ScenarioGroupConfigPanel({
                     <td>
                       <div className="group-config-scenario">
                         <strong>{titleById.get(id) ?? id}</strong>
-                        <span className="hint group-config-scenario__id">{id}</span>
+                        <span className="hint group-config-scenario__id">
+                          {id}
+                        </span>
                       </div>
                     </td>
                     <td>
                       <Select
                         value={ov.env ?? ""}
-                        onChange={(v) => updateRow(id, { env: v === "" ? undefined : v })}
+                        onChange={(v) =>
+                          updateRow(id, { env: v === "" ? undefined : v })
+                        }
                         options={envOptions}
                         ariaLabel={`Env для ${id}`}
                       />
@@ -344,7 +428,9 @@ export function ScenarioGroupConfigPanel({
                     <td>
                       <Select
                         value={ov.accountId ?? ""}
-                        onChange={(v) => updateRow(id, { accountId: v === "" ? undefined : v })}
+                        onChange={(v) =>
+                          updateRow(id, { accountId: v === "" ? undefined : v })
+                        }
                         options={accountOptions}
                         ariaLabel={`Аккаунт для ${id}`}
                       />
@@ -353,7 +439,10 @@ export function ScenarioGroupConfigPanel({
                       <Select
                         value={ov.role ?? ""}
                         onChange={(v) =>
-                          updateRow(id, { role: v === "" ? undefined : (v as "user" | "admin") })
+                          updateRow(id, {
+                            role:
+                              v === "" ? undefined : (v as "user" | "admin"),
+                          })
                         }
                         options={ROLE_OPTIONS}
                         ariaLabel={`Роль для ${id}`}
@@ -366,7 +455,12 @@ export function ScenarioGroupConfigPanel({
                         placeholder="(как в запуске)"
                         value={ov.sessionName ?? ""}
                         onChange={(e) =>
-                          updateRow(id, { sessionName: e.target.value.trim() === "" ? undefined : e.target.value })
+                          updateRow(id, {
+                            sessionName:
+                              e.target.value.trim() === ""
+                                ? undefined
+                                : e.target.value,
+                          })
                         }
                       />
                     </td>
@@ -374,7 +468,10 @@ export function ScenarioGroupConfigPanel({
                       <Select
                         value={netValue}
                         onChange={(v) =>
-                          updateRow(id, { network: v === "" ? undefined : (v as NetworkPreset) })
+                          updateRow(id, {
+                            network:
+                              v === "" ? undefined : (v as NetworkPreset),
+                          })
                         }
                         options={networkOptionsFor(netValue)}
                         ariaLabel={`Сеть для ${id}`}
@@ -409,7 +506,12 @@ export function ScenarioGroupConfigPanel({
       )}
 
       <div className="group-config-actions">
-        <button type="button" className="btn-sm" disabled={!dirty || saving} onClick={() => void onSaveOverrides()}>
+        <button
+          type="button"
+          className="btn-sm"
+          disabled={!dirty || saving}
+          onClick={() => void onSaveOverrides()}
+        >
           {saving ? "Сохраняю…" : "💾 Сохранить конфиг"}
         </button>
         <button
@@ -443,13 +545,17 @@ export function ScenarioGroupConfigPanel({
           }
           onClick={() => void onRunFanout()}
         >
-          {fanoutRunning ? "Запускаю…" : `▶ Запустить набор (по конфигу) @ ${env}`}
+          {fanoutRunning
+            ? "Запускаю…"
+            : `▶ Запустить набор (по конфигу) @ ${env}`}
         </button>
       </div>
 
       {fanoutResult !== null && (
         <div className="group-config-fanout-result">
-          <span className="hint">Поставлено {fanoutResult.length} прогон(ов):</span>
+          <span className="hint">
+            Поставлено {fanoutResult.length} прогон(ов):
+          </span>
           <div className="chip-row">
             {fanoutResult.map((r) => (
               <button
@@ -463,7 +569,11 @@ export function ScenarioGroupConfigPanel({
               </button>
             ))}
           </div>
-          <button type="button" className="link-button" onClick={() => setFanoutResult(null)}>
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => setFanoutResult(null)}
+          >
             скрыть
           </button>
         </div>
@@ -476,10 +586,18 @@ export function ScenarioGroupConfigPanel({
             if (e.target === e.currentTarget) setTimeoutsEditingId(null);
           }}
         >
-          <div className="modal group-config-timeouts-modal" role="dialog" aria-modal="true" data-augmented-ui="tl-clip br-clip border">
-            <div className="modal__title">Таймауты — {titleById.get(timeoutsEditingId) ?? timeoutsEditingId}</div>
+          <div
+            className="modal group-config-timeouts-modal"
+            role="dialog"
+            aria-modal="true"
+            data-augmented-ui="tl-clip br-clip border"
+          >
+            <div className="modal__title">
+              Таймауты — {titleById.get(timeoutsEditingId) ?? timeoutsEditingId}
+            </div>
             <p className="modal__body hint">
-              Все поля в миллисекундах, необязательны — пустое значит «как в запуске».
+              Все поля в миллисекундах, необязательны — пустое значит «как в
+              запуске».
             </p>
             <div className="group-config-timeouts-grid">
               {TIMEOUT_FIELDS.map((f) => (
@@ -494,16 +612,29 @@ export function ScenarioGroupConfigPanel({
                     step={100}
                     placeholder="—"
                     value={timeoutsBuffer[f.key]}
-                    onChange={(e) => setTimeoutsBuffer((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                    onChange={(e) =>
+                      setTimeoutsBuffer((prev) => ({
+                        ...prev,
+                        [f.key]: e.target.value,
+                      }))
+                    }
                   />
                 </label>
               ))}
             </div>
             <div className="modal__actions">
-              <button type="button" className="modal__btn-ghost" onClick={() => setTimeoutsBuffer(EMPTY_TIMEOUTS_BUFFER)}>
+              <button
+                type="button"
+                className="modal__btn-ghost"
+                onClick={() => setTimeoutsBuffer(EMPTY_TIMEOUTS_BUFFER)}
+              >
                 Очистить все
               </button>
-              <button type="button" className="modal__btn-ghost" onClick={() => setTimeoutsEditingId(null)}>
+              <button
+                type="button"
+                className="modal__btn-ghost"
+                onClick={() => setTimeoutsEditingId(null)}
+              >
                 Отмена
               </button>
               <button type="button" onClick={applyTimeoutsEditor}>

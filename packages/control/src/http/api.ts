@@ -1,5 +1,5 @@
 import { Router, json } from "express";
-import { readFile } from "node:fs/promises";
+import { access, constants as fsConstants, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { ObjectId } from "mongodb";
 import type { Store } from "../store/mongo.js";
@@ -27,6 +27,7 @@ import {
 import {
   activeProjectListFilter,
   activeProjectStamp,
+  getActiveProjectDoc,
   isDuplicateKeyError,
 } from "../store/projects.js";
 import { resolveLogSource } from "../observability/resolveLogSource.js";
@@ -38,7 +39,11 @@ import { COMPLETED_STATUSES, findPrevRun } from "../analytics/prevRun.js";
 import type { LiveHub } from "../live/hub.js";
 import { parseLiveFrame, parseLiveInput } from "../live/hub.js";
 import { log } from "../log.js";
-import { CustomScenarioInputSchema, StepsSchema } from "@qa/catalog";
+import {
+  CustomScenarioInputSchema,
+  StepsSchema,
+  listTestPacks,
+} from "@qa/catalog";
 import type { LlmClient } from "../llm/client.js";
 import { LlmError } from "../llm/client.js";
 import { DraftError, draftScenario, editScenario } from "../llm/draft.js";
@@ -82,7 +87,9 @@ function llmForFeature(
   llm: LlmClient | undefined,
   feature: "draft" | "agent" | "diagnose",
 ): LlmClient | undefined {
-  return (llm as FeatureAwareLlmClient | undefined)?.forFeature?.(feature) ?? llm;
+  return (
+    (llm as FeatureAwareLlmClient | undefined)?.forFeature?.(feature) ?? llm
+  );
 }
 
 /** Пауза (для внутреннего цикла лонг-полла). */
@@ -203,8 +210,160 @@ export function apiRouter(deps: {
   fetchImpl?: typeof fetch;
 }): Router {
   const r = Router();
+  const scopedRun = async (seq: number): Promise<RunDoc | null> => {
+    const scope = await activeProjectListFilter(deps.store);
+    return deps.store.runs.findOne({ seq, ...scope });
+  };
   r.use(json({ limit: "2mb" }));
-  if (deps.llmSettings) r.use(llmSettingsRouter({ settings: deps.llmSettings }));
+  if (deps.llmSettings)
+    r.use(llmSettingsRouter({ settings: deps.llmSettings }));
+
+  r.get("/ready", async (_req, res) => {
+    const checks: Record<
+      string,
+      { ok: boolean; blocking: boolean; detail: string }
+    > = {};
+    try {
+      if (!deps.store.settings) throw new Error("settings collection missing");
+      await deps.store.settings.findOne({ key: "active_project" });
+      checks.mongo = { ok: true, blocking: true, detail: "read ok" };
+    } catch (error) {
+      checks.mongo = {
+        ok: false,
+        blocking: true,
+        detail: error instanceof Error ? error.message : String(error),
+      };
+    }
+    try {
+      const setting = await deps.store.settings.findOne({ _id: "active" });
+      const project =
+        setting?.projectId && ObjectId.isValid(setting.projectId)
+          ? await deps.store.projects.findOne({
+              _id: new ObjectId(setting.projectId),
+            })
+          : await deps.store.projects.findOne({ isDefault: true });
+      if (!project) throw new Error("active/default project is missing");
+      const target = project.targets.find(
+        (candidate) => candidate.id === project.activeTargetId,
+      );
+      let valid = false;
+      if (target) {
+        const url = new URL(target.webUrl);
+        valid = url.protocol === "http:" || url.protocol === "https:";
+      }
+      checks.projectTarget = {
+        ok: valid,
+        blocking: true,
+        detail: valid
+          ? `${target?.env}: ${target?.webUrl}`
+          : "active target with http(s) webUrl is required",
+      };
+    } catch (error) {
+      checks.projectTarget = {
+        ok: false,
+        blocking: true,
+        detail: error instanceof Error ? error.message : String(error),
+      };
+    }
+    try {
+      const { chromium } = await import("playwright");
+      await access(chromium.executablePath(), fsConstants.X_OK);
+      checks.browser = {
+        ok: true,
+        blocking: true,
+        detail: "chromium executable available",
+      };
+    } catch (error) {
+      checks.browser = {
+        ok: false,
+        blocking: true,
+        detail: error instanceof Error ? error.message : String(error),
+      };
+    }
+    try {
+      if (!deps.llm || !deps.llmSettings)
+        throw new Error("LLM routing is not configured");
+      const [connections, policies] = await Promise.all([
+        deps.llmSettings.listConnections(),
+        deps.llmSettings.listPolicies(),
+      ]);
+      const enabled = new Set(
+        connections
+          .filter((connection) => connection.enabled)
+          .map((connection) => connection.id),
+      );
+      const missing = (["draft", "agent", "diagnose"] as const).filter(
+        (feature) =>
+          !policies.some(
+            (policy) =>
+              policy.tier === "standard" &&
+              (policy.feature === feature || policy.feature === "default") &&
+              policy.routes.some(
+                (route) =>
+                  enabled.has(route.connectionId) &&
+                  route.modelId.trim() !== "",
+              ),
+          ),
+      );
+      if (missing.length > 0)
+        throw new Error(`missing effective routes: ${missing.join(", ")}`);
+      checks.llm = {
+        ok: true,
+        blocking: true,
+        detail:
+          "draft/agent/diagnose routes and decryptable keys are configured; provider is not probed",
+      };
+    } catch (error) {
+      checks.llm = {
+        ok: false,
+        blocking: true,
+        detail: error instanceof Error ? error.message : String(error),
+      };
+    }
+    const vault =
+      typeof deps.vault.readiness === "function"
+        ? deps.vault.readiness()
+        : { encrypted: false, mode: "plaintext-local" as const };
+    checks.vault = {
+      ok: vault.encrypted,
+      blocking: false,
+      detail: vault.mode,
+    };
+    const ok = Object.values(checks).every(
+      (check) => !check.blocking || check.ok,
+    );
+    res
+      .status(ok ? 200 : 503)
+      .set("cache-control", "no-store")
+      .json({
+        ok,
+        kind: "structural",
+        liveProviderProbe: false,
+        checks,
+      });
+  });
+
+  r.get("/test-packs", async (_req, res) => {
+    const project =
+      deps.store.projects && deps.store.settings
+        ? await getActiveProjectDoc(deps.store)
+        : null;
+    const activeRefs = project?.packRefs ?? [
+      { id: "generic-web", version: "1" },
+    ];
+    res.json({
+      activeProjectId: project?._id ? String(project._id) : null,
+      activeRefs,
+      packs: listTestPacks().map((pack) => ({
+        ...pack,
+        active: activeRefs.some(
+          (ref) =>
+            ref.id === pack.id &&
+            (!ref.version || ref.version === pack.version),
+        ),
+      })),
+    });
+  });
 
   // ── Каталог ────────────────────────────────────────────────────────────────
   r.get("/catalog", async (_req, res) => {
@@ -214,7 +373,8 @@ export function apiRouter(deps: {
       ) as {
         scenarios?: { id: string }[];
       };
-      const overrides = await deps.store.overrides.find().toArray();
+      const scopeFilter = await activeProjectListFilter(deps.store);
+      const overrides = await deps.store.overrides.find(scopeFilter).toArray();
       const byId = new Map(overrides.map((o) => [o.scenarioId, o]));
       const scenarios = (raw.scenarios ?? []).map((s) => ({
         ...s,
@@ -230,7 +390,6 @@ export function apiRouter(deps: {
       // видела их в общем каталоге без отдельного эндпоинта. Архивные — скрыты.
       // Скоуп по активному проекту (доки без projectId — старые данные — видны
       // под ДЕФОЛТНЫМ проектом, см. store/projects.ts).
-      const scopeFilter = await activeProjectListFilter(deps.store);
       const custom = await deps.store.customScenarios
         .find({ archived: false, ...scopeFilter })
         .toArray();
@@ -265,10 +424,18 @@ export function apiRouter(deps: {
       note?: string;
       updatedBy?: string;
     };
+    const projectStamp = await activeProjectStamp(deps.store);
     await deps.store.overrides.updateOne(
-      { scenarioId },
+      { scenarioId, ...projectStamp },
       {
-        $set: { enabled, quarantined, note, updatedBy, updatedAt: new Date() },
+        $set: {
+          enabled,
+          quarantined,
+          note,
+          updatedBy,
+          updatedAt: new Date(),
+          ...projectStamp,
+        },
       },
       { upsert: true },
     );
@@ -453,6 +620,7 @@ export function apiRouter(deps: {
       sessionName,
       browserState,
       browserProfile,
+      safetyMode,
     } = req.body as {
       suite?: string;
       env?: string;
@@ -472,6 +640,7 @@ export function apiRouter(deps: {
        * Runner.enqueue (профиль — база, явный browserState побеждает поле-в-поле).
        */
       browserProfile?: string;
+      safetyMode?: "safe" | "confirmed";
     };
     if (!env) {
       res.status(400).json({ error: "env обязателен" });
@@ -504,6 +673,9 @@ export function apiRouter(deps: {
       ...(sessionName !== undefined ? { sessionName } : {}),
       ...(browserState ? { browserState } : {}),
       ...(browserProfile ? { browserProfile } : {}),
+      ...(safetyMode === "confirmed"
+        ? { safetyMode: "confirmed" as const }
+        : {}),
       trigger: { type: "api", actor },
     });
     res.status(201).json({ seq: run.seq, status: run.status });
@@ -580,7 +752,7 @@ export function apiRouter(deps: {
     // создаёт «зомби»-запись для неактивного seq (см. begin/end в
     // live/hub.ts), но эта проверка — отдельный явный контракт на уровне
     // HTTP, а не расчёт на внутреннее поведение хаба.
-    const run = await deps.store.runs.findOne({ seq });
+    const run = await scopedRun(seq);
     if (!run || run.status !== "running") {
       res.write(
         `event: end\ndata: ${JSON.stringify({
@@ -684,7 +856,7 @@ export function apiRouter(deps: {
   });
 
   r.get("/runs/:seq", async (req, res) => {
-    const run = await deps.store.runs.findOne({ seq: Number(req.params.seq) });
+    const run = await scopedRun(Number(req.params.seq));
     if (!run) {
       res.status(404).json({ error: "run not found" });
       return;
@@ -692,8 +864,9 @@ export function apiRouter(deps: {
     // Аннотация known issues: только на failed-результатах, статус прогона
     // не меняем — это чисто информационная пометка для панели/бота.
     if (run.perTest && run.perTest.length > 0) {
+      const issueScope = await activeProjectListFilter(deps.store);
       const active = await deps.store.knownIssues
-        .find({ active: true })
+        .find({ active: true, ...issueScope })
         .toArray();
       if (active.length > 0) {
         const byTestId = new Map<string, KnownIssueDoc>();
@@ -791,7 +964,13 @@ export function apiRouter(deps: {
   });
 
   r.post("/runs/:seq/stop", async (req, res) => {
-    const ok = await deps.runner.stop(Number(req.params.seq));
+    const seq = Number(req.params.seq);
+    const run = await scopedRun(seq);
+    if (!run) {
+      res.status(404).json({ error: "run not found" });
+      return;
+    }
+    const ok = await deps.runner.stop(seq);
     res.json({ stopped: ok });
   });
 
@@ -802,7 +981,7 @@ export function apiRouter(deps: {
       res.status(400).json({ error: "невалидный seq" });
       return;
     }
-    const run = await deps.store.runs.findOne({ seq });
+    const run = await scopedRun(seq);
     if (!run) {
       res.status(404).json({ error: "run not found" });
       return;
@@ -817,6 +996,7 @@ export function apiRouter(deps: {
         suite: run.suite,
         env: run.env,
         golden: true,
+        ...(run.projectId ? { projectId: run.projectId } : {}),
       });
       if (!baseline) {
         res
@@ -825,7 +1005,7 @@ export function apiRouter(deps: {
         return;
       }
     } else if (/^\d+$/.test(against)) {
-      baseline = await deps.store.runs.findOne({ seq: Number(against) });
+      baseline = await scopedRun(Number(against));
       if (!baseline) {
         res.status(404).json({ error: `прогон against=${against} не найден` });
         return;
@@ -864,7 +1044,7 @@ export function apiRouter(deps: {
       res.status(400).json({ error: "golden (boolean) обязателен" });
       return;
     }
-    const run = await deps.store.runs.findOne({ seq });
+    const run = await scopedRun(seq);
     if (!run) {
       res.status(404).json({ error: "run not found" });
       return;
@@ -873,7 +1053,12 @@ export function apiRouter(deps: {
       // Сначала снимаем флаг со всех прогонов той же suite+env, затем ставим
       // на целевой: на suite+env должен остаться ровно один golden=true.
       await deps.store.runs.updateMany(
-        { suite: run.suite, env: run.env, golden: true },
+        {
+          suite: run.suite,
+          env: run.env,
+          golden: true,
+          ...(run.projectId ? { projectId: run.projectId } : {}),
+        },
         { $set: { golden: false } },
       );
       await deps.store.runs.updateOne(
@@ -896,6 +1081,11 @@ export function apiRouter(deps: {
       res.status(400).json({ error: "невалидный seq" });
       return;
     }
+    const run = await scopedRun(seq);
+    if (!run) {
+      res.status(404).json({ error: "run not found" });
+      return;
+    }
     const diagnoses = await deps.store.aiDiagnoses
       .find({ runSeq: seq })
       .sort({ createdAt: -1 })
@@ -908,7 +1098,11 @@ export function apiRouter(deps: {
     // Необязательные фильтры: ?env= и ?suite= (иначе — последние 50 глобально).
     const env = req.query.env ? String(req.query.env) : undefined;
     const suite = req.query.suite ? String(req.query.suite) : undefined;
-    const match: Record<string, unknown> = { perTest: { $exists: true } };
+    const scope = await activeProjectListFilter(deps.store);
+    const match: Record<string, unknown> = {
+      perTest: { $exists: true },
+      ...scope,
+    };
     if (env) match.env = env;
     if (suite) match.suite = suite;
     const agg = await deps.store.runs
@@ -950,6 +1144,7 @@ export function apiRouter(deps: {
     const env = req.query.env ? String(req.query.env) : undefined;
     const filter: Record<string, unknown> = {
       status: { $in: COMPLETED_STATUSES },
+      ...(await activeProjectListFilter(deps.store)),
     };
     if (env) filter.env = env;
 
@@ -976,7 +1171,10 @@ export function apiRouter(deps: {
 
   // ── Known issues (аннотация известных проблем) ──────────────────────────────
   r.get("/known-issues", async (req, res) => {
-    const filter = req.query.active === "true" ? { active: true } : {};
+    const filter = {
+      ...(req.query.active === "true" ? { active: true } : {}),
+      ...(await activeProjectListFilter(deps.store)),
+    };
     const issues = await deps.store.knownIssues
       .find(filter)
       .sort({ createdAt: -1 })
@@ -1000,6 +1198,7 @@ export function apiRouter(deps: {
       createdAt: new Date(),
       active: true,
       ...(link ? { link } : {}),
+      ...(await activeProjectStamp(deps.store)),
     };
     const result = await deps.store.knownIssues.insertOne(doc);
     doc._id = result.insertedId;
@@ -1012,7 +1211,10 @@ export function apiRouter(deps: {
       return;
     }
     const result = await deps.store.knownIssues.updateOne(
-      { _id: new ObjectId(req.params.id) },
+      {
+        _id: new ObjectId(req.params.id),
+        ...(await activeProjectListFilter(deps.store)),
+      },
       { $set: { active: false } },
     );
     res
@@ -1312,11 +1514,18 @@ export function apiRouter(deps: {
   });
 
   // ── LLM-ассистент (черновик сценария, диагноз падений) ──────────────────────
-  r.get("/ai/step-templates", (_req, res) => {
+  r.get("/ai/step-templates", async (_req, res) => {
     // Белый список шаблонов шагов (для UI-конструктора). Доступен без LLM.
     // Каталог @qa/catalog + доп. шаблоны control-plane (eval_js, задача #40) —
     // см. llm/stepVocabulary.ts allStepTemplates().
-    res.json({ templates: allStepTemplates() });
+    const project =
+      (deps.store as unknown as { projects?: unknown }).projects !== undefined
+        ? await getActiveProjectDoc(deps.store)
+        : undefined;
+    res.json({
+      templates: allStepTemplates(project?.packRefs),
+      packRefs: project?.packRefs ?? [{ id: "generic-web", version: "1" }],
+    });
   });
 
   r.post("/ai/draft", async (req, res) => {
@@ -1325,6 +1534,11 @@ export function apiRouter(deps: {
       res.status(503).json({ error: "LLM не сконфигурирован" });
       return;
     }
+    const draftProject =
+      deps.store.projects && deps.store.settings
+        ? await getActiveProjectDoc(deps.store)
+        : undefined;
+    const draftPackRefs = draftProject?.packRefs;
     const { description, currentSteps, instruction, pro } = req.body as {
       description?: string;
       /** Текущие шаги сценария — при наличии вместе с instruction включают режим правки. */
@@ -1358,7 +1572,7 @@ export function apiRouter(deps: {
           draftLlm,
           parsedSteps.data,
           instruction.trim(),
-          { pro: pro === true },
+          { pro: pro === true, packRefs: draftPackRefs },
         );
         res.json(result);
       } catch (err) {
@@ -1379,6 +1593,7 @@ export function apiRouter(deps: {
     try {
       const result = await draftScenario(draftLlm, description.trim(), {
         pro: pro === true,
+        packRefs: draftPackRefs,
       });
       res.json(result);
     } catch (err) {
@@ -1436,14 +1651,14 @@ export function apiRouter(deps: {
     const force = req.query.force === "1" || req.query.force === "true";
     // Кэш по (runSeq, testId): повторный запрос — без обращения к LLM, кроме
     // ?force (принудительный пересчёт — перезаписывает кэш).
+    const run = await scopedRun(runSeq);
+    if (!run) {
+      res.status(404).json({ error: "run not found" });
+      return;
+    }
     const cached = await deps.store.aiDiagnoses.findOne({ runSeq, testId });
     if (cached && !force) {
       res.json({ ...diagnosisDocToResponse(cached), cached: true });
-      return;
-    }
-    const run = await deps.store.runs.findOne({ seq: runSeq });
-    if (!run) {
-      res.status(404).json({ error: "run not found" });
       return;
     }
     const target = (run.perTest ?? []).find((t) => testKey(t) === testId);
@@ -1453,7 +1668,9 @@ export function apiRouter(deps: {
     }
     try {
       const ctx = await buildDiagnoseContext(deps.store, run, target);
-      const result = await diagnoseTest(diagnoseLlm, ctx, { pro: pro === true });
+      const result = await diagnoseTest(diagnoseLlm, ctx, {
+        pro: pro === true,
+      });
       const doc: AiDiagnosisDoc = {
         runSeq,
         testId,

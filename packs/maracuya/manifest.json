@@ -1,0 +1,38 @@
+{
+  "id": "maracuya",
+  "version": "2026-07-29-full-v8",
+  "title": "Maracuya acceptance pack",
+  "source": {
+    "path": "/mnt/ssd1tb/___PROGRAMS/1_RABOTA/2026/may_2026/e2e-qa/e2e",
+    "suiteVersion": "2026-07-29-full-v8",
+    "sourceOnlyChecksum": "52e172ac6f77bfd8e81c7b1494f29681eaeafc7b3d92b481ccc1e4d4746888c5",
+    "importedAt": "2026-07-29",
+    "excluded": [
+      ".env",
+      ".env.example",
+      ".auth",
+      "node_modules",
+      "playwright-report",
+      "test-results",
+      "reports",
+      "artifacts"
+    ]
+  },
+  "expected": {
+    "acceptanceTests": 198,
+    "playwrightProjects": 9,
+    "nonAcceptance": 13
+  },
+  "credentialSlots": [
+    "user",
+    "admin",
+    "tier.free",
+    "tier.air",
+    "tier.plus",
+    "tier.pro",
+    "telegram",
+    "social"
+  ],
+  "defaultCodeProvider": "hitl",
+  "optionalCodeProviders": ["env", "mongo", "grafana"]
+}

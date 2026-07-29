@@ -110,6 +110,35 @@ export interface RunBrowserState {
   device?: string;
 }
 
+/** Immutable target data captured when a run/agent session is created. */
+export interface ExecutionTargetSnapshot {
+  id: string;
+  name: string;
+  env: string;
+  webUrl: string;
+  apiUrl?: string;
+  adminUrl?: string;
+  endpoints?: Record<string, string>;
+  sessionCookieName?: string;
+  sessionCookieDomain?: string;
+}
+
+/**
+ * Complete immutable execution identity. Runtime code must use this snapshot,
+ * never the project that happens to be active later.
+ */
+export interface ExecutionContext {
+  projectId: string;
+  targetId: string;
+  target: ExecutionTargetSnapshot;
+  packRefs: Array<{ id: string; version: string }>;
+  accountId?: string;
+  accountRole?: VaultRole;
+  sessionName?: string;
+  browserProfile?: string;
+  safetyMode: "safe" | "confirmed";
+}
+
 /** Документ прогона в qa_db.runs. */
 export interface RunDoc {
   _id?: ObjectId;
@@ -124,6 +153,8 @@ export interface RunDoc {
    * как принадлежащие ДЕФОЛТНОМУ проекту (см. belongsToActiveProject).
    */
   projectId?: string;
+  /** Immutable project/target/account snapshot used by every execution path. */
+  executionContext?: ExecutionContext;
   /**
    * Явный список id сценариев каталога (запуск «выбранных сценариев»).
    * Если задан и непуст — раннер игнорирует suite и резолвит стадии по нему.
@@ -326,6 +357,7 @@ export interface RunEventLogDoc {
 /** Правка каталога поверх кода (qa_db.catalog_overrides). */
 export interface CatalogOverrideDoc {
   _id?: ObjectId;
+  projectId?: string;
   scenarioId: string;
   enabled?: boolean;
   quarantined?: boolean;
@@ -495,6 +527,7 @@ export interface AccountGroupDoc {
  */
 export interface KnownIssueDoc {
   _id?: ObjectId;
+  projectId?: string;
   /** testId теста (scenarioId либо `title::project` — см. analytics/key.ts). */
   testId: string;
   reason: string;
@@ -648,6 +681,8 @@ export interface LlmPolicyDoc {
  */
 export interface ScheduleDoc {
   _id?: ObjectId;
+  /** Owning project; legacy documents without it belong to the default project. */
+  projectId?: string;
   name: string;
   /** Cron-выражение периодичности (напр. `"0 6 * * *"`). */
   cron: string;
@@ -655,7 +690,11 @@ export interface ScheduleDoc {
   env: string;
   scenarios?: string[];
   accountId?: string;
+  accountRole?: VaultRole;
+  sessionName?: string;
+  browserProfile?: string;
   browserState?: RunBrowserState;
+  executionContext?: ExecutionContext;
   enabled: boolean;
   /** URL для постинга результата прогона (опционально). */
   webhookUrl?: string;
@@ -860,6 +899,7 @@ export interface AiAgentSessionDoc {
   accountId?: string;
   accountRole?: VaultRole;
   sessionName?: string;
+  executionContext?: ExecutionContext;
   createdAt: Date;
   updatedAt: Date;
   finishedAt?: Date;
@@ -971,14 +1011,16 @@ export interface TargetProfile {
   env: string;
   /** URL веб-фронтенда стенда. */
   webUrl: string;
-  /** Базовый URL API-шлюза с префиксом /api/v1. */
-  apiUrl: string;
+  /** Базовый URL API-шлюза; для обычного web-проекта необязателен. */
+  apiUrl?: string;
   /** URL админки стенда (опционально). */
   adminUrl?: string;
   /** Имя сессионной куки (опционально; см. vault/gatewayProbe.ts). */
   sessionCookieName?: string;
   /** Домен сессионной куки (опционально). */
   sessionCookieDomain?: string;
+  /** Дополнительные именованные endpoint-ы domain pack. */
+  endpoints?: Record<string, string>;
   note?: string;
   /**
    * Конфигурация источника логов ЭТОЙ цели (задача #42). Опционально/аддитивно
@@ -1002,6 +1044,8 @@ export interface ProjectDoc {
   note?: string;
   createdAt: Date;
   targets: TargetProfile[];
+  /** Enabled compile-time packs. generic-web is implicit and always enabled. */
+  packRefs?: Array<{ id: string; version: string }>;
   /** Id активной цели проекта (см. TargetProfile.id); пусто = целей ещё нет. */
   activeTargetId?: string;
   /**

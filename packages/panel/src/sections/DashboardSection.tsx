@@ -1,13 +1,22 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
-import { ApiError, createRun, getCatalog, getRuns, parseAccountKeyForRun } from "../api";
+import {
+  ApiError,
+  createRun,
+  getCatalog,
+  getRuns,
+  parseAccountKeyForRun,
+} from "../api";
 import { getBrowserProfiles } from "../api/browserProfiles";
 import { listScenarioGroups } from "../api/scenarioGroups";
 import { getActiveProject } from "../api/projects";
 import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
 import { StackedBar } from "../components/Bars";
-import { BrowserStateControls, type BrowserState } from "../components/BrowserStateControls";
+import {
+  BrowserStateControls,
+  type BrowserState,
+} from "../components/BrowserStateControls";
 import { DashboardNow } from "../components/DashboardNow";
 import { InfoTip } from "../components/InfoTip";
 import { LiveDot } from "../components/LiveDot";
@@ -22,8 +31,22 @@ import { SuiteBreakdownBars } from "../components/SuiteBreakdownBars";
 import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { confirmDialog } from "../components/ConfirmModal";
-import { ENV_LABELS, ENV_WARNINGS, KNOWN_ENVS, KNOWN_SUITES, SUITE_PRESETS } from "../constants";
-import { isPhosphorTheme, useFetch, useSelectedAccount, useSelectedEnv, type Route, type Theme } from "../hooks";
+import {
+  ENV_LABELS,
+  ENV_WARNINGS,
+  KNOWN_ENVS,
+  KNOWN_SUITES,
+  SUITE_PRESETS,
+} from "../constants";
+import {
+  isPhosphorTheme,
+  useFetch,
+  useSelectedAccount,
+  useSelectedEnv,
+  useSelectedSession,
+  type Route,
+  type Theme,
+} from "../hooks";
 import {
   describeRunWhat,
   formatDateTime,
@@ -32,7 +55,12 @@ import {
   runDurationMs,
   suiteScenarioCount,
 } from "../format";
-import { healthFromPassRate, passRateTrendSeries, suiteBreakdown, sumRunStats } from "../runStats";
+import {
+  healthFromPassRate,
+  passRateTrendSeries,
+  suiteBreakdown,
+  sumRunStats,
+} from "../runStats";
 import { resolveTargetHost } from "../target";
 import type { ScenarioMeta } from "../types";
 import "../styles/scenario-groups.css";
@@ -44,7 +72,10 @@ const PASS_RATE_WINDOW = 10;
 const TREND_WINDOW = 12;
 
 /** Заголовки сценариев по их id (для тултипа колонки «Что» — прогон набором сценариев). */
-function scenarioTitlesTooltip(ids: string[] | undefined, scenarios: ScenarioMeta[]): string | undefined {
+function scenarioTitlesTooltip(
+  ids: string[] | undefined,
+  scenarios: ScenarioMeta[],
+): string | undefined {
   if (ids === undefined || ids.length === 0) return undefined;
   const byId = new Map(scenarios.map((s) => [s.id, s.title]));
   return ids.map((id) => byId.get(id) ?? id).join("\n");
@@ -56,16 +87,28 @@ function scenarioTitlesTooltip(ids: string[] | undefined, scenarios: ScenarioMet
  * (лента последних прогонов). Все данные — один опрос `GET /runs` (5с), кроме
  * каталога (для счётчиков сценариев/карантина).
  */
-export function DashboardSection({ navigate, theme }: { navigate: (route: Route) => void; theme: Theme }): JSX.Element {
+export function DashboardSection({
+  navigate,
+  theme,
+}: {
+  navigate: (route: Route) => void;
+  theme: Theme;
+}): JSX.Element {
   const phosphor = isPhosphorTheme(theme);
-  const runsQuery = useFetch((signal) => getRuns(50, signal), { intervalMs: 5000 });
-  const catalogQuery = useFetch((signal) => getCatalog(signal), { intervalMs: 30000 });
+  const runsQuery = useFetch((signal) => getRuns(50, signal), {
+    intervalMs: 5000,
+  });
+  const catalogQuery = useFetch((signal) => getCatalog(signal), {
+    intervalMs: 30000,
+  });
   // Активный проект скоупит «цель» прогона: адрес берём из его целей (webUrl),
   // а не из статичной карты — так «цель» в лончбаре меняется при переключении
   // проекта. Лёгкий интервал; глобальный рефреш при смене проекта уже эмитит
   // ProjectSwitcher (useFetch подписан на шину). Недоступность (404/501) не
   // страшна — resolveTargetHost сам откатится на targetHost(env).
-  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), { intervalMs: 30000 });
+  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), {
+    intervalMs: 30000,
+  });
   const activeProject = activeProjectQuery.data?.project ?? null;
   const activeTarget = activeProjectQuery.data?.target ?? null;
 
@@ -75,6 +118,7 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
   const [platforms, setPlatforms] = useState<Set<string>>(new Set());
   const [live, setLive] = useState(false);
   const [account] = useSelectedAccount();
+  const [sessionName] = useSelectedSession();
   const [browserState, setBrowserState] = useState<BrowserState>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -83,10 +127,14 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
   // необязательный, рядом со «Состоянием браузера» вручную. Не выбран (значение
   // "") ⇒ прогон идёт БЕЗ профиля, поведение как раньше. Модуль может быть ещё
   // не примонтирован бэкенд-агентом (404/501) — тогда просто прячем селект.
-  const browserProfilesFetch = useFetch((signal) => getBrowserProfiles(signal), { intervalMs: 30000 });
+  const browserProfilesFetch = useFetch(
+    (signal) => getBrowserProfiles(signal),
+    { intervalMs: 30000 },
+  );
   const browserProfilesNotReady =
     browserProfilesFetch.error instanceof ApiError &&
-    (browserProfilesFetch.error.status === 404 || browserProfilesFetch.error.status === 501);
+    (browserProfilesFetch.error.status === 404 ||
+      browserProfilesFetch.error.status === 501);
   const browserProfiles = browserProfilesFetch.data?.profiles ?? [];
   const [browserProfileName, setBrowserProfileName] = useState("");
   const browserProfileOptions: SelectOption[] = [
@@ -97,14 +145,18 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
   // ── Мои наборы: именованные списки сценариев для быстрого запуска — см.
   // packages/panel/src/api/scenarioGroups.ts. /groups может ещё не быть
   // примонтирован бэкенд-агентом — 404/501 трактуем как «модуль скоро появится».
-  const scenarioGroupsFetch = useFetch((signal) => listScenarioGroups(signal), { intervalMs: 30000 });
+  const scenarioGroupsFetch = useFetch((signal) => listScenarioGroups(signal), {
+    intervalMs: 30000,
+  });
   const scenarioGroupsNotReady =
     scenarioGroupsFetch.error instanceof ApiError &&
-    (scenarioGroupsFetch.error.status === 404 || scenarioGroupsFetch.error.status === 501);
+    (scenarioGroupsFetch.error.status === 404 ||
+      scenarioGroupsFetch.error.status === 501);
   const scenarioGroups = scenarioGroupsFetch.data?.groups ?? [];
   const [runningGroupName, setRunningGroupName] = useState<string | null>(null);
 
-  const effectiveSuite = suiteCustom.trim() !== "" ? suiteCustom.trim() : suiteSelect;
+  const effectiveSuite =
+    suiteCustom.trim() !== "" ? suiteCustom.trim() : suiteSelect;
   const envWarning = ENV_WARNINGS[env as keyof typeof ENV_WARNINGS];
   const parsedAccount = parseAccountKeyForRun(account);
   // Аккаунт сохранён в vault для другого env, чем выбран для прогона — сессия
@@ -112,7 +164,8 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
   // parseAccountKeyForRun), поэтому в этом случае реально применится сессия
   // другого аккаунта той же роли на env прогона (если она вообще есть), а не
   // выбранная здесь. Предупреждаем, чтобы не удивлялись молча.
-  const accountEnvMismatch = parsedAccount !== null && parsedAccount.env !== env;
+  const accountEnvMismatch =
+    parsedAccount !== null && parsedAccount.env !== env;
 
   const togglePlatform = (p: string): void => {
     setPlatforms((prev) => {
@@ -124,7 +177,11 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
   };
 
   /** Запустить набор сценариев («Мои наборы») одним кликом — env берётся из формы выше. */
-  const runGroup = async (group: { name: string; title: string; scenarioIds: string[] }): Promise<void> => {
+  const runGroup = async (group: {
+    name: string;
+    title: string;
+    scenarioIds: string[];
+  }): Promise<void> => {
     if (env === "prod") {
       const ok = await confirmDialog({
         title: "Запуск по БОЕВОМУ проду",
@@ -145,14 +202,23 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
         env,
         scenarios: group.scenarioIds,
         actor: "panel",
-        ...(parsedAccount !== null ? { accountId: parsedAccount.accountId, role: parsedAccount.role } : {}),
+        ...(parsedAccount !== null
+          ? {
+              accountId: parsedAccount.accountId,
+              role: parsedAccount.role,
+              ...(sessionName !== "" ? { sessionName } : {}),
+            }
+          : {}),
       });
-      pushSuccessToast(`Прогон #${res.seq} (набор «${group.title}») поставлен в очередь — открыть →`, () =>
-        navigate({ name: "run-detail", seq: res.seq }),
+      pushSuccessToast(
+        `Прогон #${res.seq} (набор «${group.title}») поставлен в очередь — открыть →`,
+        () => navigate({ name: "run-detail", seq: res.seq }),
       );
       runsQuery.refresh();
     } catch (err) {
-      pushErrorToast(`Не удалось запустить набор «${group.title}»: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось запустить набор «${group.title}»: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setRunningGroupName(null);
     }
@@ -185,17 +251,25 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
       const res = await createRun({
         suite: effectiveSuite,
         env,
-        platforms: platforms.size > 0 ? Array.from(platforms).join(",") : undefined,
+        platforms:
+          platforms.size > 0 ? Array.from(platforms).join(",") : undefined,
         actor: "panel",
         live: live ? true : undefined,
         ...(parsedAccount !== null
-          ? { accountId: parsedAccount.accountId, role: parsedAccount.role }
+          ? {
+              accountId: parsedAccount.accountId,
+              role: parsedAccount.role,
+              ...(sessionName !== "" ? { sessionName } : {}),
+            }
           : {}),
         ...(hasBrowserState ? { browserState } : {}),
-        ...(browserProfileName !== "" ? { browserProfile: browserProfileName } : {}),
+        ...(browserProfileName !== ""
+          ? { browserProfile: browserProfileName }
+          : {}),
       });
-      pushSuccessToast(`Прогон #${res.seq} поставлен в очередь — открыть →`, () =>
-        navigate({ name: "run-detail", seq: res.seq }),
+      pushSuccessToast(
+        `Прогон #${res.seq} поставлен в очередь — открыть →`,
+        () => navigate({ name: "run-detail", seq: res.seq }),
       );
       runsQuery.refresh();
     } catch (err) {
@@ -212,13 +286,24 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
   // Завершённые прогоны (со stats) — единая база для всех графиков сводки:
   // кольца pass-rate, тренда и разбивки по наборам (см. runStats.ts — считаем
   // ОДИНАКОВО везде в панели, чтобы цифры на Дашборде не расходились с Аналитикой).
-  const finishedRuns = useMemo(() => runs.filter((r) => r.stats !== undefined), [runs]);
-  const last10Runs = useMemo(() => finishedRuns.slice(0, PASS_RATE_WINDOW), [finishedRuns]);
+  const finishedRuns = useMemo(
+    () => runs.filter((r) => r.stats !== undefined),
+    [runs],
+  );
+  const last10Runs = useMemo(
+    () => finishedRuns.slice(0, PASS_RATE_WINDOW),
+    [finishedRuns],
+  );
   const last10 = useMemo(() => sumRunStats(last10Runs), [last10Runs]);
-  const trendPoints = useMemo(() => passRateTrendSeries(runs, TREND_WINDOW), [runs]);
+  const trendPoints = useMemo(
+    () => passRateTrendSeries(runs, TREND_WINDOW),
+    [runs],
+  );
   const suiteRows = useMemo(() => suiteBreakdown(runs), [runs]);
   const scenarios = catalogQuery.data?.scenarios ?? [];
-  const quarantinedCount = scenarios.filter((s) => s.override?.quarantined === true).length;
+  const quarantinedCount = scenarios.filter(
+    (s) => s.override?.quarantined === true,
+  ).length;
 
   const showSkeleton = runsQuery.loading && runsQuery.data === null;
 
@@ -230,22 +315,46 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
         <div className="stat-cards">
           <StatCard
             label="Последний прогон"
-            value={lastRun !== undefined ? <StatusBadge status={lastRun.status} /> : "—"}
-            hint={lastRun !== undefined ? `#${lastRun.seq} · ${formatDateTime(lastRun.createdAt)}` : "прогонов ещё не было"}
+            value={
+              lastRun !== undefined ? (
+                <StatusBadge status={lastRun.status} />
+              ) : (
+                "—"
+              )
+            }
+            hint={
+              lastRun !== undefined
+                ? `#${lastRun.seq} · ${formatDateTime(lastRun.createdAt)}`
+                : "прогонов ещё не было"
+            }
           />
           <StatCard
             label="Pass-rate (10 прогонов)"
-            value={last10.total > 0 ? `${Math.round((last10.passed / last10.total) * 100)}%` : "—"}
-            hint={last10.total > 0 ? `${last10.passed}/${last10.total} тестов` : "недостаточно данных"}
-            tone={healthFromPassRate(
-              last10.total > 0 ? Math.round((last10.passed / last10.total) * 100) : 0,
-              last10.total,
-            ).tone}
+            value={
+              last10.total > 0
+                ? `${Math.round((last10.passed / last10.total) * 100)}%`
+                : "—"
+            }
+            hint={
+              last10.total > 0
+                ? `${last10.passed}/${last10.total} тестов`
+                : "недостаточно данных"
+            }
+            tone={
+              healthFromPassRate(
+                last10.total > 0
+                  ? Math.round((last10.passed / last10.total) * 100)
+                  : 0,
+                last10.total,
+              ).tone
+            }
           />
           <StatCard
             label="Сценариев в каталоге"
             value={catalogQuery.data !== null ? scenarios.length : "—"}
-            hint={catalogQuery.error !== null ? "каталог недоступен" : undefined}
+            hint={
+              catalogQuery.error !== null ? "каталог недоступен" : undefined
+            }
           />
           <StatCard
             label="В карантине"
@@ -256,10 +365,17 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
       )}
 
       {!showSkeleton && (
-        <section className="panel-block dash-charts" data-augmented-ui="tl-clip br-clip border">
+        <section
+          className="panel-block dash-charts"
+          data-augmented-ui="tl-clip br-clip border"
+        >
           <div className="panel-block__header">
             <h2>Сводка</h2>
-            <LiveDot updatedAt={runsQuery.updatedAt} intervalMs={5000} stalled={runsQuery.error !== null} />
+            <LiveDot
+              updatedAt={runsQuery.updatedAt}
+              intervalMs={5000}
+              stalled={runsQuery.error !== null}
+            />
           </div>
           <div className="dash-summary-grid">
             <div className="dash-summary-cell">
@@ -269,7 +385,9 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
               <PassRateDonut counts={last10} />
             </div>
             <div className="dash-summary-cell">
-              <div className="dash-summary-cell__title">Тренд pass-rate · {trendPoints.length} прогонов</div>
+              <div className="dash-summary-cell__title">
+                Тренд pass-rate · {trendPoints.length} прогонов
+              </div>
               <PassRateTrend points={trendPoints} />
             </div>
             <div className="dash-summary-cell dash-summary-cell--suites">
@@ -280,7 +398,10 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
         </section>
       )}
 
-      <section className="panel-block mission-console" data-augmented-ui="tl-clip br-clip border">
+      <section
+        className="panel-block mission-console"
+        data-augmented-ui="tl-clip br-clip border"
+      >
         <div className="panel-block__header">
           <h2>Запуск прогона</h2>
           <div className="panel-block__header-actions">
@@ -300,16 +421,18 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
           <summary>Как это работает?</summary>
           <ol>
             <li>
-              Выбери <strong>набор</strong> — какую группу проверок гонять (для ежедневной приёмки — «Ежедневный
-              чек-лист»).
+              Выбери <strong>набор</strong> — какую группу проверок гонять (для
+              ежедневной приёмки — «Ежедневный чек-лист»).
             </li>
             <li>
-              Проверь <strong>окружение</strong>: dev — тестовый стенд, там можно всё; prod — боевой стенд, работает в
-              полном режиме (как dev), запуск подтверждается вручную.
+              Проверь <strong>окружение</strong>: dev — тестовый стенд, там
+              можно всё; prod — боевой стенд, работает в полном режиме (как
+              dev), запуск подтверждается вручную.
             </li>
             <li>
-              Жми <strong>Запустить</strong> — прогон появится в блоке «Сейчас», ход виден вживую, а по завершении —
-              в «Журнале»; по клику — деталка с каждым тестом и отчётом.
+              Жми <strong>Запустить</strong> — прогон появится в блоке «Сейчас»,
+              ход виден вживую, а по завершении — в «Журнале»; по клику —
+              деталка с каждым тестом и отчётом.
             </li>
           </ol>
         </details>
@@ -321,10 +444,14 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
             </span>
             <div className="mission-cards" data-tour="suites">
               {SUITE_PRESETS.map((s) => {
-                const active = suiteCustom.trim() === "" && suiteSelect === s.id;
+                const active =
+                  suiteCustom.trim() === "" && suiteSelect === s.id;
                 // Честный подсчёт: как этот набор резолвит раннер (проект по префиксу
                 // sourceFile / suite по членству / union для all). null → счётчик прячем.
-                const count = catalogQuery.data !== null ? suiteScenarioCount(s.id, scenarios) : null;
+                const count =
+                  catalogQuery.data !== null
+                    ? suiteScenarioCount(s.id, scenarios)
+                    : null;
                 return (
                   <motion.button
                     type="button"
@@ -341,7 +468,11 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
                     <span className="mission-card__name">{s.id}</span>
                     <span className="mission-card__title">{s.title}</span>
                     <span className="mission-card__count">
-                      {count === null ? "" : count > 0 ? `${count} сцен.` : "0 сцен."}
+                      {count === null
+                        ? ""
+                        : count > 0
+                          ? `${count} сцен.`
+                          : "0 сцен."}
                     </span>
                   </motion.button>
                 );
@@ -368,7 +499,9 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
                     <span className="mission-card__group-tag">🧩 набор</span>
                     <span className="mission-card__title">{g.title}</span>
                     <span className="mission-card__count">
-                      {runningGroupName === g.name ? "запускаю…" : `${g.scenarioIds.length} сцен.`}
+                      {runningGroupName === g.name
+                        ? "запускаю…"
+                        : `${g.scenarioIds.length} сцен.`}
                     </span>
                   </button>
                 ))}
@@ -397,10 +530,15 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
               <Select
                 value={env}
                 onChange={setEnv}
-                options={KNOWN_ENVS.map((s) => ({ value: s, label: ENV_LABELS[s] ?? s }))}
+                options={KNOWN_ENVS.map((s) => ({
+                  value: s,
+                  label: ENV_LABELS[s] ?? s,
+                }))}
                 ariaLabel="Окружение"
               />
-              {envWarning !== undefined && <span className="env-selector__warning">{envWarning}</span>}
+              {envWarning !== undefined && (
+                <span className="env-selector__warning">{envWarning}</span>
+              )}
             </label>
             <label>
               <span className="field-label-row">
@@ -417,8 +555,10 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
               <AccountPicker ariaLabel="Аккаунт запуска" />
               {accountEnvMismatch && (
                 <span className="env-selector__warning">
-                  аккаунт сохранён для env «{parsedAccount!.env}», а прогон — на «{env}»: применится сессия для
-                  роли {parsedAccount!.role} на env «{env}» (если она есть в vault), не обязательно этого аккаунта
+                  аккаунт сохранён для env «{parsedAccount!.env}», а прогон — на
+                  «{env}»: применится сессия для роли {parsedAccount!.role} на
+                  env «{env}» (если она есть в vault), не обязательно этого
+                  аккаунта
                 </span>
               )}
             </label>
@@ -427,7 +567,11 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
                 Режим
                 <InfoTip text="Покажет экран браузера в реальном времени во время теста. Работает для Chromium." />
               </span>
-              <Switch checked={live} onChange={setLive} label="👁 Смотреть вживую" />
+              <Switch
+                checked={live}
+                onChange={setLive}
+                label="👁 Смотреть вживую"
+              />
             </div>
             {!browserProfilesNotReady && (
               <label>
@@ -445,10 +589,18 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
             )}
           </div>
 
-          <BrowserStateControls value={browserState} onChange={setBrowserState} />
+          <BrowserStateControls
+            value={browserState}
+            onChange={setBrowserState}
+          />
 
           <div className="mission-form__launch" data-tour="launch">
-            <button type="submit" className="launch-btn" data-augmented-ui="br-clip border" disabled={submitting}>
+            <button
+              type="submit"
+              className="launch-btn"
+              data-augmented-ui="br-clip border"
+              disabled={submitting}
+            >
               <span className="launch-btn__text">
                 {submitting
                   ? "> Запускаю…"
@@ -456,35 +608,68 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
                     ? `> Запустить ${effectiveSuite} @ ${env}`
                     : "Запустить прогон"}
               </span>
-              {phosphor && <span className="launch-btn__cursor" aria-hidden="true" />}
+              {phosphor && (
+                <span className="launch-btn__cursor" aria-hidden="true" />
+              )}
             </button>
             <span className="mission-form__target hint">
-              набор: <strong>{effectiveSuite}</strong> · env <strong>{env}</strong> · цель{" "}
-              <strong>{resolveTargetHost(activeProject, activeTarget, env)}</strong>
+              набор: <strong>{effectiveSuite}</strong> · env{" "}
+              <strong>{env}</strong> · цель{" "}
+              <strong>
+                {resolveTargetHost(activeProject, activeTarget, env)}
+              </strong>
             </span>
           </div>
         </form>
-        {submitError !== null && <div className="banner banner--error">Не удалось запустить: {submitError}</div>}
+        {submitError !== null && (
+          <div className="banner banner--error">
+            Не удалось запустить: {submitError}
+          </div>
+        )}
       </section>
 
-      <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
+      <section
+        className="panel-block"
+        data-augmented-ui="tl-clip br-clip border"
+      >
         <div className="panel-block__header">
           <h2>Сейчас</h2>
-          <LiveDot updatedAt={runsQuery.updatedAt} intervalMs={5000} stalled={runsQuery.error !== null} />
+          <LiveDot
+            updatedAt={runsQuery.updatedAt}
+            intervalMs={5000}
+            stalled={runsQuery.error !== null}
+          />
         </div>
-        <p className="help-lead">Что выполняется прямо сейчас и что ждёт очереди — обновляется само.</p>
+        <p className="help-lead">
+          Что выполняется прямо сейчас и что ждёт очереди — обновляется само.
+        </p>
 
         {runsQuery.error !== null && <ApiErrorBanner error={runsQuery.error} />}
 
-        {showSkeleton ? <SkeletonRows rows={2} cols={4} /> : <DashboardNow runs={runs} navigate={navigate} />}
+        {showSkeleton ? (
+          <SkeletonRows rows={2} cols={4} />
+        ) : (
+          <DashboardNow runs={runs} navigate={navigate} />
+        )}
       </section>
 
-      <section className="panel-block" data-augmented-ui="tl-clip br-clip border" data-tour="runs">
+      <section
+        className="panel-block"
+        data-augmented-ui="tl-clip br-clip border"
+        data-tour="runs"
+      >
         <div className="panel-block__header">
           <h2>Журнал</h2>
-          <LiveDot updatedAt={runsQuery.updatedAt} intervalMs={5000} stalled={runsQuery.error !== null} />
+          <LiveDot
+            updatedAt={runsQuery.updatedAt}
+            intervalMs={5000}
+            stalled={runsQuery.error !== null}
+          />
         </div>
-        <p className="help-lead">Лента последних прогонов — что и когда происходило. Клик по строке открывает деталку.</p>
+        <p className="help-lead">
+          Лента последних прогонов — что и когда происходило. Клик по строке
+          открывает деталку.
+        </p>
 
         {runsQuery.error !== null && <ApiErrorBanner error={runsQuery.error} />}
 
@@ -494,7 +679,8 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
           <div className="empty-state">
             <div className="empty-state__title">▸ Прогонов пока нет</div>
             <div className="empty-state__hint">
-              Запусти первый прогон формой выше ↑: выбери набор (для приёмки — daily) и жми «Запустить».
+              Запусти первый прогон формой выше ↑: выбери набор (для приёмки —
+              daily) и жми «Запустить».
             </div>
           </div>
         )}
@@ -506,7 +692,9 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
               // «дырявых» данных (осиротевший/частично записанный прогон): без
               // валидного seq строка не кликабельна и не ведёт в /runs/undefined.
               const hasSeq = Number.isFinite(run.seq);
-              const activeLive = run.live === true && (run.status === "running" || run.status === "queued");
+              const activeLive =
+                run.live === true &&
+                (run.status === "running" || run.status === "queued");
               return (
                 <button
                   type="button"
@@ -522,10 +710,14 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
                       : "У прогона нет номера — деталка недоступна"
                   }
                 >
-                  <span className="dash-feed__seq">{hasSeq ? `#${run.seq}` : "—"}</span>
+                  <span className="dash-feed__seq">
+                    {hasSeq ? `#${run.seq}` : "—"}
+                  </span>
                   <span className="dash-feed__main">
                     <StatusBadge status={run.status} />
-                    <span className="dash-feed__what">{describeRunWhat(run)}</span>
+                    <span className="dash-feed__what">
+                      {describeRunWhat(run)}
+                    </span>
                     <span className="dash-feed__env">{run.env}</span>
                     {activeLive && hasSeq && (
                       <span className="live-chip" aria-hidden="true">
@@ -535,12 +727,18 @@ export function DashboardSection({ navigate, theme }: { navigate: (route: Route)
                   </span>
                   {run.stats !== undefined && (
                     <span className="dash-feed__bar">
-                      <StackedBar passed={run.stats.passed} failed={run.stats.failed} skipped={run.stats.skipped} />
+                      <StackedBar
+                        passed={run.stats.passed}
+                        failed={run.stats.failed}
+                        skipped={run.stats.skipped}
+                      />
                     </span>
                   )}
                   <span className="dash-feed__meta">
                     <span>{formatDuration(runDurationMs(run))}</span>
-                    <span title={formatDateTime(run.createdAt)}>{formatRelativeTime(run.createdAt)}</span>
+                    <span title={formatDateTime(run.createdAt)}>
+                      {formatRelativeTime(run.createdAt)}
+                    </span>
                   </span>
                 </button>
               );

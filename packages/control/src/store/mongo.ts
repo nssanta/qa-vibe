@@ -55,7 +55,14 @@ export class Store {
     this.db = this.client.db(this.dbName);
     await this.runs.createIndex({ seq: -1 });
     await this.runs.createIndex({ status: 1, createdAt: 1 });
-    await this.overrides.createIndex({ scenarioId: 1 }, { unique: true });
+    const overrideIndexes = await this.indexesOrEmpty(this.overrides);
+    if (overrideIndexes.some((idx) => idx.name === "scenarioId_1")) {
+      await this.overrides.dropIndex("scenarioId_1");
+    }
+    await this.overrides.createIndex(
+      { scenarioId: 1, projectId: 1 },
+      { unique: true },
+    );
     await this.hitlPrompts.createIndex({ status: 1, createdAt: 1 });
     // vault_accounts (задача #18, per-проектные аккаунты/сессии): раньше был
     // ГЛОБАЛЬНЫЙ уникальный индекс (env,role,email) — теперь compound
@@ -99,12 +106,16 @@ export class Store {
     );
     // Не более одного golden=true на suite+env (частичный уникальный индекс —
     // единственность гарантирована и на уровне Mongo, не только в коде POST /golden).
+    const runIndexes = await this.indexesOrEmpty(this.runs);
+    if (runIndexes.some((idx) => idx.name === "suite_1_env_1")) {
+      await this.runs.dropIndex("suite_1_env_1");
+    }
     await this.runs.createIndex(
-      { suite: 1, env: 1 },
+      { suite: 1, env: 1, projectId: 1 },
       { unique: true, partialFilterExpression: { golden: true } },
     );
-    await this.knownIssues.createIndex({ testId: 1 });
-    await this.knownIssues.createIndex({ active: 1 });
+    await this.knownIssues.createIndex({ testId: 1, projectId: 1 });
+    await this.knownIssues.createIndex({ active: 1, projectId: 1 });
     await this.customScenarios.createIndex({ id: 1 }, { unique: true });
     await this.customScenarios.createIndex({ archived: 1 });
     await this.aiDiagnoses.createIndex(
@@ -123,7 +134,7 @@ export class Store {
       { scope: 1, projectId: 1, feature: 1, tier: 1 },
       { unique: true },
     );
-    await this.schedules.createIndex({ enabled: 1 });
+    await this.schedules.createIndex({ enabled: 1, projectId: 1 });
     await this.webhooks.createIndex({ enabled: 1 });
     await this.visualBaselines.createIndex(
       { name: 1, env: 1 },

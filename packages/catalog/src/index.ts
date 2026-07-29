@@ -35,6 +35,15 @@ export {
   STEP_TEMPLATES,
   describeStep,
 } from "./steps.js";
+export {
+  GENERIC_WEB_PACK,
+  MARACUYA_PACK,
+  listTestPacks,
+  resolveTestPacks,
+  stepTemplatesForPacks,
+  stepsSchemaForPacks,
+} from "./packs.js";
+export type { TestPackManifest } from "./packs.js";
 export type {
   Step,
   StepType,

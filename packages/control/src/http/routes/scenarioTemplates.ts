@@ -1,9 +1,12 @@
 import { Router } from "express";
 import type { Store } from "../../store/mongo.js";
 import type { CustomScenarioDoc } from "../../store/types.js";
-import { SCENARIO_TEMPLATES } from "@qa/catalog";
+import { SCENARIO_TEMPLATES, stepsSchemaForPacks } from "@qa/catalog";
 import { uniqueCustomId } from "../api.js";
-import { activeProjectStamp } from "../../store/projects.js";
+import {
+  activeProjectStamp,
+  getActiveProjectDoc,
+} from "../../store/projects.js";
 
 /**
  * Галерея готовых заготовок сценариев («много заготовок» — @qa/catalog).
@@ -19,13 +22,22 @@ import { activeProjectStamp } from "../../store/projects.js";
 export function scenarioTemplatesRouter(deps: { store: Store }): Router {
   const r = Router();
 
-  r.get("/scenario-templates", (_req, res) => {
-    res.json({ templates: SCENARIO_TEMPLATES });
+  async function availableTemplates() {
+    if (!deps.store.projects || !deps.store.settings) return SCENARIO_TEMPLATES;
+    const project = await getActiveProjectDoc(deps.store);
+    const schema = stepsSchemaForPacks(project.packRefs ?? []);
+    return SCENARIO_TEMPLATES.filter(
+      (template) => schema.safeParse(template.steps).success,
+    );
+  }
+
+  r.get("/scenario-templates", async (_req, res) => {
+    res.json({ templates: await availableTemplates() });
   });
 
   r.post("/scenario-templates/take", async (req, res) => {
     const { id } = req.body as { id?: string };
-    const tmpl = SCENARIO_TEMPLATES.find((t) => t.id === id);
+    const tmpl = (await availableTemplates()).find((t) => t.id === id);
     if (!tmpl) {
       res.status(404).json({ error: "заготовка не найдена" });
       return;

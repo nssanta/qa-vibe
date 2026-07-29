@@ -339,9 +339,7 @@ test("buildDiagnoseContext: perTest error + хвост run_events + regression (
     ["test-begin", "step-end", "step-end", "test-end"],
   );
   assert.equal(
-    ctx.stepsTail?.some((s) =>
-      s.title.includes("Шум от другого теста"),
-    ),
+    ctx.stepsTail?.some((s) => s.title.includes("Шум от другого теста")),
     false,
   );
   assert.equal(ctx.stepsTail?.[2]?.error, "Element not found: chat input");
@@ -423,6 +421,43 @@ test("buildDiagnoseContext: известная активная проблема
     ctx.knownIssue?.reason,
     "флакует на CI из-за медленного гостевого лимита",
   );
+});
+
+test("buildDiagnoseContext: regression и known issue не пересекают проекты", async () => {
+  const { store, runs, knownIssues } = makeStore();
+  const failingTest: RunTestResult = {
+    title: "Тест A",
+    project: "web-guest",
+    status: "failed",
+    durationMs: 20,
+    error: "boom",
+  };
+  runs.docs.push({
+    _id: new ObjectId(),
+    ...makeRun({
+      seq: 5,
+      projectId: "project-b",
+      status: "passed",
+      perTest: [{ ...failingTest, status: "passed" }],
+    }),
+  });
+  knownIssues.docs.push({
+    _id: new ObjectId(),
+    projectId: "project-b",
+    testId: "Тест A::web-guest",
+    reason: "чужая проблема",
+    active: true,
+    createdAt: new Date(),
+  });
+  const run = makeRun({
+    seq: 6,
+    projectId: "project-a",
+    perTest: [failingTest],
+  });
+
+  const ctx = await buildDiagnoseContext(store, run, failingTest);
+  assert.equal(ctx.regression?.kind, "unknown");
+  assert.equal(ctx.knownIssue, undefined);
 });
 
 // ── buildDiagnoseContext: дайджест браузерной наблюдаемости (задача #19) ───
@@ -566,7 +601,10 @@ test("buildDiagnoseContext: нет browser-событий (старый прог
   };
   const run = makeRun({ seq: 1, perTest: [failingTest] });
   const ctx = await buildDiagnoseContext(store, run, failingTest);
-  assert.deepEqual(ctx.browserDigest, { consoleErrors: [], networkFailures: [] });
+  assert.deepEqual(ctx.browserDigest, {
+    consoleErrors: [],
+    networkFailures: [],
+  });
 });
 
 // ── runAutoDiagnose: авто-триггер по завершению прогона ────────────────────
@@ -607,7 +645,11 @@ test("runAutoDiagnose: failed-прогон пишет кэш диагноза д
 
   await runAutoDiagnose({ store, llm }, failingRun(10));
 
-  assert.equal(aiDiagnoses.docs.length, 1, "продиагностирован только упавший тест");
+  assert.equal(
+    aiDiagnoses.docs.length,
+    1,
+    "продиагностирован только упавший тест",
+  );
   const doc = aiDiagnoses.docs[0]!;
   assert.equal(doc.runSeq, 10);
   assert.equal(doc.testId, "Тест A::web-guest");
@@ -623,7 +665,12 @@ test("runAutoDiagnose: passed-прогон НЕ пишет кэш и не зов
     seq: 11,
     status: "passed",
     perTest: [
-      { title: "Тест A", project: "web-guest", status: "passed", durationMs: 10 },
+      {
+        title: "Тест A",
+        project: "web-guest",
+        status: "passed",
+        durationMs: 10,
+      },
     ],
   });
 
@@ -684,8 +731,20 @@ test("runAutoDiagnose: диагноз ОДНОГО теста упал (LlmError
     seq: 14,
     status: "failed",
     perTest: [
-      { title: "Тест A", project: "web-guest", status: "failed", durationMs: 10, error: "e1" },
-      { title: "Тест C", project: "web-guest", status: "timedOut", durationMs: 10, error: "e2" },
+      {
+        title: "Тест A",
+        project: "web-guest",
+        status: "failed",
+        durationMs: 10,
+        error: "e1",
+      },
+      {
+        title: "Тест C",
+        project: "web-guest",
+        status: "timedOut",
+        durationMs: 10,
+        error: "e2",
+      },
     ],
   });
 
@@ -733,7 +792,10 @@ async function postJson(
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+  return {
+    status: res.status,
+    json: (await res.json()) as Record<string, unknown>,
+  };
 }
 
 /**
@@ -887,15 +949,19 @@ test("POST /ai/diagnose?force=1: перезаписывает кэш (не ду�
   ]);
   const api = await startApi(store, llm);
   try {
-    const res = await postJson(
-      `${api.url}/api/v1/qa/ai/diagnose?force=1`,
-      { runSeq: 20, testId: "Тест A::web-guest" },
-    );
+    const res = await postJson(`${api.url}/api/v1/qa/ai/diagnose?force=1`, {
+      runSeq: 20,
+      testId: "Тест A::web-guest",
+    });
     assert.equal(res.status, 200);
     assert.equal(res.json.cached, false);
     assert.equal(res.json.cause, "новая причина после ретеста");
     assert.equal(llm.calls.length, 1, "force всё же зовёт LLM ровно один раз");
-    assert.equal(aiDiagnoses.docs.length, 1, "документ перезаписан, не задублирован");
+    assert.equal(
+      aiDiagnoses.docs.length,
+      1,
+      "документ перезаписан, не задублирован",
+    );
     assert.equal(
       String(aiDiagnoses.docs[0]?.diagnosis).includes("новая причина"),
       true,

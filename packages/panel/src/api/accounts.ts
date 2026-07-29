@@ -34,12 +34,7 @@ export type VaultAuthMethod =
 
 /** OAuth-провайдер (только при authMethod="oauth"). */
 export type VaultOAuthProvider =
-  | "yandex"
-  | "google"
-  | "vk"
-  | "ok"
-  | "mail"
-  | "telegram";
+  "yandex" | "google" | "vk" | "ok" | "mail" | "telegram";
 
 /** Статус аккаунта: логическое отключение без удаления. */
 export type VaultAccountStatus = "active" | "disabled";
@@ -59,15 +54,16 @@ export const PLAN_OPTIONS: { value: VaultPlan; label: string }[] = [
 ];
 
 /** Опции метода входа для select (человекочитаемые подписи). */
-export const AUTH_METHOD_OPTIONS: { value: VaultAuthMethod; label: string }[] = [
-  { value: "password", label: "Пароль (API/invite)" },
-  { value: "otp", label: "Email-код (OTP)" },
-  { value: "paste-token", label: "Готовый токен/cookie" },
-  { value: "oauth", label: "OAuth (соцпровайдер)" },
-  { value: "tier-seed", label: "Тарифный сидинг" },
-  { value: "admin-token", label: "Admin-токен" },
-  { value: "guest", label: "Гость (без входа)" },
-];
+export const AUTH_METHOD_OPTIONS: { value: VaultAuthMethod; label: string }[] =
+  [
+    { value: "password", label: "Пароль (API/invite)" },
+    { value: "otp", label: "Email-код (OTP)" },
+    { value: "paste-token", label: "Готовый токен/cookie" },
+    { value: "oauth", label: "OAuth (соцпровайдер)" },
+    { value: "tier-seed", label: "Тарифный сидинг" },
+    { value: "admin-token", label: "Admin-токен" },
+    { value: "guest", label: "Гость (без входа)" },
+  ];
 
 /** Опции OAuth-провайдера (для authMethod="oauth"). */
 export const OAUTH_PROVIDER_OPTIONS: {
@@ -149,6 +145,29 @@ export interface VaultSession {
   /** Домены, присутствующие в storageState (для UI «кросс-сервис»). */
   domains?: string[];
 }
+
+/**
+ * Будущий контракт управляемого входа из панели. Backend-ручки пока нет:
+ * UI показывает путь как недоступный и не делает фиктивный запрос.
+ */
+export interface BrowserSessionCaptureRequest {
+  env: string;
+  role: VaultRole;
+  email: string;
+  name?: string;
+  label?: string;
+  service?: string;
+}
+
+export interface BrowserSessionCaptureJob {
+  id: string;
+  status: "opening" | "waiting_for_login" | "saving" | "done" | "error";
+  sessionId?: string;
+  error?: string;
+}
+
+export const BROWSER_SESSION_CAPTURE_TODO =
+  "TODO(control): добавить POST /vault/session-captures и GET /vault/session-captures/:id — открыть управляемый Playwright, дождаться входа, сохранить storageState в vault и вернуть sessionId.";
 
 /** Папка/группа аккаунтов (ответ /account-groups). */
 export interface AccountGroup {

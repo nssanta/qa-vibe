@@ -19,7 +19,14 @@ import { InfoTip } from "../components/InfoTip";
 import { SkeletonRows } from "../components/Skeleton";
 import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
-import { takeCatalogCreateFolderIntent, useFetch, useSelectedAccount, useSelectedEnv, type Route } from "../hooks";
+import {
+  takeCatalogCreateFolderIntent,
+  useFetch,
+  useSelectedAccount,
+  useSelectedEnv,
+  useSelectedSession,
+  type Route,
+} from "../hooks";
 import "../styles/browser-state.css";
 import "../styles/create-extra.css";
 import {
@@ -188,7 +195,10 @@ function ParamField({
   const isNumber = isNumberParam(param);
   const isBoolean = isBooleanParam(param);
   const isJson = isJsonParam(param);
-  const isLong = param.name === "message" || param.name === "value" || param.name === "expression";
+  const isLong =
+    param.name === "message" ||
+    param.name === "value" ||
+    param.name === "expression";
 
   // Булев параметр — свой макет (Switch уже рисует и подпись, и переключатель).
   if (isBoolean) {
@@ -217,7 +227,9 @@ function ParamField({
   const jsonInvalid = isJson && !isValidJsonField(jsonText);
 
   return (
-    <label className={`wizard-param ${isJson || isLong ? "wizard-param--wide" : ""}`}>
+    <label
+      className={`wizard-param ${isJson || isLong ? "wizard-param--wide" : ""}`}
+    >
       <span className="wizard-param__label">
         {param.name}
         {param.required && (
@@ -244,12 +256,16 @@ function ParamField({
             value={jsonText}
             onChange={(e) => onChange(param.name, e.target.value)}
           />
-          {jsonInvalid && <span className="wizard-param__err">Невалидный JSON.</span>}
+          {jsonInvalid && (
+            <span className="wizard-param__err">Невалидный JSON.</span>
+          )}
         </>
       ) : isLong ? (
         <textarea
           rows={param.name === "expression" ? 3 : 2}
-          className={param.name === "expression" ? "wizard-param__code" : undefined}
+          className={
+            param.name === "expression" ? "wizard-param__code" : undefined
+          }
           value={readStringField(step, param.name)}
           onChange={(e) => onChange(param.name, e.target.value)}
         />
@@ -484,7 +500,9 @@ export function CreateSection({
   // (и очищаем) РОВНО ОДИН РАЗ при монтировании в режиме создания (не правки),
   // чтобы намерение не протухло/не прилипло к следующему созданию, если
   // пользователь уйдёт со страницы, не сохранив тест.
-  const [targetFolderIntent] = useState(() => (editId === undefined ? takeCatalogCreateFolderIntent() : null));
+  const [targetFolderIntent] = useState(() =>
+    editId === undefined ? takeCatalogCreateFolderIntent() : null,
+  );
 
   /** Открыто ли меню выбора шаблона при добавлении шага вручную. */
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -493,6 +511,7 @@ export function CreateSection({
   // Аккаунт для dry-run проверки (без входа бот быстро упирается в гостевой
   // лимит сообщений) — глобальный выбор, тот же, что на Дашборде/в Каталоге.
   const [account] = useSelectedAccount();
+  const [sessionName] = useSelectedSession();
   const [selectedEnv] = useSelectedEnv();
 
   // ── Режим правки: подгрузка существующего сценария ──────────────────────────
@@ -571,7 +590,13 @@ export function CreateSection({
       const started = await startAiAgent({
         description: text,
         env: selected?.env ?? selectedEnv,
-        ...(selected ? { accountId: selected.accountId, accountRole: selected.role as "user" | "admin" } : {}),
+        ...(selected
+          ? {
+              accountId: selected.accountId,
+              accountRole: selected.role as "user" | "admin",
+              ...(sessionName !== "" ? { sessionName } : {}),
+            }
+          : {}),
       });
       const deadline = Date.now() + 5 * 60_000;
       while (Date.now() < deadline) {
@@ -579,7 +604,11 @@ export function CreateSection({
         const current = await getAiAgent(started.sessionId);
         if (current.session.status === "running") continue;
         if (current.session.status !== "done" || !current.session.steps) {
-          throw new Error(current.session.detail ?? current.session.errorMessage ?? "агент не смог подтвердить сценарий dry-run-ом");
+          throw new Error(
+            current.session.detail ??
+              current.session.errorMessage ??
+              "агент не смог подтвердить сценарий dry-run-ом",
+          );
         }
         setSteps(current.session.steps.map((step) => ({ ...step })));
         setWarnings(current.session.summary ? [current.session.summary] : []);
@@ -730,7 +759,10 @@ export function CreateSection({
       let landedInFolder: string | null = null;
       if (!isEdit && targetFolderIntent !== null) {
         try {
-          await moveScenario({ scenarioId: res.scenario.id, groupId: targetFolderIntent.groupId });
+          await moveScenario({
+            scenarioId: res.scenario.id,
+            groupId: targetFolderIntent.groupId,
+          });
           landedInFolder = targetFolderIntent.groupName;
         } catch (moveErr) {
           pushErrorToast(
@@ -779,7 +811,11 @@ export function CreateSection({
         actor: "panel",
         live: dryRunLive ? true : undefined,
         ...(parsedAccount !== null
-          ? { accountId: parsedAccount.accountId, role: parsedAccount.role }
+          ? {
+              accountId: parsedAccount.accountId,
+              role: parsedAccount.role,
+              ...(sessionName !== "" ? { sessionName } : {}),
+            }
           : {}),
       });
       pushSuccessToast(`Прогон #${res.seq} запущен — открываю деталку…`);
@@ -843,7 +879,8 @@ export function CreateSection({
                 попал в набор <strong>custom</strong>
               </>
             )}{" "}
-            — теперь виден в Каталоге с бейджем «СВОЙ» и запускается как обычный сценарий.
+            — теперь виден в Каталоге с бейджем «СВОЙ» и запускается как обычный
+            сценарий.
           </p>
           <div className="mission-form__live-field">
             <span className="field-label-row">
@@ -952,8 +989,14 @@ export function CreateSection({
                 {drafting || agenting ? (
                   <div className="wizard-drafting">
                     <div className="wizard-drafting__label">
-                      <span>{agenting ? "Агент изучает страницу и проверяет тест" : "ИИ строит план теста"}</span>
-                      <span className="hint">браузерный режим может занять до 5 минут</span>
+                      <span>
+                        {agenting
+                          ? "Агент изучает страницу и проверяет тест"
+                          : "ИИ строит план теста"}
+                      </span>
+                      <span className="hint">
+                        браузерный режим может занять до 5 минут
+                      </span>
                     </div>
                     <DraftProgress phase={draftPhase} />
                   </div>
@@ -997,7 +1040,9 @@ export function CreateSection({
                     disabled={drafting || agenting || description.trim() === ""}
                     title="Откроет активную цель в Playwright, соберёт сценарий и примет его только после dry-run"
                   >
-                    {agenting ? "Проверяю в браузере…" : "🧭 Браузерный агент + dry-run"}
+                    {agenting
+                      ? "Проверяю в браузере…"
+                      : "🧭 Браузерный агент + dry-run"}
                   </button>
                   <button
                     type="button"

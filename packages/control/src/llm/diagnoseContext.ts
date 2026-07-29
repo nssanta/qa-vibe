@@ -195,17 +195,22 @@ export async function buildDiagnoseContext(
   test: RunTestResult,
 ): Promise<DiagnoseContext> {
   const testId = testKey(test);
-  const [stepsTail, regression, knownIssues, browserDigest] =
-    await Promise.all([
+  const [stepsTail, regression, knownIssues, browserDigest] = await Promise.all(
+    [
       fetchStepsTail(store, run.seq, test),
       detectRegression(store, run, testId),
       store.knownIssues
-        .find({ testId, active: true })
+        .find({
+          testId,
+          active: true,
+          ...(run.projectId ? { projectId: run.projectId } : {}),
+        })
         .sort({ createdAt: -1 })
         .limit(1)
         .toArray(),
       fetchBrowserObservabilityDigest(store, run.seq),
-    ]);
+    ],
+  );
   const knownIssue = knownIssues[0];
 
   return {

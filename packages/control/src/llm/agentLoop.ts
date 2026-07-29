@@ -15,14 +15,14 @@
 
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { StepsSchema } from "@qa/catalog";
+import { StepsSchema, stepsSchemaForPacks } from "@qa/catalog";
 import type { Step } from "@qa/catalog";
 import type { LlmClient, LlmMessage } from "./client.js";
 import { formatIssues, stepsReference } from "./draft.js";
-import { EVAL_JS_GUIDANCE } from "./stepVocabulary.js";
+import { allStepTemplates, EVAL_JS_GUIDANCE } from "./stepVocabulary.js";
 import type { WebFetchClient } from "./webFetch.js";
 import type { Store } from "../store/mongo.js";
-import type { RunDoc } from "../store/types.js";
+import type { ExecutionContext, RunDoc } from "../store/types.js";
 
 // ── Публичные типы протокола ────────────────────────────────────────────────
 
@@ -53,6 +53,8 @@ export interface AgentSessionInput {
   accountId?: string;
   accountRole?: "user" | "admin";
   sessionName?: string;
+  /** Immutable project/target/account context captured by POST /ai/agent. */
+  executionContext?: ExecutionContext;
   /**
    * Окружение для `dry_run`-прогонов. ДОПУЩЕНИЕ: в ТЗ не специфицировано —
    * дефолт "dev" (никогда не "prod" по умолчанию, чтобы не задеть реальные
@@ -84,6 +86,10 @@ export interface AgentRunnerLike {
     env: string;
     scenarios: string[];
     trigger: { type: "api"; actor?: string };
+    accountId?: string;
+    accountRole?: "user" | "admin";
+    sessionName?: string;
+    executionContext?: ExecutionContext;
   }): Promise<RunDoc>;
   inspectPage?(input: {
     url?: string;
@@ -91,6 +97,7 @@ export interface AgentRunnerLike {
     accountId?: string;
     accountRole?: "user" | "admin";
     sessionName?: string;
+    executionContext?: ExecutionContext;
   }): Promise<unknown>;
 }
 
@@ -177,8 +184,9 @@ function protocolReference(): string {
     '  1) {"thought":"план","tool":"browser_inspect","args":{"url":"необязательный путь активной цели"}}',
     '  2) {"thought":"план","tool":"web_fetch","args":{"url":"https://..."}}',
     '  3) {"thought":"план","tool":"inspect","args":{"kind":"steps"|"selectors"|"catalog","q":"необязательный фильтр"}}',
-    '  4) {"thought":"план","tool":"dry_run","args":{"steps":[<шаги DSL>]}}',
-    '  5) {"thought":"итог","done":{"steps":[<шаги DSL>],"summary":"короткое резюме на русском"}}',
+    '  4) {"thought":"план","tool":"dry_run","args":{"steps":[{"type":"open_page","path":"/"},{"type":"element_visible","text":"DEBUG","name":"кнопка DEBUG"}]}}',
+    '  5) {"thought":"итог","done":{"steps":[{"type":"open_page","path":"/"}],"summary":"короткое резюме на русском"}}',
+    "  Поля шага плоские рядом с type; НЕ оборачивай их в args и НЕ используй форму {open_page:{...}}.",
     "",
     "tool:browser_inspect — открыть активную цель в реальном Playwright-браузере",
     "  и получить очищенный DOM/ARIA-снимок, элементы, console/network ошибки.",
@@ -195,7 +203,12 @@ function protocolReference(): string {
 }
 
 /** Системный промпт агента («дворецкий» — эксперт-автор автотестов). */
-function systemPrompt(): string {
+function systemPrompt(
+  packRefs?: Array<{ id: string; version?: string }>,
+): string {
+  const hasChatDsl = allStepTemplates(packRefs).some(
+    (template) => template.type === "chat_ask",
+  );
   return [
     "Ты — экспертный ИИ-ассистент по сборке автотест-сценариев веб-приложений.",
     "Держись сдержанного, точного тона опытного дворецкого: по делу, без воды,",
@@ -210,8 +223,12 @@ function systemPrompt(): string {
     "Правила качества сценария:",
     "- Предпочитай видимый ТЕКСТ (параметр text/name) CSS-селекторам — текст",
     "  переживает рефакторинг вёрстки.",
-    "- Для проверки ответа бота используй ПАРУ chat_ask + chat_expect_reply —",
-    "  не проверяй факт ответа никаким другим шагом.",
+    ...(hasChatDsl
+      ? [
+          "- Для проверки ответа бота используй ПАРУ chat_ask + chat_expect_reply —",
+          "  не проверяй факт ответа никаким другим шагом.",
+        ]
+      : []),
     "- НИКОГДА не отмечай сценарий успешным (done), если dry_run прошёл на",
     "  белом/пустом/недогруженном экране — недостаточно того, что шаги",
     "  формально не упали; проверь, что проверки (element_visible/expect_*)",
@@ -226,7 +243,7 @@ function systemPrompt(): string {
     "  не обходи его: опиши в summary, что нужен человек, и не выполняй действие.",
     "",
     "Доступные шаги (type и параметры):",
-    stepsReference(),
+    stepsReference(packRefs),
     "",
     EVAL_JS_GUIDANCE,
     "",
@@ -363,6 +380,7 @@ async function runInspect(
   deps: AgentLoopDeps,
   kind: unknown,
   q: unknown,
+  packRefs?: Array<{ id: string; version?: string }>,
 ): Promise<string> {
   const query =
     typeof q === "string" && q.trim() !== ""
@@ -370,9 +388,11 @@ async function runInspect(
       : undefined;
   switch (kind) {
     case "steps":
-      return stepsReference();
+      return stepsReference(packRefs);
     case "selectors":
-      return SELECTOR_REFERENCE;
+      return packRefs?.some((ref) => ref.id === "maracuya")
+        ? SELECTOR_REFERENCE
+        : "Pack-specific selectors are not configured. Use browser_inspect and visible text from the real page.";
     case "catalog": {
       const list = await listKnownScenarios(deps.store, deps.catalogPath);
       const filtered = query
@@ -409,8 +429,13 @@ async function runDryRun(
   sessionId: string,
   env: string,
   stepsRaw: unknown,
+  input: AgentSessionInput,
 ): Promise<string> {
-  const parsed = StepsSchema.safeParse(stepsRaw);
+  const parsed = (
+    input.executionContext?.packRefs
+      ? stepsSchemaForPacks(input.executionContext.packRefs)
+      : StepsSchema
+  ).safeParse(stepsRaw);
   if (!parsed.success) {
     return `dry_run отклонён: шаги невалидны — ${formatIssues(parsed.error)}. Прогон НЕ запущен.`;
   }
@@ -450,6 +475,14 @@ async function runDryRun(
     env,
     scenarios: [scenarioId],
     trigger: { type: "api", actor: "ai-agent" },
+    ...(input.accountId ? { accountId: input.accountId } : {}),
+    ...(input.accountRole ? { accountRole: input.accountRole } : {}),
+    ...(input.sessionName !== undefined
+      ? { sessionName: input.sessionName }
+      : {}),
+    ...(input.executionContext
+      ? { executionContext: input.executionContext }
+      : {}),
   });
 
   const timeoutMs = deps.dryRunTimeoutMs ?? DEFAULT_DRYRUN_TIMEOUT_MS;
@@ -533,13 +566,14 @@ export async function runAgentSession(
   // здесь достаточно чего-то уникального на процесс сессии.
   const sessionId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-  const instructions = systemPrompt();
+  const instructions = systemPrompt(input.executionContext?.packRefs);
   const messages: LlmMessage[] = [
     { role: "user", content: initialUserPrompt(input, env) },
   ];
 
   const deadline = Date.now() + timeBudgetMs;
   let lastToolKey: string | null = null;
+  let repeatedToolCount = 0;
   let lastDryRunSignature: string | null = null;
 
   for (let iteration = 0; iteration < maxIterations; iteration++) {
@@ -560,25 +594,38 @@ export async function runAgentSession(
     let action: ParsedAction | null = null;
     let lastError = "";
     for (let attempt = 0; attempt < 2; attempt++) {
-      const reply = await deps.llm.complete({
-        instructions,
-        messages:
-          attempt === 0
-            ? messages
-            : [
-                ...messages,
-                {
-                  role: "user" as const,
-                  content: `Предыдущий ответ невалиден: ${lastError}. Верни РОВНО ОДИН корректный JSON-объект по протоколу.`,
-                },
-              ],
-        temperature: 0,
-        pro: input.pro,
-      });
+      let reply: string;
+      try {
+        reply = await deps.llm.complete({
+          instructions,
+          messages:
+            attempt === 0
+              ? messages
+              : [
+                  ...messages,
+                  {
+                    role: "user" as const,
+                    content: `Предыдущий ответ невалиден: ${lastError}. Верни РОВНО ОДИН корректный JSON-объект по протоколу.`,
+                  },
+                ],
+          temperature: 0,
+          pro: input.pro,
+        });
+      } catch (error) {
+        lastError = `LLM upstream: ${error instanceof Error ? error.message : String(error)}`;
+        if (attempt === 0) {
+          await emit(onEvent, { type: "retry", reason: lastError });
+        }
+        continue;
+      }
       try {
         const parsed = parseAgentAction(reply);
         if (parsed.kind === "done") {
-          const validSteps = StepsSchema.safeParse(parsed.steps);
+          const validSteps = (
+            input.executionContext?.packRefs
+              ? stepsSchemaForPacks(input.executionContext.packRefs)
+              : StepsSchema
+          ).safeParse(parsed.steps);
           if (!validSteps.success) {
             lastError = `невалидные done.steps — ${formatIssues(validSteps.error)}`;
             if (attempt === 0) {
@@ -652,16 +699,21 @@ export async function runAgentSession(
     // action.kind === "tool"
     const toolKey = `${action.tool}|${JSON.stringify(action.args)}`;
     if (toolKey === lastToolKey) {
-      const result: AgentSessionResult = {
-        stopReason: "loop",
-        detail: `модель повторила идентичный вызов ${action.tool} с теми же args два раза подряд`,
-      };
-      await emit(onEvent, {
-        type: "stopped",
-        reason: result.stopReason,
-        detail: result.detail,
-      });
-      return result;
+      repeatedToolCount += 1;
+      if (repeatedToolCount >= 3) {
+        const result: AgentSessionResult = {
+          stopReason: "loop",
+          detail: `модель повторила идентичный вызов ${action.tool} с теми же args три раза без прогресса`,
+        };
+        await emit(onEvent, {
+          type: "stopped",
+          reason: result.stopReason,
+          detail: result.detail,
+        });
+        return result;
+      }
+    } else {
+      repeatedToolCount = 1;
     }
     lastToolKey = toolKey;
 
@@ -704,7 +756,11 @@ export async function runAgentSession(
     if (action.tool === "dry_run") {
       try {
         const passed = JSON.parse(toolResult).passed === true;
-        const parsedSteps = StepsSchema.safeParse(action.args.steps);
+        const parsedSteps = (
+          input.executionContext?.packRefs
+            ? stepsSchemaForPacks(input.executionContext.packRefs)
+            : StepsSchema
+        ).safeParse(action.args.steps);
         lastDryRunSignature =
           passed && parsedSteps.success
             ? JSON.stringify(parsedSteps.data)
@@ -752,6 +808,9 @@ async function executeTool(
         ...(input.sessionName !== undefined
           ? { sessionName: input.sessionName }
           : {}),
+        ...(input.executionContext
+          ? { executionContext: input.executionContext }
+          : {}),
       });
       return JSON.stringify(snapshot).slice(0, 14_000);
     }
@@ -770,8 +829,13 @@ async function executeTool(
       return content;
     }
     case "inspect":
-      return runInspect(deps, args.kind, args.q);
+      return runInspect(
+        deps,
+        args.kind,
+        args.q,
+        input.executionContext?.packRefs,
+      );
     case "dry_run":
-      return runDryRun(deps, sessionId, env, args.steps);
+      return runDryRun(deps, sessionId, env, args.steps, input);
   }
 }

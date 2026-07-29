@@ -151,7 +151,15 @@ export class ScheduleManager {
           ? { scenarios: doc.scenarios }
           : {}),
         ...(doc.accountId ? { accountId: doc.accountId } : {}),
+        ...(doc.accountRole ? { accountRole: doc.accountRole } : {}),
+        ...(doc.sessionName !== undefined
+          ? { sessionName: doc.sessionName }
+          : {}),
+        ...(doc.browserProfile ? { browserProfile: doc.browserProfile } : {}),
         ...(doc.browserState ? { browserState: doc.browserState } : {}),
+        ...(doc.executionContext
+          ? { executionContext: doc.executionContext }
+          : {}),
         trigger: { type: "schedule", actor: doc.name },
       });
       await this.store.schedules.updateOne(

@@ -360,6 +360,38 @@
 
 /* ── Мастер «Добавить сессию» (AddSessionWizard) ──────────────────────────── */
 
+.account-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.account-picker__session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.account-picker__arrow,
+.account-picker__state {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.account-picker__account,
+.account-picker__session-select {
+  min-width: 210px;
+}
+
+.account-picker__state {
+  max-width: 240px;
+  line-height: 1.35;
+}
+
 .modal.acc-wizard-modal {
   width: min(640px, 100%);
 }
@@ -438,7 +470,55 @@
 }
 
 .acc-wizard-method__label {
+  display: grid;
+  gap: 3px;
   line-height: 1.35;
+}
+
+.acc-wizard-method__label small {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.acc-wizard-method--recommended {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.acc-wizard-readiness {
+  padding: 14px;
+  border: 1px solid var(--c-warn);
+  background: color-mix(in srgb, var(--c-warn) 7%, transparent);
+}
+
+.acc-wizard-readiness strong {
+  color: var(--c-warn);
+}
+
+.acc-wizard-readiness code {
+  display: block;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.acc-wizard-advanced {
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+
+.acc-wizard-advanced > summary {
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.acc-wizard-advanced[open] > summary {
+  margin-bottom: 10px;
+  color: var(--text);
 }
 
 /* Переключатель формата ввода (cookie / JSON) — тихие ghost-кнопки, активная
@@ -497,5 +577,25 @@
 @media (prefers-reduced-motion: reduce) {
   .acc-wizard-method {
     transition: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .account-picker,
+  .account-picker__session {
+    align-items: stretch;
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .account-picker__arrow {
+    display: none;
+  }
+
+  .account-picker .ui-select,
+  .account-picker__account,
+  .account-picker__session-select {
+    width: 100%;
+    min-width: 0;
   }
 }

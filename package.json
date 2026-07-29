@@ -16,6 +16,7 @@
     "fmt": "prettier --write \"packages/*/src/**/*.ts\" \"packages/*/tests/**/*.ts\" \"packages/*/tests-local/**/*.ts\"",
     "fmt:check": "prettier --check \"packages/*/src/**/*.ts\" \"packages/*/tests/**/*.ts\" \"packages/*/tests-local/**/*.ts\"",
     "catalog": "npm run build --workspace @qa/catalog --if-present",
+    "audit:maracuya-pack": "node scripts/audit-maracuya-pack.mjs",
     "check:secrets": "bash scripts/check-secrets.sh"
   },
   "devDependencies": {

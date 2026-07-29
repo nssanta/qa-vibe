@@ -112,6 +112,31 @@ export interface RunDoc {
   perTest?: RunTestResult[];
   /** Живой прогресс выполнения — только пока status=running (см. предупреждение выше). */
   progress?: RunProgress | null;
+  /** Аккаунт vault, использованный прогоном (email/id в контракте runner). */
+  accountId?: string;
+  /** Роль выбранного аккаунта. */
+  accountRole?: "user" | "admin";
+  /** Точное имя именованной сессии; отсутствие означает серверный автовыбор. */
+  sessionName?: string;
+  /** Снимок применённых настроек браузера — нужен в том числе для точного repeat. */
+  browserState?: {
+    clearCookies?: boolean;
+    clearCache?: boolean;
+    userAgent?: string;
+    locale?: string;
+    timezone?: string;
+    viewport?: string;
+    network?:
+      | "offline"
+      | "slow-3g"
+      | "fast-3g"
+      | { downloadKbps: number; uploadKbps: number; latencyMs: number };
+    engine?: "chromium" | "firefox" | "webkit";
+    channel?: string;
+    device?: string;
+  };
+  /** Имя профиля браузера, выбранного при создании прогона. */
+  browserProfile?: string;
   artifactsPath?: string;
   errorMessage?: string;
 }

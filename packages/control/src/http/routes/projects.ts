@@ -1,18 +1,12 @@
 import { Router } from "express";
 import { ObjectId } from "mongodb";
 import type { Store } from "../../store/mongo.js";
-import type {
-  CustomScenarioDoc,
-  ProjectDoc,
-  TargetProfile,
-} from "../../store/types.js";
+import type { ProjectDoc, TargetProfile } from "../../store/types.js";
 import {
   ensureDefaultProject,
   getActiveProjectAndTarget,
   newTargetId,
 } from "../../store/projects.js";
-import { SCENARIO_TEMPLATES } from "@qa/catalog";
-import { uniqueCustomId } from "../api.js";
 import { validateLogSourceConfig } from "../../observability/validateLogSourceConfig.js";
 
 /**
@@ -71,37 +65,6 @@ export function redactProject(
 export function projectsRouter(deps: { store: Store }): Router {
   const r = Router();
 
-  /**
-   * Засеивает НОВЫЙ (не-дефолтный) проект галереей заготовок сценариев
-   * («свежий проект = только шаблоны») — копирует SCENARIO_TEMPLATES в
-   * custom_scenarios с projectId нового проекта. По образцу
-   * `POST /scenario-templates/take`, но пачкой и сразу под проект.
-   */
-  async function seedProjectTemplates(
-    store: Store,
-    projectId: string,
-  ): Promise<void> {
-    const now = new Date();
-    for (const tmpl of SCENARIO_TEMPLATES) {
-      const id = await uniqueCustomId(store, tmpl.title);
-      const doc: CustomScenarioDoc = {
-        id,
-        title: tmpl.title,
-        description: tmpl.description,
-        steps: tmpl.steps,
-        suites: ["custom"],
-        envPolicy: { dev: "full", prod: "full" },
-        archived: false,
-        version: 1,
-        createdAt: now,
-        updatedAt: now,
-        projectId,
-      };
-      // eslint-disable-next-line no-await-in-loop
-      await store.customScenarios.insertOne(doc);
-    }
-  }
-
   // ── Активный проект (+ активная цель) ───────────────────────────────────
   r.get("/projects/active", async (_req, res) => {
     const { project, target } = await getActiveProjectAndTarget(deps.store);
@@ -133,12 +96,10 @@ export function projectsRouter(deps: { store: Store }): Router {
       ...(note ? { note } : {}),
       createdAt: new Date(),
       targets: [],
+      packRefs: [{ id: "generic-web", version: "1" }],
     };
     const result = await deps.store.projects.insertOne(doc);
     doc._id = result.insertedId;
-    // Новый (не-дефолтный) проект — сразу засеиваем шаблонами галереи
-    // (стартовая база «свежий проект = только шаблоны»).
-    await seedProjectTemplates(deps.store, String(doc._id));
     res.status(201).json({ project: redactProject(doc) });
   });
 
@@ -242,8 +203,8 @@ export function projectsRouter(deps: { store: Store }): Router {
     const env = typeof body.env === "string" ? body.env.trim() : "";
     const webUrl = typeof body.webUrl === "string" ? body.webUrl.trim() : "";
     const apiUrl = typeof body.apiUrl === "string" ? body.apiUrl.trim() : "";
-    if (!name || !env || !webUrl || !apiUrl) {
-      res.status(400).json({ error: "name, env, webUrl и apiUrl обязательны" });
+    if (!name || !env || !webUrl) {
+      res.status(400).json({ error: "name, env и webUrl обязательны" });
       return;
     }
     const targets = [...(project.targets ?? [])];
@@ -261,7 +222,7 @@ export function projectsRouter(deps: { store: Store }): Router {
       name,
       env,
       webUrl,
-      apiUrl,
+      ...(apiUrl ? { apiUrl } : {}),
       ...(body.adminUrl ? { adminUrl: body.adminUrl } : {}),
       ...(body.sessionCookieName
         ? { sessionCookieName: body.sessionCookieName }
@@ -270,6 +231,7 @@ export function projectsRouter(deps: { store: Store }): Router {
         ? { sessionCookieDomain: body.sessionCookieDomain }
         : {}),
       ...(body.note ? { note: body.note } : {}),
+      ...(body.endpoints ? { endpoints: body.endpoints } : {}),
     };
     if (existingIdx >= 0) targets[existingIdx] = target;
     else targets.push(target);
