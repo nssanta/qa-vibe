@@ -1,5 +1,6 @@
 import type { Store } from "../store/mongo.js";
 import type { RunDoc } from "../store/types.js";
+import { projectScopeFilter, resolveProjectScope } from "../store/projects.js";
 
 /**
  * Статусы прогона, у которых есть осмысленный итоговый perTest. Экспортирован —
@@ -7,6 +8,18 @@ import type { RunDoc } from "../store/types.js";
  * «завершённые прогоны», не только поиск предшественника.
  */
 export const COMPLETED_STATUSES = ["passed", "failed"] as const;
+
+/** Scope matching the owner of a run, including legacy runs owned by default. */
+export async function runProjectScopeFilter(
+  store: Store,
+  run: Pick<RunDoc, "projectId">,
+): Promise<Record<string, unknown>> {
+  if (run.projectId) return { projectId: run.projectId };
+  const scope = await resolveProjectScope(store);
+  return scope
+    ? projectScopeFilter(scope.defaultProjectId, scope.defaultProjectId)
+    : { projectId: { $exists: false } };
+}
 
 /**
  * Ищет предыдущий completed-прогон той же suite+env (меньший seq, ближайший).
@@ -27,12 +40,13 @@ export async function findPrevRun(
   store: Store,
   run: RunDoc,
 ): Promise<RunDoc | null> {
+  const projectFilter = await runProjectScopeFilter(store, run);
   const candidates = await store.runs
     .find({
       suite: run.suite,
       env: run.env,
       status: { $in: COMPLETED_STATUSES },
-      ...(run.projectId ? { projectId: run.projectId } : {}),
+      ...projectFilter,
     })
     .sort({ seq: -1 })
     .limit(20)

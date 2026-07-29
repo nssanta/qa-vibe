@@ -514,11 +514,22 @@ async function startApi(runEvents: FakeCollection): Promise<{
   url: string;
   close: () => Promise<void>;
 }> {
+  const runs = new FakeCollection();
+  runs.docs.push({
+    _id: new ObjectId(),
+    seq: 1,
+    suite: "daily",
+    env: "dev",
+    platforms: "",
+    trigger: { type: "api" },
+    status: "passed",
+    createdAt: new Date(),
+  });
   const app = express();
   app.use(
     "/api/v1/qa",
     apiRouter({
-      store: { runEvents } as unknown as Store,
+      store: { runs, runEvents } as unknown as Store,
       runner: {} as unknown as RunnerType,
       catalogPath: "/nonexistent/catalog.json",
       hitl: {} as unknown as HitlBroker,

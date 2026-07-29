@@ -244,11 +244,9 @@ test("browser-profiles: PUT/DELETE несуществующего профиля
   const { store } = makeStore();
   const api = await startApi(store);
   try {
-    const upd = await req(
-      `${api.url}/api/v1/qa/browser-profiles/nope`,
-      "PUT",
-      { title: "X" },
-    );
+    const upd = await req(`${api.url}/api/v1/qa/browser-profiles/nope`, "PUT", {
+      title: "X",
+    });
     assert.equal(upd.status, 404);
     const del = await req(
       `${api.url}/api/v1/qa/browser-profiles/nope`,
@@ -324,9 +322,7 @@ test("ensureBuiltinBrowserProfiles: сеет все builtin-профили, по
   const pixel = browserProfiles.docs.find((d) => d.name === "pixel-7");
   assert.equal(pixel?.device, "Pixel 7");
 
-  const slow3g = browserProfiles.docs.find(
-    (d) => d.name === "slow-3g-desktop",
-  );
+  const slow3g = browserProfiles.docs.find((d) => d.name === "slow-3g-desktop");
   assert.equal(slow3g?.network, "slow-3g");
 
   // Повторный вызов — идемпотентно, без дублей.
@@ -544,6 +540,50 @@ test("Runner.enqueue: неизвестный browserProfile — тихий иг�
 
   assert.equal(doc.browserProfile, "nonexistent");
   assert.deepEqual(doc.browserState, { userAgent: "UA" });
+});
+
+test("Runner.enqueue: повтор с executionContext не перечитывает профиль активного проекта", async () => {
+  const runs = new FakeCollection();
+  const browserProfiles = new FakeCollection();
+  await browserProfiles.insertOne({
+    name: "mobile",
+    title: "Чужой новый профиль",
+    network: "offline",
+  });
+  const store = {
+    runs,
+    browserProfiles,
+    nextRunSeq: async () => 1,
+  } as unknown as Store;
+  const runner = new RunnerClass(store, {
+    e2eDir: "/tmp",
+    artifactsDir: "/tmp",
+    retentionRuns: 5,
+  });
+  const doc = await runner.enqueue({
+    suite: "daily",
+    env: "dev",
+    trigger: { type: "schedule" },
+    browserProfile: "mobile",
+    browserState: { network: "fast-3g", userAgent: "snapshot" },
+    executionContext: {
+      projectId: "project-a",
+      targetId: "target-a",
+      target: {
+        id: "target-a",
+        name: "dev",
+        env: "dev",
+        webUrl: "https://example.test",
+      },
+      packRefs: [{ id: "generic-web", version: "1" }],
+      browserProfile: "mobile",
+      safetyMode: "safe",
+    },
+  });
+  assert.deepEqual(doc.browserState, {
+    network: "fast-3g",
+    userAgent: "snapshot",
+  });
 });
 
 test("Runner.enqueue: без browserProfile и без browserState — ключи отсутствуют в RunDoc (байт-в-байт прежнее поведение)", async () => {

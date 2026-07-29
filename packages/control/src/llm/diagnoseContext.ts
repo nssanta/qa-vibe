@@ -10,7 +10,7 @@
 import type { Store } from "../store/mongo.js";
 import type { RunDoc, RunTestResult } from "../store/types.js";
 import { isFailingStatus, testKey } from "../analytics/key.js";
-import { findPrevRun } from "../analytics/prevRun.js";
+import { findPrevRun, runProjectScopeFilter } from "../analytics/prevRun.js";
 import type {
   DiagnoseBrowserDigest,
   DiagnoseContext,
@@ -195,6 +195,7 @@ export async function buildDiagnoseContext(
   test: RunTestResult,
 ): Promise<DiagnoseContext> {
   const testId = testKey(test);
+  const projectFilter = await runProjectScopeFilter(store, run);
   const [stepsTail, regression, knownIssues, browserDigest] = await Promise.all(
     [
       fetchStepsTail(store, run.seq, test),
@@ -203,7 +204,7 @@ export async function buildDiagnoseContext(
         .find({
           testId,
           active: true,
-          ...(run.projectId ? { projectId: run.projectId } : {}),
+          ...projectFilter,
         })
         .sort({ createdAt: -1 })
         .limit(1)
