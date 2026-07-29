@@ -249,6 +249,12 @@ const SELECTOR_REFERENCE = [
 /** Строки протокола хода (формат ответа модели на каждом шаге). */
 function protocolReference(): string {
   return [
+    "ВАЖНО: tool верхнего уровня может быть ТОЛЬКО одним из:",
+    `  ${KNOWN_TOOLS.join(", ")}.`,
+    "Типы шагов сценария (open_page, element_visible, expect_* и другие)",
+    "НИКОГДА не передавай как tool верхнего уровня. Они допустимы только внутри",
+    "args.steps у tool:dry_run либо внутри done.steps.",
+    "",
     "На КАЖДОМ ходу верни РОВНО ОДИН JSON-объект (без пояснений и markdown):",
     '  1) {"thought":"план","tool":"snapshot","args":{}}',
     '  2) {"thought":"план","tool":"navigate","args":{"url":"/path"}}',
@@ -769,7 +775,11 @@ export async function runAgentSession(
                   ...messages,
                   {
                     role: "user" as const,
-                    content: `Предыдущий ответ невалиден: ${lastError}. Верни РОВНО ОДИН корректный JSON-объект по протоколу.`,
+                    content:
+                      `Предыдущий ответ невалиден: ${lastError}. ` +
+                      `tool верхнего уровня выбери ТОЛЬКО из: ${KNOWN_TOOLS.join(", ")}. ` +
+                      "Тип шага сценария передавай только внутри dry_run.args.steps или done.steps. " +
+                      "Верни РОВНО ОДИН корректный JSON-объект по протоколу.",
                   },
                 ],
           temperature: 0,

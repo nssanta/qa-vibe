@@ -468,6 +468,14 @@ test("runAgentSession: невалидный JSON дважды подряд → s
 
   assert.equal(result.stopReason, "invalid_response");
   assert.equal(llm.calls.length, 2);
+  assert.match(
+    llm.calls[0]?.instructions ?? "",
+    /element_visible[\s\S]*НИКОГДА не передавай как tool верхнего уровня/,
+  );
+  assert.match(
+    llm.calls[1]?.messages.at(-1)?.content ?? "",
+    /Тип шага сценария передавай только внутри dry_run\.args\.steps или done\.steps/,
+  );
 });
 
 // ── web_fetch недоступен ────────────────────────────────────────────────────
