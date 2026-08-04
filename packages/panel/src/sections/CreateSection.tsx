@@ -5,17 +5,16 @@ import {
   aiEditDraft,
   createCustomScenario,
   createRun,
-  getAiAgent,
   getCustomScenario,
   getStepTemplates,
   parseAccountKeyForRun,
-  respondAiAgent,
   startAiAgent,
   updateCustomScenario,
 } from "../api";
 import { moveScenario } from "../api/catalogGroups";
 import { getActiveProject } from "../api/projects";
 import { AccountPicker } from "../components/AccountPicker";
+import { AiAgentWorkspace } from "../components/AiAgentWorkspace";
 import { ApiErrorBanner } from "../components/Banner";
 import { InfoTip } from "../components/InfoTip";
 import { confirmDialog } from "../components/ConfirmModal";
@@ -252,7 +251,9 @@ function ParamField({
         >
           <option value="">Сначала выбери файл выше</option>
           {(assetIds ?? []).map((assetId) => (
-            <option key={assetId} value={assetId}>{assetId}</option>
+            <option key={assetId} value={assetId}>
+              {assetId}
+            </option>
           ))}
         </select>
       ) : isArray ? (
@@ -490,6 +491,10 @@ export function CreateSection({
 
   const [drafting, setDrafting] = useState(false);
   const [agenting, setAgenting] = useState(false);
+  /** Id живой сессии, которая теперь видна QA вместо скрытого polling-цикла. */
+  const [agentSessionId, setAgentSessionId] = useState<string | null>(null);
+  /** Safe fixtures are automatic by default; QA may request a gate per test. */
+  const [fixtureMode, setFixtureMode] = useState<"auto" | "ask">("auto");
   const [draftError, setDraftError] = useState<string | null>(null);
   // Текущая фаза «мышления» ИИ для DraftProgress (см. эффект ниже).
   const [draftPhase, setDraftPhase] = useState(0);
@@ -550,12 +555,11 @@ export function CreateSection({
         setScenarioDesc(res.scenario.description ?? "");
         setSteps(res.scenario.steps.map((s) => ({ ...s })));
         setSelectedAssetIds(
-          res.scenario.steps
-            .flatMap((step) =>
-              step.type === "upload_asset" && typeof step.assetId === "string"
-                ? [step.assetId]
-                : [],
-            ),
+          res.scenario.steps.flatMap((step) =>
+            step.type === "upload_asset" && typeof step.assetId === "string"
+              ? [step.assetId]
+              : [],
+          ),
         );
         setStage(2);
       })
@@ -643,6 +647,7 @@ export function CreateSection({
         env: runEnv,
         targetId: target.id,
         safetyMode: isLive ? "confirmed" : "safe",
+        fixtureMode,
         ...(selectedAssetIds.length > 0 ? { assetIds: selectedAssetIds } : {}),
         ...(selected
           ? {
@@ -652,52 +657,8 @@ export function CreateSection({
             }
           : {}),
       });
-      const deadline = Date.now() + 5 * 60_000;
-      while (Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        const current = await getAiAgent(started.sessionId);
-        if (current.session.status === "running") continue;
-        if (current.session.status === "approval_required") {
-          const pending = current.session.pendingRequest;
-          if (!pending?.requestId) {
-            throw new Error("Агент запросил подтверждение без requestId");
-          }
-          const approved = await confirmDialog({
-            title: "Агент просит подтверждение",
-            message:
-              pending.summary ??
-              "Действие может изменить данные на сайте. Разрешить?",
-            confirmLabel: "Разрешить один раз",
-            cancelLabel: "Запретить",
-            danger: true,
-          });
-          await respondAiAgent(started.sessionId, {
-            requestId: pending.requestId,
-            approved,
-          });
-          continue;
-        }
-        if (current.session.status === "paused") {
-          throw new Error(
-            current.session.pendingRequest?.question ??
-              "Агенту нужны дополнительные данные от пользователя",
-          );
-        }
-        if (current.session.status !== "done" || !current.session.steps) {
-          throw new Error(
-            current.session.detail ??
-              current.session.errorMessage ??
-              "агент не смог подтвердить сценарий dry-run-ом",
-          );
-        }
-        setSteps(current.session.steps.map((step) => ({ ...step })));
-        setWarnings(current.session.summary ? [current.session.summary] : []);
-        setExpanded(new Set());
-        setStage(2);
-        pushSuccessToast("Браузерный агент проверил черновик dry-run-ом");
-        return;
-      }
-      throw new Error("превышен лимит ожидания браузерного агента");
+      setAgentSessionId(started.sessionId);
+      pushSuccessToast("Агент запущен: экран и решения доступны ниже");
     } catch (err) {
       setDraftError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -889,7 +850,9 @@ export function CreateSection({
         (candidate) => candidate.id === project.activeTargetId,
       );
       if (!target) {
-        throw new Error("В проекте не выбрана цель. Выбери сайт в разделе «Проекты».");
+        throw new Error(
+          "В проекте не выбрана цель. Выбери сайт в разделе «Проекты».",
+        );
       }
       const isLive = target.riskClass === "live";
       if (isLive) {
@@ -1002,9 +965,7 @@ export function CreateSection({
           </div>
           <div className="actions">
             <button onClick={() => void dryRun()} disabled={dryRunning}>
-              {dryRunning
-                ? "Запускаю…"
-                : "▶ Проверить на выбранном сайте"}
+              {dryRunning ? "Запускаю…" : "▶ Проверить на выбранном сайте"}
             </button>
             <button
               className="wizard-btn-ghost"
@@ -1128,7 +1089,12 @@ export function CreateSection({
                 <div className="actions">
                   <button
                     onClick={() => void runDraft()}
-                    disabled={drafting || agenting || description.trim() === ""}
+                    disabled={
+                      drafting ||
+                      agenting ||
+                      agentSessionId !== null ||
+                      description.trim() === ""
+                    }
                     title={
                       !drafting && !agenting && description.trim() === ""
                         ? "Сначала опиши тест выше — или выбери пример ниже"
@@ -1145,8 +1111,10 @@ export function CreateSection({
                     title="Откроет активную цель в Playwright, соберёт сценарий и примет его только после dry-run"
                   >
                     {agenting
-                      ? "Проверяю в браузере…"
-                      : "🧭 Браузерный агент + dry-run"}
+                      ? "Открываю рабочее место…"
+                      : agentSessionId !== null
+                        ? "Агент уже работает ниже"
+                        : "🧭 Браузерный агент + dry-run"}
                   </button>
                   <button
                     type="button"
@@ -1156,6 +1124,51 @@ export function CreateSection({
                     или собери вручную →
                   </button>
                 </div>
+                <section
+                  className="agent-preflight"
+                  data-augmented-ui="tl-clip br-clip border"
+                >
+                  <div className="agent-preflight__title">
+                    Как агент откроет сайт
+                  </div>
+                  <p className="hint">
+                    Выбери QA-аккаунт, если тест требует входа. Платформа не
+                    читает открытый профиль твоего браузера: агент использует
+                    только сохранённую QA-сессию выбранного аккаунта.
+                  </p>
+                  <AccountPicker ariaLabel="Аккаунт и сессия для браузерного агента" />
+                  <label className="agent-preflight__fixture-mode hint">
+                    <input
+                      type="checkbox"
+                      checked={fixtureMode === "ask"}
+                      onChange={(event) =>
+                        setFixtureMode(event.target.checked ? "ask" : "auto")
+                      }
+                    />
+                    Спрашивать перед тем, как ИИ создаст тестовый файл
+                  </label>
+                  <p className="hint">
+                    Если сценарию нужен файл, ИИ создаст его в изолированной
+                    среде и покажет имя, тип, назначение и результат в ходе
+                    работы. Он не получает доступ к диску QA.
+                  </p>
+                </section>
+                {agentSessionId !== null && (
+                  <AiAgentWorkspace
+                    sessionId={agentSessionId}
+                    onUseDraft={(nextSteps, summary) => {
+                      setSteps(nextSteps.map((step) => ({ ...step })));
+                      setWarnings(summary ? [summary] : []);
+                      setExpanded(new Set());
+                      setAgentSessionId(null);
+                      setStage(2);
+                      pushSuccessToast(
+                        "Черновик агента перенесён в редактор шагов",
+                      );
+                    }}
+                    onDismiss={() => setAgentSessionId(null)}
+                  />
+                )}
                 <p className="hint">
                   Браузерный агент откроет:{" "}
                   {(() => {
@@ -1167,7 +1180,7 @@ export function CreateSection({
                       ? `${target.name}: ${target.webUrl}`
                       : "сначала выбери цель в «Проекты»";
                   })()}
-                  {account !== "" ? ` · аккаунт: ${account}` : " · гость"}
+                  {account !== "" ? " · сохранённая QA-сессия" : " · гость"}
                 </p>
 
                 {!drafting && description.trim() === "" && (
@@ -1246,8 +1259,8 @@ export function CreateSection({
               onChange={setSelectedAssetIds}
             />
             <p className="hint">
-              Для шага «Приложить тестовый файл» выбери assetId из этого списка —
-              так сценарий не зависит от файлов на компьютере QA.
+              Для шага «Приложить тестовый файл» выбери assetId из этого списка
+              — так сценарий не зависит от файлов на компьютере QA.
             </p>
 
             {/* ── ИИ-правка текущих шагов по инструкции ────────────────────── */}

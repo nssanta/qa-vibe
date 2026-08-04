@@ -166,6 +166,20 @@ export interface RunSnapshot {
   executionContext?: ExecutionContext;
 }
 
+/**
+ * Immutable selection from an imported test pack. It intentionally contains no
+ * free-form Playwright args: the runner resolves only items in its inventory.
+ */
+export type ImmutablePackRunSelection = {
+  packId: string;
+  packVersion: string;
+  selection:
+    | { kind: "all" }
+    | { kind: "project"; project: string }
+    | { kind: "file"; file: string }
+    | { kind: "test"; testId: string };
+};
+
 /** Документ прогона в qa_db.runs. */
 export interface RunDoc {
   _id?: ObjectId;
@@ -187,6 +201,8 @@ export interface RunDoc {
    * details and repeats use this snapshot instead of a mutable catalog head.
    */
   snapshot?: RunSnapshot;
+  /** Exact immutable pack selection, if this run came from an imported pack. */
+  packSelection?: ImmutablePackRunSelection;
   /**
    * Явный список id сценариев каталога (запуск «выбранных сценариев»).
    * Если задан и непуст — раннер игнорирует suite и резолвит стадии по нему.

@@ -98,7 +98,12 @@ function makeStore(): Store {
       { id: "maracuya", version: MARACUYA_V20 },
     ],
   });
-  settings.docs.push({ _id: "active", projectId: projectId.toHexString() });
+  // Test double stores Mongo ids as ObjectId by default; the real singleton
+  // intentionally uses the string key "active".
+  settings.docs.push({
+    _id: "active",
+    projectId: projectId.toHexString(),
+  } as never);
   return {
     projects,
     settings,

@@ -23,6 +23,7 @@ import type {
   OverrideConfig,
   RunBrowserState,
   RunDoc,
+  ImmutablePackRunSelection,
   RunTestAttachment,
   RunTestResult,
   RunTrigger,
@@ -48,15 +49,11 @@ import { findBrowserProfileByName } from "../store/browserProfiles.js";
 import { browserProfileToState, mergeBrowserState } from "./browserProfile.js";
 import { log } from "../log.js";
 import { runProjectScopeFilter } from "../analytics/prevRun.js";
-import {
-  assetIdsFromSteps,
-  testAssetExists,
-} from "../testAssets/library.js";
+import { assetIdsFromSteps, testAssetExists } from "../testAssets/library.js";
 import { readVerifiedTestPackInventory } from "../testPacks/inventory.js";
 import {
   packSelectionStages,
   parseImmutablePackRunSelection,
-  type ImmutablePackRunSelection,
 } from "./packSelection.js";
 
 /** Активный (исполняемый прямо сейчас) прогон в пуле раннера. */
@@ -600,7 +597,7 @@ export class Runner {
       };
     });
 
-    const doc: RunDoc & { packSelection?: ImmutablePackRunSelection } = {
+    const doc: RunDoc = {
       seq: await this.store.nextRunSeq(),
       suite: input.suite ?? "",
       env: input.env,
@@ -1005,7 +1002,9 @@ export class Runner {
     const project = await this.store.projects.findOne({
       _id: new ObjectId(context.projectId),
     });
-    const target = project?.targets.find((item) => item.id === context.targetId);
+    const target = project?.targets.find(
+      (item) => item.id === context.targetId,
+    );
     const source = target?.logSource;
     // The upstream runtime knows Grafana's login/session + container-label
     // protocol. Direct Loki or a disabled source stay generic but cannot be
@@ -1156,13 +1155,9 @@ export class Runner {
       let stages: RunStage[];
       let unknownIds: string[] = [];
       const packSelection = parseImmutablePackRunSelection(
-        (claimed as RunDoc & { packSelection?: unknown }).packSelection,
+        claimed.packSelection,
       );
-      if (
-        (claimed as RunDoc & { packSelection?: unknown }).packSelection !==
-          undefined &&
-        !packSelection
-      ) {
+      if (claimed.packSelection !== undefined && !packSelection) {
         throw new Error("в очереди повреждён immutable выбор test pack");
       }
       if (packSelection) {
@@ -1204,23 +1199,32 @@ export class Runner {
           if (found.length > 0) {
             const file = join(artifacts, "custom-scenarios.json");
             const assetIds = [
-              ...new Set(found.flatMap((scenario) => assetIdsFromSteps(scenario.steps))),
+              ...new Set(
+                found.flatMap((scenario) => assetIdsFromSteps(scenario.steps)),
+              ),
             ];
             let testAssetsManifest: string | undefined;
             if (assetIds.length > 0) {
               if (!this.opts.testAssetsDir) {
-                throw new Error("upload_asset недоступен: QA_TEST_ASSETS_DIR не настроен");
+                throw new Error(
+                  "upload_asset недоступен: QA_TEST_ASSETS_DIR не настроен",
+                );
               }
-              const projectId = claimed.executionContext?.projectId ?? claimed.projectId;
+              const projectId =
+                claimed.executionContext?.projectId ?? claimed.projectId;
               if (!projectId) {
-                throw new Error("upload_asset недоступен: у прогона нет projectId");
+                throw new Error(
+                  "upload_asset недоступен: у прогона нет projectId",
+                );
               }
               const assets = await this.store.testAssets
                 .find({ id: { $in: assetIds }, projectId, archived: false })
                 .toArray();
               const byId = new Map(assets.map((asset) => [asset.id, asset]));
               const missing = assetIds.filter(
-                (id) => !byId.has(id) || !testAssetExists(this.opts.testAssetsDir!, byId.get(id)!),
+                (id) =>
+                  !byId.has(id) ||
+                  !testAssetExists(this.opts.testAssetsDir!, byId.get(id)!),
               );
               if (missing.length > 0) {
                 throw new Error(
