@@ -25,6 +25,7 @@ import type { WebFetchClient } from "./webFetch.js";
 import type { Store } from "../store/mongo.js";
 import type { ExecutionContext, RunDoc, TestAssetDoc } from "../store/types.js";
 import type { TestAssetGenerator } from "../testAssets/generator.js";
+import type { AgentSessionRuntime } from "./agentRuntime.js";
 import type {
   AgentApprovalRequest,
   AgentBrowserAsset,
@@ -70,7 +71,8 @@ export type AgentStopReason =
   | "loop"
   | "invalid_response"
   | "needs_input"
-  | "approval_rejected";
+  | "approval_rejected"
+  | "cancelled";
 
 /** Входные данные сессии («на чём» и «про что» строить сценарий). */
 export interface AgentSessionInput {
@@ -90,6 +92,8 @@ export interface AgentSessionInput {
   assetIds?: string[];
   /** Safe metadata for the LLM; never contains paths or bytes. */
   assets?: Array<{ id: string; fileName: string; mimeType: string }>;
+  /** `ask` pauses before sandbox generation; default auto creates safely. */
+  fixtureMode?: "auto" | "ask";
   /** Immutable project/target/account context captured by POST /ai/agent. */
   executionContext?: ExecutionContext;
   /**
@@ -111,6 +115,15 @@ export type AgentEvent =
       request: AgentApprovalRequest;
     }
   | {
+      type: "fixture_requested";
+      requestId?: string;
+      fixture: AgentFixtureIntent;
+    }
+  | {
+      type: "fixture_generated";
+      asset: AgentGeneratedFixture;
+    }
+  | {
       type: "needs_input";
       requestId: string;
       question: string;
@@ -128,8 +141,33 @@ export type AgentEvent =
       errors: string[];
     }
   | { type: "retry"; reason: string }
+  | {
+      type: "session_lifecycle";
+      action: "paused" | "resumed" | "takeover" | "stopped";
+      mode: "running" | "paused" | "manual" | "stopped";
+    }
   | { type: "done"; steps: Step[]; summary: string }
   | { type: "stopped"; reason: AgentStopReason; detail?: string };
+
+/** Safe request metadata rendered to a QA; implementation code never leaves the loop. */
+export interface AgentFixtureIntent {
+  fileName: string;
+  mimeType: string;
+  purpose: string;
+  lifecycle: "temporary";
+  inputAssetIds: string[];
+}
+
+/** Safe persisted/display metadata for a fixture the sandbox has produced. */
+export interface AgentGeneratedFixture {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  bytes: number;
+  source: "generated";
+  lifecycle: "library" | "temporary";
+  expiresAt?: string;
+}
 
 /** Итог сессии (см. {@link runAgentSession}). */
 export interface AgentSessionResult {
@@ -191,6 +229,8 @@ export interface AgentLoopDeps {
     message?: string;
     cancelled?: boolean;
   }>;
+  /** Process-local Pause/Stop/Takeover control; checked only at safe boundaries. */
+  runtime?: AgentSessionRuntime;
   /** Максимум ходов цикла (одна LLM-пара запрос/ретрай = один ход). Дефолт 8. */
   maxIterations?: number;
   /** Общий бюджет времени сессии, мс. Дефолт 5 минут. */
@@ -280,7 +320,7 @@ function protocolReference(): string {
     ' 10) {"thought":"план","tool":"screenshot","args":{"fullPage":false}}',
     ' 11) {"thought":"план","tool":"web_fetch","args":{"url":"https://..."}}',
     ' 12) {"thought":"план","tool":"inspect","args":{"kind":"steps"|"selectors"|"catalog","q":"фильтр"}}',
-    ' 13) {"thought":"нужна заготовка","tool":"generate_fixture","args":{"code":"export default async function(ctx){ await ctx.write({name:\"a.txt\",mimeType:\"text/plain\",data:\"ok\"}) }"}}',
+    ' 13) {"thought":"нужна заготовка","tool":"generate_fixture","args":{"fileName":"avatar.png","mimeType":"image/png","purpose":"тест загрузки аватара","code":"export default async function(ctx){ await ctx.write({name:\"a.txt\",mimeType:\"text/plain\",data:\"ok\"}) }"}}',
     ' 14) {"thought":"план","tool":"dry_run","args":{"steps":[{"type":"open_page","path":"/"},{"type":"element_visible","text":"DEBUG","name":"кнопка DEBUG"}]}}',
     ' 15) {"thought":"нужно уточнение","ask":{"question":"короткий конкретный вопрос пользователю"}}',
     ' 16) {"thought":"итог","done":{"steps":[{"type":"open_page","path":"/"}],"summary":"короткое резюме на русском"}}',
@@ -294,7 +334,8 @@ function protocolReference(): string {
     "сервер сам поставит на approval_required — не пытайся обходить подтверждение.",
     "upload принимает ТОЛЬКО assetId из списка выбранных тестовых данных; base64,",
     "пути файлов и чтение локального диска запрещены.",
-    "generate_fixture запускает ограниченный JS в одноразовом контейнере без сети. Код должен",
+    "generate_fixture запускает ограниченный JS в одноразовом контейнере без сети. Укажи fileName,",
+    "mimeType и короткое purpose для QA; код должен",
     "export default async function(ctx) и завершиться одним ctx.write({name,mimeType,data}).",
     "tool:web_fetch — получить markdown публичной страницы по URL (дополнительное «зрение»).",
     "tool:inspect — локальная справка: steps (белый список шагов), selectors",
@@ -697,6 +738,79 @@ async function emit(
   await onEvent(event);
 }
 
+function clippedText(value: unknown, fallback: string, max = 240): string {
+  if (typeof value !== "string") return fallback;
+  const normalized = value.replace(/[\u0000-\u001f]/g, " ").trim();
+  return normalized === "" ? fallback : normalized.slice(0, max);
+}
+
+function safeFixtureIntent(args: Record<string, unknown>): AgentFixtureIntent {
+  const inputAssetIds = Array.isArray(args.inputAssetIds)
+    ? [
+        ...new Set(
+          args.inputAssetIds.filter(
+            (id): id is string => typeof id === "string",
+          ),
+        ),
+      ].slice(0, 10)
+    : [];
+  return {
+    fileName: clippedText(args.fileName, "Новый тестовый файл", 160),
+    mimeType: clippedText(args.mimeType, "application/octet-stream", 180),
+    purpose: clippedText(
+      args.purpose,
+      "Файл, созданный агентом для текущего тестового сценария",
+      500,
+    ),
+    lifecycle: "temporary",
+    inputAssetIds,
+  };
+}
+
+function safeGeneratedFixture(asset: TestAssetDoc): AgentGeneratedFixture {
+  return {
+    id: asset.id,
+    fileName: asset.fileName,
+    mimeType: asset.mimeType,
+    bytes: asset.bytes,
+    source: "generated",
+    lifecycle: asset.lifecycle,
+    ...(asset.expiresAt ? { expiresAt: asset.expiresAt.toISOString() } : {}),
+  };
+}
+
+/** Payload shown to QA in an event log; never leak fixture code or input values. */
+export function safeAgentToolArgs(
+  tool: AgentToolName,
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  if (tool === "generate_fixture") return { ...safeFixtureIntent(args) };
+  if (tool === "fill") {
+    const { value: _value, ...safe } = args;
+    return { ...safe, value: "[redacted]" };
+  }
+  if (tool === "upload") {
+    return typeof args.assetId === "string" ? { assetId: args.assetId } : {};
+  }
+  if (tool === "dry_run") {
+    const steps = Array.isArray(args.steps)
+      ? args.steps.slice(0, 100).map((step) => {
+          if (step === null || typeof step !== "object")
+            return { type: "invalid" };
+          const raw = step as Record<string, unknown>;
+          return {
+            type: typeof raw.type === "string" ? raw.type : "invalid",
+            ...(typeof raw.name === "string"
+              ? { name: raw.name.slice(0, 120) }
+              : {}),
+          };
+        })
+      : [];
+    return { steps };
+  }
+  return { ...args };
+}
+
 /**
  * Запускает сессию ИИ-агента сборки сценария: ручной tool-loop до `done` или
  * до срабатывания одного из жёстких лимитов (см. докстринг модуля).
@@ -746,6 +860,20 @@ export async function runAgentSession(
     return withPartial({ stopReason: reason, detail });
   };
 
+  const waitForRuntime = async (): Promise<AgentSessionResult | null> => {
+    if (!deps.runtime) return null;
+    const pausedAt = Date.now();
+    const mode = await deps.runtime.waitForRunnable();
+    deadline += Date.now() - pausedAt;
+    if (mode === "running") return null;
+    return stop(
+      "cancelled",
+      mode === "manual"
+        ? "Агент остановлен: QA взял управление браузером"
+        : "Агент остановлен пользователем",
+    );
+  };
+
   const askHuman = async (question: string): Promise<string | null> => {
     const requestId = randomUUID();
     await emit(onEvent, { type: "needs_input", requestId, question });
@@ -768,6 +896,8 @@ export async function runAgentSession(
   };
 
   for (;;) {
+    const runtimeBeforeTool = await waitForRuntime();
+    if (runtimeBeforeTool) return runtimeBeforeTool;
     if (Date.now() >= deadline) {
       return stop(
         "time_budget",
@@ -805,8 +935,10 @@ export async function runAgentSession(
     // Ход: до 2 попыток (исходная + 1 ретрай на невалидный ответ), как draft.ts.
     let action: ParsedAction | null = null;
     let lastError = "";
+    let runtimeInterruptedDuringLlm = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       let reply: string;
+      const abortSignal = deps.runtime?.beginLlm();
       try {
         reply = await deps.llm.complete({
           instructions,
@@ -826,14 +958,23 @@ export async function runAgentSession(
                 ],
           temperature: 0,
           pro: input.pro,
+          ...(abortSignal ? { abortSignal } : {}),
         });
       } catch (error) {
+        deps.runtime?.endLlm(abortSignal);
+        if (deps.runtime && deps.runtime.current() !== "running") {
+          // Pause/stop deliberately aborts an in-flight model call. The outer
+          // safe boundary waits or turns it into a terminal user cancellation.
+          runtimeInterruptedDuringLlm = true;
+          break;
+        }
         lastError = `LLM upstream: ${error instanceof Error ? error.message : String(error)}`;
         if (attempt === 0) {
           await emit(onEvent, { type: "retry", reason: lastError });
         }
         continue;
       }
+      deps.runtime?.endLlm(abortSignal);
       try {
         const parsed = parseAgentAction(reply);
         if (parsed.kind === "done") {
@@ -868,6 +1009,9 @@ export async function runAgentSession(
     }
 
     if (!action) {
+      if (runtimeInterruptedDuringLlm) continue;
+      const runtimeInterrupted = await waitForRuntime();
+      if (runtimeInterrupted) return runtimeInterrupted;
       return stop(
         "invalid_response",
         `модель не вернула валидный ответ после ретрая: ${lastError}`,
@@ -937,6 +1081,8 @@ export async function runAgentSession(
     }
 
     // action.kind === "tool"
+    const runtimeInterrupted = await waitForRuntime();
+    if (runtimeInterrupted) return runtimeInterrupted;
     const toolKey = `${action.tool}|${JSON.stringify(action.args)}`;
     if (toolKey === lastToolKey) {
       repeatedToolCount += 1;
@@ -974,7 +1120,7 @@ export async function runAgentSession(
     await emit(onEvent, {
       type: "tool_call",
       tool: action.tool,
-      args: action.args,
+      args: safeAgentToolArgs(action.tool, action.args),
     });
     messages.push({
       role: "assistant",
@@ -1197,35 +1343,100 @@ async function executeTool(
         return { result: "generate_fixture: code обязателен" };
       }
       const rawInputIds = args.inputAssetIds;
-      if (rawInputIds !== undefined && (!Array.isArray(rawInputIds) || rawInputIds.some((id) => typeof id !== "string"))) {
-        return { result: "generate_fixture: inputAssetIds должен быть массивом строк" };
+      if (
+        rawInputIds !== undefined &&
+        (!Array.isArray(rawInputIds) ||
+          rawInputIds.some((id) => typeof id !== "string"))
+      ) {
+        return {
+          result: "generate_fixture: inputAssetIds должен быть массивом строк",
+        };
       }
-      const inputAssetIds = rawInputIds === undefined ? [] : [...new Set(rawInputIds as string[])];
+      const inputAssetIds =
+        rawInputIds === undefined ? [] : [...new Set(rawInputIds as string[])];
       const allowed = new Set(input.assetIds ?? []);
       const unselected = inputAssetIds.filter((id) => !allowed.has(id));
       if (unselected.length > 0) {
-        return { result: `generate_fixture: входные assets не выбраны: ${unselected.join(", ")}` };
+        return {
+          result: `generate_fixture: входные assets не выбраны: ${unselected.join(", ")}`,
+        };
+      }
+      const fixture = safeFixtureIntent(args);
+      if (input.fixtureMode === "ask") {
+        const request: AgentApprovalRequest = {
+          requestId: randomUUID(),
+          action: "generate_fixture",
+          risk: "upload",
+          summary: `Создать тестовый файл «${fixture.fileName}»: ${fixture.purpose}`,
+          args: { ...fixture },
+        };
+        await emit(onEvent, {
+          type: "fixture_requested",
+          requestId: request.requestId,
+          fixture,
+        });
+        await emit(onEvent, { type: "approval_required", request });
+        if (!deps.requestHuman) {
+          return {
+            result: JSON.stringify({ status: "approval_required", request }),
+          };
+        }
+        const pausedAt = Date.now();
+        const response = await deps.requestHuman({
+          kind: "approval",
+          request,
+        });
+        const pausedMs = Date.now() - pausedAt;
+        const approved = response.approved === true && !response.cancelled;
+        await emit(onEvent, {
+          type: "resumed",
+          requestId: request.requestId,
+          response: approved ? "approved" : "rejected",
+        });
+        if (!approved) {
+          return {
+            result: JSON.stringify({
+              status: "rejected",
+              message:
+                response.message?.trim() || "QA не подтвердил создание файла",
+            }),
+            pausedMs,
+          };
+        }
+      } else {
+        await emit(onEvent, { type: "fixture_requested", fixture });
       }
       const generated = await deps.fixtureGenerator.generate({
         projectId,
         code,
-        ...(typeof args.fileName === "string" ? { fileName: args.fileName } : {}),
-        ...(typeof args.mimeType === "string" ? { mimeType: args.mimeType } : {}),
+        ...(typeof args.fileName === "string"
+          ? { fileName: args.fileName }
+          : {}),
+        ...(typeof args.mimeType === "string"
+          ? { mimeType: args.mimeType }
+          : {}),
         inputAssetIds,
         lifecycle: "temporary",
       });
       input.assetIds = [...new Set([...(input.assetIds ?? []), generated.id])];
       input.assets = [
         ...(input.assets ?? []),
-        { id: generated.id, fileName: generated.fileName, mimeType: generated.mimeType },
+        {
+          id: generated.id,
+          fileName: generated.fileName,
+          mimeType: generated.mimeType,
+        },
       ];
       if (deps.browserSession?.addAsset && deps.fixtureBrowserAsset) {
         deps.browserSession.addAsset(deps.fixtureBrowserAsset(generated));
       }
+      const publicAsset = safeGeneratedFixture(generated);
+      await emit(onEvent, { type: "fixture_generated", asset: publicAsset });
       return {
         result: JSON.stringify({
-          asset: { id: generated.id, fileName: generated.fileName, mimeType: generated.mimeType, bytes: generated.bytes },
-          message: "Fixture создан. Используй этот asset.id в upload и upload_asset.",
+          asset: publicAsset,
+          message:
+            "Fixture создан. Используй этот asset.id в upload и upload_asset.",
         }),
       };
     }
@@ -1296,5 +1507,7 @@ async function executeTool(
       return {
         result: await runDryRun(deps, sessionId, env, args.steps, input),
       };
+    default:
+      return { result: `${tool} не поддерживается` };
   }
 }

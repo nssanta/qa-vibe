@@ -28,6 +28,8 @@ export interface LlmCompleteOpts {
   pro?: boolean;
   /** Таймаут запроса, мс (по умолчанию 60_000). */
   timeoutMs?: number;
+  /** Optional caller cancellation (AI-agent pause/stop). */
+  abortSignal?: AbortSignal;
 }
 
 /** Узкий интерфейс LLM-клиента (для подмены в тестах). */
@@ -81,6 +83,11 @@ export class HttpLlmClient implements LlmClient {
     const { baseUrl, apiKey, model } = this.endpoint(opts.pro ?? false);
     const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
     const controller = new AbortController();
+    const abortFromCaller = () => controller.abort();
+    if (opts.abortSignal?.aborted) controller.abort();
+    opts.abortSignal?.addEventListener("abort", abortFromCaller, {
+      once: true,
+    });
     const timer = setTimeout(
       () => controller.abort(),
       opts.timeoutMs ?? 60_000,
@@ -124,6 +131,7 @@ export class HttpLlmClient implements LlmClient {
       throw new LlmError(`LLM запрос не удался: ${(err as Error).message}`);
     } finally {
       clearTimeout(timer);
+      opts.abortSignal?.removeEventListener("abort", abortFromCaller);
     }
   }
 }

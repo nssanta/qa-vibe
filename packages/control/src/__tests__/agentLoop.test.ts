@@ -8,7 +8,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { RunDoc } from "../store/types.js";
+import type { TestAssetDoc } from "../store/types.js";
 import type { Store } from "../store/mongo.js";
+import type { TestAssetGenerator } from "../testAssets/generator.js";
 import type { LlmClient, LlmCompleteOpts } from "../llm/client.js";
 import type { WebFetchClient, WebFetchResult } from "../llm/webFetch.js";
 import type {
@@ -19,6 +21,7 @@ import {
   runAgentSession,
   type AgentEvent,
   type AgentLoopDeps,
+  type AgentSessionInput,
 } from "../llm/agentLoop.js";
 import { FakeCollection } from "./fakeMongo.js";
 
@@ -666,4 +669,103 @@ test("runAgentSession v2: failure возвращает последний вал
 
   assert.equal(result.stopReason, "invalid_response");
   assert.deepEqual(result.partialSteps, VALID_STEPS);
+});
+
+test("runAgentSession: fixtureMode=ask показывает безопасный lifecycle и не пишет код в tool_call", async () => {
+  const { store, runs } = makeStore();
+  const created: TestAssetDoc = {
+    id: "asset.generated-avatar",
+    projectId: "project-fixture",
+    fileName: "avatar.png",
+    mimeType: "image/png",
+    bytes: 123,
+    sha256: "sha",
+    storageKey: "private/path.bin",
+    source: "generated",
+    lifecycle: "temporary",
+    expiresAt: new Date("2030-01-01T00:00:00.000Z"),
+    archived: false,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+  const generator: TestAssetGenerator = {
+    async generate(input) {
+      assert.match(input.code, /ctx\.write/);
+      return created;
+    },
+  };
+  const fixtureSteps = [
+    { type: "open_page", path: "/" },
+    { type: "element_visible", name: "заголовок", text: "Страница" },
+  ];
+  const llm = fakeLlm([
+    JSON.stringify({
+      tool: "generate_fixture",
+      args: {
+        fileName: "avatar.png",
+        mimeType: "image/png",
+        purpose: "проверить загрузку аватара",
+        code: "export default async function(ctx){ await ctx.write({name:'avatar.png',mimeType:'image/png',data:'x'}) }",
+      },
+    }),
+    JSON.stringify({ tool: "dry_run", args: { steps: fixtureSteps } }),
+    JSON.stringify({ done: { steps: fixtureSteps, summary: "готово" } }),
+  ]);
+  const { events, onEvent } = collectEvents();
+  const input: AgentSessionInput = {
+    description: "загрузить новый аватар",
+    fixtureMode: "ask" as const,
+    executionContext: {
+      projectId: "project-fixture",
+      targetId: "target",
+      target: {
+        id: "target",
+        name: "Target",
+        env: "qa",
+        webUrl: "https://target.example",
+        riskClass: "safe" as const,
+      },
+      packRefs: [{ id: "generic-web", version: "1" }],
+      safetyMode: "safe" as const,
+    },
+  };
+  const result = await runAgentSession(
+    {
+      llm,
+      webFetch: fakeWebFetch(),
+      store,
+      catalogPath: "/nonexistent/catalog.json",
+      runner: makeFakeRunner(runs),
+      fixtureGenerator: generator,
+      requestHuman: async (request) => {
+        assert.equal(request.kind, "approval");
+        assert.equal(request.request.action, "generate_fixture");
+        assert.doesNotMatch(JSON.stringify(request.request), /ctx\.write/);
+        return { approved: true };
+      },
+      dryRunPollMs: 5,
+    },
+    input,
+    onEvent,
+  );
+
+  assert.equal(result.stopReason, "done");
+  assert.deepEqual(input.assetIds, [created.id]);
+  const requested = events.find((event) => event.type === "fixture_requested");
+  assert.equal(requested?.type, "fixture_requested");
+  if (requested?.type === "fixture_requested") {
+    assert.equal(requested.fixture.fileName, "avatar.png");
+    assert.equal(requested.fixture.purpose, "проверить загрузку аватара");
+  }
+  const generated = events.find((event) => event.type === "fixture_generated");
+  assert.equal(generated?.type, "fixture_generated");
+  if (generated?.type === "fixture_generated") {
+    assert.equal(generated.asset.id, created.id);
+    assert.equal(generated.asset.expiresAt, "2030-01-01T00:00:00.000Z");
+  }
+  const call = events.find((event) => event.type === "tool_call");
+  assert.equal(call?.type, "tool_call");
+  if (call?.type === "tool_call") {
+    assert.doesNotMatch(JSON.stringify(call.args), /ctx\.write/);
+  }
 });
