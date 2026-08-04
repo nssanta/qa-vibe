@@ -205,12 +205,12 @@ export function CatalogScenarioCard({
   const sourceLabel = isCustom
     ? "тест проекта"
     : scenario.packId !== undefined && scenario.packId !== ""
-      ? `pack: ${scenario.packId}`
+      ? `источник: ${scenario.packId}`
       : "встроенный тест";
   const sourceTitle = isCustom
     ? "Свой тест текущего проекта: его можно изменить в мастере."
     : scenario.packId !== undefined && scenario.packId !== ""
-      ? `Тест поставлен подключённым product-pack «${scenario.packId}».`
+      ? `Тест получен из подключённого источника «${scenario.packId}».`
       : "Встроенный тест проекта: для правки сначала создай свою копию.";
 
   return (
@@ -482,7 +482,7 @@ export function CatalogScenarioCard({
                 <p className="scenario-card__code-note">
                   🔒{" "}
                   {scenario.packId !== undefined && scenario.packId !== ""
-                    ? `Тест подключённого pack «${scenario.packId}»`
+                    ? `Тест из подключённого источника «${scenario.packId}»`
                     : "Встроенный тест"}
                   {" — "}исходник не меняется из панели. Скопируй его как свой
                   тест, чтобы адаптировать шаги под этот проект.

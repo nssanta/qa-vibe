@@ -406,7 +406,7 @@ export function CatalogFolderBoard({
 
       <p className="catalog-folders__intro hint">
         Только свои редактируемые тесты этого проекта. Шаблоны и тесты
-        подключённого pack-а сначала скопируй как свои.
+        из исходного репозитория сначала скопируй как свои.
       </p>
 
       {groupsNotReady && (
