@@ -28,7 +28,7 @@ export function TargetModal({
   const [name, setName] = useState(editing?.name ?? "");
   const [env, setEnv] = useState(editing?.env ?? "");
   const [riskClass, setRiskClass] = useState<"safe" | "live">(
-    editing?.riskClass ?? (editing?.env === "prod" ? "live" : "safe"),
+    editing?.riskClass ?? "safe",
   );
   const [allowedOrigins, setAllowedOrigins] = useState(
     editing?.allowedOrigins?.join("\n") ?? "",

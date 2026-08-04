@@ -21,12 +21,12 @@ import { InfoTip } from "../components/InfoTip";
 import { confirmDialog } from "../components/ConfirmModal";
 import { SkeletonRows } from "../components/Skeleton";
 import { Switch } from "../components/Switch";
+import { TestAssetsPicker } from "../components/TestAssetsPicker";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import {
   takeCatalogCreateFolderIntent,
   useFetch,
   useSelectedAccount,
-  useSelectedEnv,
   useSelectedSession,
   type Route,
 } from "../hooks";
@@ -188,10 +188,12 @@ function Stepper({ stage }: { stage: 1 | 2 | 3 }): JSX.Element {
 function ParamField({
   step,
   param,
+  assetIds,
   onChange,
 }: {
   step: DraftStep;
   param: StepParamDoc;
+  assetIds?: readonly string[];
   onChange: (name: string, value: unknown) => void;
 }): JSX.Element {
   const isArray = isArrayParam(param);
@@ -243,7 +245,17 @@ function ParamField({
         )}
         <InfoTip text={param.description} />
       </span>
-      {isArray ? (
+      {step.type === "upload_asset" && param.name === "assetId" ? (
+        <select
+          value={readStringField(step, param.name)}
+          onChange={(e) => onChange(param.name, e.target.value)}
+        >
+          <option value="">Сначала выбери файл выше</option>
+          {(assetIds ?? []).map((assetId) => (
+            <option key={assetId} value={assetId}>{assetId}</option>
+          ))}
+        </select>
+      ) : isArray ? (
         <textarea
           rows={2}
           placeholder="по одному значению на строку"
@@ -295,6 +307,7 @@ function TimelineStep({
   index,
   total,
   template,
+  assetIds,
   open,
   onToggle,
   onChangeField,
@@ -305,6 +318,7 @@ function TimelineStep({
   index: number;
   total: number;
   template: StepTemplateDoc | undefined;
+  assetIds: readonly string[];
   open: boolean;
   onToggle: () => void;
   onChangeField: (name: string, value: unknown) => void;
@@ -415,6 +429,7 @@ function TimelineStep({
                     key={p.name}
                     step={step}
                     param={p}
+                    assetIds={assetIds}
                     onChange={onChangeField}
                   />
                 ))}
@@ -466,6 +481,8 @@ export function CreateSection({
 
   const [stage, setStage] = useState<1 | 2 | 3>(1);
   const [description, setDescription] = useState("");
+  /** Assets are selected explicitly; the agent never receives arbitrary local files. */
+  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
   const [steps, setSteps] = useState<DraftStep[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   /** Индексы раскрытых шагов таймлайна (для правки параметров). */
@@ -515,7 +532,6 @@ export function CreateSection({
   // лимит сообщений) — глобальный выбор, тот же, что на Дашборде/в Каталоге.
   const [account] = useSelectedAccount();
   const [sessionName] = useSelectedSession();
-  const [selectedEnv] = useSelectedEnv();
   const activeProjectQuery = useFetch((signal) => getActiveProject(signal), {
     intervalMs: 30_000,
   });
@@ -533,6 +549,14 @@ export function CreateSection({
         setTitle(res.scenario.title);
         setScenarioDesc(res.scenario.description ?? "");
         setSteps(res.scenario.steps.map((s) => ({ ...s })));
+        setSelectedAssetIds(
+          res.scenario.steps
+            .flatMap((step) =>
+              step.type === "upload_asset" && typeof step.assetId === "string"
+                ? [step.assetId]
+                : [],
+            ),
+        );
         setStage(2);
       })
       .catch((err) => {
@@ -593,22 +617,21 @@ export function CreateSection({
     setDraftError(null);
     try {
       const selected = parseAccountKeyForRun(account);
-      const runEnv = selectedEnv;
-      const target = activeProjectQuery.data?.project.targets.find(
-        (candidate) => candidate.env === runEnv,
+      const project = activeProjectQuery.data?.project;
+      const target = project?.targets.find(
+        (candidate) => candidate.id === project.activeTargetId,
       );
       if (!target) {
         throw new Error(
-          `В активном проекте нет точной цели для «${runEnv}». Сначала добавь её в «Проекты».`,
+          "В проекте не выбрана точная цель. Открой «Проекты» и выбери сайт для проверки.",
         );
       }
-      const isLive =
-        target.riskClass === "live" ||
-        (target.riskClass === undefined && target.env === "prod");
+      const runEnv = target.env;
+      const isLive = target.riskClass === "live";
       if (isLive) {
         const confirmed = await confirmDialog({
           title: "Браузерный агент на live-сайте",
-          message: `Агент откроет ${target.webUrl}. Опасные действия всё равно потребуют отдельного подтверждения. Продолжить?`,
+          message: `Агент откроет ${target.webUrl}${selectedAssetIds.length > 0 ? ` и сможет приложить ${selectedAssetIds.length} выбранн. файл(а)` : ""}. Обычные шаги этого сценария подтверждаются один раз; удаление, оплата и чувствительные действия всё равно остановят агента.`,
           confirmLabel: "Открыть live-сайт",
           cancelLabel: "Отмена",
           danger: true,
@@ -620,6 +643,7 @@ export function CreateSection({
         env: runEnv,
         targetId: target.id,
         safetyMode: isLive ? "confirmed" : "safe",
+        ...(selectedAssetIds.length > 0 ? { assetIds: selectedAssetIds } : {}),
         ...(selected
           ? {
               accountId: selected.accountId,
@@ -855,14 +879,34 @@ export function CreateSection({
     }
   };
 
-  /** Dry-run: запустить только что сохранённый сценарий на dev и уйти в живую деталку. */
+  /** Проверка сохранённого сценария на точно выбранной цели проекта. */
   const dryRun = async (): Promise<void> => {
     if (savedId === null) return;
     setDryRunning(true);
     try {
+      const project = activeProjectQuery.data?.project;
+      const target = project?.targets.find(
+        (candidate) => candidate.id === project.activeTargetId,
+      );
+      if (!target) {
+        throw new Error("В проекте не выбрана цель. Выбери сайт в разделе «Проекты».");
+      }
+      const isLive = target.riskClass === "live";
+      if (isLive) {
+        const confirmed = await confirmDialog({
+          title: `Запустить тест на «${target.name}»`,
+          message: `Сценарий будет выполнен на ${target.webUrl}. Продолжить?`,
+          confirmLabel: "Запустить",
+          cancelLabel: "Отмена",
+          danger: true,
+        });
+        if (!confirmed) return;
+      }
       const parsedAccount = parseAccountKeyForRun(account);
       const res = await createRun({
-        env: "dev",
+        env: target.env,
+        targetId: target.id,
+        safetyMode: isLive ? "confirmed" : "safe",
         scenarios: [savedId],
         actor: "panel",
         live: dryRunLive ? true : undefined,
@@ -960,7 +1004,7 @@ export function CreateSection({
             <button onClick={() => void dryRun()} disabled={dryRunning}>
               {dryRunning
                 ? "Запускаю…"
-                : "▶ Проверить прямо сейчас (dry-run @ dev)"}
+                : "▶ Проверить на выбранном сайте"}
             </button>
             <button
               className="wizard-btn-ghost"
@@ -1041,6 +1085,10 @@ export function CreateSection({
                     onChange={(e) => setDescription(e.target.value)}
                   />
                 </label>
+                <TestAssetsPicker
+                  selectedIds={selectedAssetIds}
+                  onChange={setSelectedAssetIds}
+                />
 
                 {drafting || agenting ? (
                   <div className="wizard-drafting">
@@ -1110,9 +1158,15 @@ export function CreateSection({
                 </div>
                 <p className="hint">
                   Браузерный агент откроет:{" "}
-                  {activeProjectQuery.data?.project.targets.find(
-                    (target) => target.env === selectedEnv,
-                  )?.webUrl ?? `цель «${selectedEnv}» не настроена`}
+                  {(() => {
+                    const project = activeProjectQuery.data?.project;
+                    const target = project?.targets.find(
+                      (item) => item.id === project.activeTargetId,
+                    );
+                    return target
+                      ? `${target.name}: ${target.webUrl}`
+                      : "сначала выбери цель в «Проекты»";
+                  })()}
                   {account !== "" ? ` · аккаунт: ${account}` : " · гость"}
                 </p>
 
@@ -1187,6 +1241,15 @@ export function CreateSection({
               </div>
             )}
 
+            <TestAssetsPicker
+              selectedIds={selectedAssetIds}
+              onChange={setSelectedAssetIds}
+            />
+            <p className="hint">
+              Для шага «Приложить тестовый файл» выбери assetId из этого списка —
+              так сценарий не зависит от файлов на компьютере QA.
+            </p>
+
             {/* ── ИИ-правка текущих шагов по инструкции ────────────────────── */}
             {steps.length > 0 && (
               <div
@@ -1242,6 +1305,7 @@ export function CreateSection({
                     index={i}
                     total={steps.length}
                     template={templatesByType.get(s.type)}
+                    assetIds={selectedAssetIds}
                     open={expanded.has(i)}
                     onToggle={() => toggleExpand(i)}
                     onChangeField={(name, value) => changeField(i, name, value)}

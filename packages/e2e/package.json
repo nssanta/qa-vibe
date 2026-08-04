@@ -30,6 +30,7 @@
     "typescript": "~5.9.3"
   },
   "dependencies": {
-    "@qa/catalog": "^0.1.0"
+    "@qa/catalog": "^0.1.0",
+    "pngjs": "^7.0.0"
   }
 }

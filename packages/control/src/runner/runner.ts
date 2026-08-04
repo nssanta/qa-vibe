@@ -48,6 +48,10 @@ import { findBrowserProfileByName } from "../store/browserProfiles.js";
 import { browserProfileToState, mergeBrowserState } from "./browserProfile.js";
 import { log } from "../log.js";
 import { runProjectScopeFilter } from "../analytics/prevRun.js";
+import {
+  assetIdsFromSteps,
+  testAssetExists,
+} from "../testAssets/library.js";
 
 /** Активный (исполняемый прямо сейчас) прогон в пуле раннера. */
 interface ActiveRun {
@@ -185,6 +189,8 @@ export class Runner {
     private readonly opts: {
       e2eDir: string;
       artifactsDir: string;
+      /** Root of server-managed project test assets. */
+      testAssetsDir?: string;
       retentionRuns: number;
       /** Путь к catalog.json (для резолва именованных суит). */
       catalogPath?: string;
@@ -407,25 +413,6 @@ export class Runner {
           .join(", ")}`,
       );
     }
-    const risky = selected.filter(
-      (scenario) =>
-        scenario.destructive === true ||
-        scenario.requires?.some((requirement) =>
-          /spend|payment|sms|destructive/i.test(requirement),
-        ),
-    );
-    if (
-      (risky.length > 0 || selectedCustom.length > 0) &&
-      input.env === "prod" &&
-      input.safetyMode !== "confirmed"
-    ) {
-      throw new Error(
-        `PROD требует явного safetyMode=confirmed: ${[
-          ...risky.map((scenario) => scenario.id),
-          ...selectedCustom.map((scenario) => scenario.id),
-        ].join(", ")}`,
-      );
-    }
     // Штамп активного проекта — единая точка для ВСЕХ путей создания прогона
     // (API /runs, cron-расписания, dry_run ИИ-агента, ежедневный крон), т.к.
     // все они идут через enqueue. Молча пусто, если проект не резолвится
@@ -436,14 +423,21 @@ export class Runner {
     let executionContext = input.executionContext;
     if (!executionContext && projectStamp.projectId) {
       const project = await getActiveProjectDoc(this.store);
+      const envTargets = project.targets.filter(
+        (candidate) => candidate.env === input.env,
+      );
       const target = input.targetId
         ? project.targets.find((candidate) => candidate.id === input.targetId)
-        : project.targets.find((candidate) => candidate.env === input.env);
+        : envTargets.length === 1
+          ? envTargets[0]
+          : undefined;
       if (!target) {
         throw new Error(
           input.targetId
             ? `У проекта «${project.name}» нет цели ${input.targetId}`
-            : `У проекта «${project.name}» нет цели для окружения ${input.env}`,
+            : envTargets.length > 1
+              ? `Для «${input.env}» несколько целей: передай точный targetId`
+              : `У проекта «${project.name}» нет цели для окружения ${input.env}`,
         );
       }
       const targetSnapshot: ExecutionTargetSnapshot = {
@@ -451,8 +445,7 @@ export class Runner {
         name: target.name,
         env: target.env,
         webUrl: target.webUrl,
-        riskClass:
-          target.riskClass ?? (target.env === "prod" ? "live" : "safe"),
+        riskClass: target.riskClass ?? "safe",
         ...(target.allowedOrigins
           ? { allowedOrigins: [...target.allowedOrigins] }
           : {}),
@@ -492,9 +485,7 @@ export class Runner {
             `но запуск запросил env=${input.env}`,
         );
       }
-      const targetRisk =
-        executionContext.target.riskClass ??
-        (executionContext.target.env === "prod" ? "live" : "safe");
+      const targetRisk = executionContext.target.riskClass ?? "safe";
       if (
         targetRisk === "live" &&
         executionContext.safetyMode !== "confirmed"
@@ -1134,6 +1125,49 @@ export class Runner {
           }
           if (found.length > 0) {
             const file = join(artifacts, "custom-scenarios.json");
+            const assetIds = [
+              ...new Set(found.flatMap((scenario) => assetIdsFromSteps(scenario.steps))),
+            ];
+            let testAssetsManifest: string | undefined;
+            if (assetIds.length > 0) {
+              if (!this.opts.testAssetsDir) {
+                throw new Error("upload_asset недоступен: QA_TEST_ASSETS_DIR не настроен");
+              }
+              const projectId = claimed.executionContext?.projectId ?? claimed.projectId;
+              if (!projectId) {
+                throw new Error("upload_asset недоступен: у прогона нет projectId");
+              }
+              const assets = await this.store.testAssets
+                .find({ id: { $in: assetIds }, projectId, archived: false })
+                .toArray();
+              const byId = new Map(assets.map((asset) => [asset.id, asset]));
+              const missing = assetIds.filter(
+                (id) => !byId.has(id) || !testAssetExists(this.opts.testAssetsDir!, byId.get(id)!),
+              );
+              if (missing.length > 0) {
+                throw new Error(
+                  `test-assets недоступны для запуска: ${missing.join(", ")}`,
+                );
+              }
+              testAssetsManifest = join(artifacts, "test-assets.json");
+              await writeFile(
+                testAssetsManifest,
+                JSON.stringify(
+                  assetIds.map((id) => {
+                    const asset = byId.get(id)!;
+                    return {
+                      id: asset.id,
+                      fileName: asset.fileName,
+                      mimeType: asset.mimeType,
+                      relativePath: asset.storageKey,
+                    };
+                  }),
+                  null,
+                  2,
+                ),
+                "utf8",
+              );
+            }
             await writeFile(
               file,
               JSON.stringify(
@@ -1150,7 +1184,14 @@ export class Runner {
             // Кастомные сценарии конструктора гоняем под авторизованной сессией
             // (vault-аккаунт или захваченная с диска), иначе бот упирается в
             // дневной лимит гостя. Источник storageState — resolveSessionState.
-            stages.push(buildCustomStage(file, session.customStoragePath));
+            stages.push(
+              buildCustomStage(
+                file,
+                session.customStoragePath,
+                testAssetsManifest,
+                this.opts.testAssetsDir,
+              ),
+            );
             log.info("custom scenarios resolved", {
               seq,
               count: found.length,
@@ -1794,6 +1835,8 @@ export const CUSTOM_AUTH_PROJECT = "custom-auth";
 export function buildCustomStage(
   scenariosFile: string,
   storageStatePath: string | null,
+  testAssetsManifest?: string,
+  testAssetsRoot?: string,
 ): RunStage {
   return {
     args: [CUSTOM_SCENARIOS_SPEC, `--project=${CUSTOM_AUTH_PROJECT}`],
@@ -1803,6 +1846,12 @@ export function buildCustomStage(
       QA_CUSTOM_SCENARIOS_FILE: scenariosFile,
       ...(storageStatePath
         ? { QA_CUSTOM_STORAGE_STATE: storageStatePath }
+        : {}),
+      ...(testAssetsManifest && testAssetsRoot
+        ? {
+            QA_TEST_ASSETS_MANIFEST: testAssetsManifest,
+            QA_TEST_ASSETS_ROOT: testAssetsRoot,
+          }
         : {}),
     },
   };

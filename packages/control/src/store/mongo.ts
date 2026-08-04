@@ -27,6 +27,7 @@ import type {
   ScenarioGroupDoc,
   ScheduleDoc,
   SeqCounterDoc,
+  TestAssetDoc,
   VaultAccountDoc,
   VaultSessionDoc,
   VisualBaselineDoc,
@@ -118,6 +119,9 @@ export class Store {
     await this.knownIssues.createIndex({ active: 1, projectId: 1 });
     await this.customScenarios.createIndex({ id: 1 }, { unique: true });
     await this.customScenarios.createIndex({ archived: 1 });
+    await this.testAssets.createIndex({ id: 1 }, { unique: true });
+    await this.testAssets.createIndex({ projectId: 1, archived: 1, createdAt: -1 });
+    await this.testAssets.createIndex({ expiresAt: 1 }, { sparse: true });
     await this.aiDiagnoses.createIndex(
       { runSeq: 1, testId: 1 },
       { unique: true },
@@ -273,6 +277,11 @@ export class Store {
 
   get customScenarios(): Collection<CustomScenarioDoc> {
     return this.db.collection<CustomScenarioDoc>("custom_scenarios");
+  }
+
+  /** Project-scoped binary fixture metadata. Bytes live outside Mongo. */
+  get testAssets(): Collection<TestAssetDoc> {
+    return this.db.collection<TestAssetDoc>("test_assets");
   }
 
   get aiDiagnoses(): Collection<AiDiagnosisDoc> {

@@ -233,6 +233,38 @@ export const UploadFileStepSchema = z.object({
 });
 
 /**
+ * Шаг `upload_asset` — приложить файл из проектной библиотеки тестовых данных.
+ *
+ * В отличие от legacy `upload_file`, сценарий хранит только непрозрачный
+ * `assetId`, а путь к реальному файлу резолвит control-plane перед запуском.
+ * `selector` указывает на настоящий `<input type=file>` конкретного продукта,
+ * поэтому шаг пригоден и для generic-проектов, не только для Maracuya.
+ */
+export const UploadAssetStepSchema = z.object({
+  type: z.literal("upload_asset"),
+  assetId: nonEmpty,
+  selector: nonEmpty,
+  name: nonEmpty,
+  /** Необязательный элемент, который появляется только после готовности upload. */
+  readySelector: nonEmpty.optional(),
+  timeoutMs,
+});
+
+/**
+ * Шаг `expect_image_output` — дождаться результата-изображения. Опциональная
+ * цветовая проверка предназначена для синтетических детерминированных fixture
+ * (например, «красный квадрат стал синим»), а не для вероятностной оценки фото.
+ */
+export const ExpectImageOutputStepSchema = z.object({
+  type: z.literal("expect_image_output"),
+  selector: nonEmpty,
+  name: nonEmpty,
+  expectedColor: z.enum(["red", "green", "blue", "yellow"]).optional(),
+  minColorRatio: z.number().min(0).max(1).optional(),
+  timeoutMs,
+});
+
+/**
  * Шаг `login_email_code` — вход по одноразовому коду на почту через UI-форму
  * `/auth/login`: ввести email → отправить (форма шлёт код) → получить код
  * (стратегия codeRetrieval: mongo/hitl/env, см. e2e config) → ввести код →
@@ -329,6 +361,8 @@ const StepUnionSchema = z.discriminatedUnion("type", [
   ExpectCountStepSchema,
   ExpectAttributeStepSchema,
   UploadFileStepSchema,
+  UploadAssetStepSchema,
+  ExpectImageOutputStepSchema,
   LoginEmailCodeStepSchema,
   LogoutStepSchema,
   EvalJsStepSchema,
@@ -746,6 +780,71 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
     ],
   },
   {
+    type: "upload_asset",
+    description:
+      "Приложить файл из выбранной библиотеки тестовых данных через file-input страницы.",
+    params: [
+      {
+        name: "assetId",
+        type: "string",
+        required: true,
+        description: "ID asset из библиотеки тестовых данных проекта.",
+      },
+      {
+        name: "selector",
+        type: "string",
+        required: true,
+        description: "CSS-селектор input[type=file] на целевой странице.",
+      },
+      {
+        name: "name",
+        type: "string",
+        required: true,
+        description: "Человекочитаемое имя шага для отчёта.",
+      },
+      {
+        name: "readySelector",
+        type: "string",
+        required: false,
+        description:
+          "Селектор признака, что загрузка завершилась (например preview вложения).",
+      },
+      TIMEOUT_MS_PARAM,
+    ],
+  },
+  {
+    type: "expect_image_output",
+    description:
+      "Дождаться нового изображения в результате; для synthetic fixture можно проверить доминирующий цвет.",
+    params: [
+      {
+        name: "selector",
+        type: "string",
+        required: true,
+        description: "CSS-селектор результата-изображения.",
+      },
+      {
+        name: "name",
+        type: "string",
+        required: true,
+        description: "Человекочитаемое имя проверки для отчёта.",
+      },
+      {
+        name: "expectedColor",
+        type: "string",
+        required: false,
+        description: "red | green | blue | yellow; только для детерминированного fixture.",
+      },
+      {
+        name: "minColorRatio",
+        type: "number",
+        required: false,
+        description: "Минимальная доля пикселей ожидаемого цвета (по умолчанию 0.25).",
+      },
+      TIMEOUT_MS_PARAM,
+    ],
+  },
+  {
     type: "login_email_code",
     description:
       "Войти по коду на почту через форму /auth/login (email → код → /chat).",
@@ -844,6 +943,10 @@ export function describeStep(step: Step): string {
       return `expect_attribute: ${step.name}`;
     case "upload_file":
       return `upload_file: ${step.fileName ?? "файл по умолчанию"}`;
+    case "upload_asset":
+      return `upload_asset: ${step.name}`;
+    case "expect_image_output":
+      return `expect_image_output: ${step.name}`;
     case "login_email_code":
       return `login_email_code: ${step.email ?? "тест-аккаунт"}`;
     case "logout":

@@ -62,7 +62,7 @@ export async function resolveLogSource(
   fetchImpl: typeof fetch = fetch,
   vault?: Pick<Vault, "openOpaqueSecret">,
 ): Promise<ResolvedLogSource | null> {
-  let project: Awaited<ReturnType<typeof getActiveProjectAndTarget>>["project"];
+  let project: Awaited<ReturnType<typeof getActiveProjectAndTarget>>["project"] | undefined;
   try {
     ({ project } = await getActiveProjectAndTarget(store));
   } catch {

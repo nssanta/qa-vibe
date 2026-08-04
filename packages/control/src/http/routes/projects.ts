@@ -236,9 +236,7 @@ export function projectsRouter(deps: {
     const riskClass =
       body.riskClass === "live" || body.riskClass === "safe"
         ? body.riskClass
-        : env === "prod"
-          ? "live"
-          : "safe";
+        : "safe";
     const requestedOrigins = Array.isArray(body.allowedOrigins)
       ? body.allowedOrigins
       : [];

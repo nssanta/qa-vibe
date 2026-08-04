@@ -1,0 +1,19 @@
+# Internal broker: it alone gets Docker's socket to create disposable fixture
+# jobs. It is not published to the host and the jobs get neither this socket
+# nor any host volume.
+FROM node:24-bookworm
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends docker.io ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /srv
+COPY packages/fixture-sandbox/server.mjs /srv/server.mjs
+COPY packages/fixture-sandbox/job /srv/job
+
+ENV PORT=8092 \
+    QA_FIXTURE_JOB_IMAGE=qa-fixture-job:local-v8
+EXPOSE 8092
+HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=30 \
+  CMD node -e "fetch('http://127.0.0.1:8092/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["node", "/srv/server.mjs"]

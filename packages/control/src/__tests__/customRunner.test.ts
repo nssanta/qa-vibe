@@ -65,6 +65,17 @@ test("buildCustomStage: гоняет спеку в проекте custom-auth п
   assert.equal(stage.env?.QA_CUSTOM_STORAGE_STATE, "/e2e/.auth/user.json");
 });
 
+test("buildCustomStage: передаёт E2E только манифест выбранных test-assets", () => {
+  const stage = buildCustomStage(
+    "/tmp/custom.json",
+    "/e2e/.auth/user.json",
+    "/artifacts/run-1/test-assets.json",
+    "/test-assets",
+  );
+  assert.equal(stage.env?.QA_TEST_ASSETS_MANIFEST, "/artifacts/run-1/test-assets.json");
+  assert.equal(stage.env?.QA_TEST_ASSETS_ROOT, "/test-assets");
+});
+
 test("buildCustomStage + collapseToLiveStage: в live срезается --project, env и файл сохраняются", () => {
   const collapsed = collapseToLiveStage([
     buildCustomStage("/tmp/custom.json", "/e2e/.auth/user.json"),

@@ -9,11 +9,12 @@
  * и MessageList, а не дублируют селекторы.
  */
 
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Download, type Page } from "@playwright/test";
+import { PNG } from "pngjs";
 import type { Step } from "@qa/catalog";
 import { LoginPage } from "../pages/LoginPage";
 import { AttachmentPicker } from "../pages/components/AttachmentPicker";
@@ -81,6 +82,65 @@ const UPLOAD_ASSETS_DIR = resolve(
 
 /** Ассет по умолчанию для `upload_file`, если `fileName` не задан. */
 const DEFAULT_UPLOAD_ASSET = "qa-facts.txt";
+
+interface TestAssetManifestEntry {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  relativePath: string;
+}
+
+/** Resolve only assets explicitly authorized for this run by control-plane. */
+function resolveTestAsset(assetId: string): {
+  fileName: string;
+  mimeType: string;
+  path: string;
+} {
+  const manifestPath = (process.env.QA_TEST_ASSETS_MANIFEST ?? "").trim();
+  const root = (process.env.QA_TEST_ASSETS_ROOT ?? "").trim();
+  expect(manifestPath, "QA_TEST_ASSETS_MANIFEST не задан для upload_asset").not.toBe("");
+  expect(root, "QA_TEST_ASSETS_ROOT не задан для upload_asset").not.toBe("");
+  let entries: TestAssetManifestEntry[];
+  try {
+    entries = JSON.parse(readFileSync(manifestPath, "utf8")) as TestAssetManifestEntry[];
+  } catch (error) {
+    throw new Error(`не удалось прочитать manifest тестовых данных: ${String(error)}`);
+  }
+  const entry = entries.find((candidate) => candidate.id === assetId);
+  expect(entry, `asset «${assetId}» не разрешён для этого прогона`).toBeTruthy();
+  const base = resolve(root);
+  const path = resolve(base, entry!.relativePath);
+  const rel = relative(base, path);
+  expect(
+    rel !== "" && !rel.startsWith("..") && !isAbsolute(rel),
+    `asset «${assetId}» указывает за пределы библиотеки тестовых данных`,
+  ).toBeTruthy();
+  expect(existsSync(path), `файл asset «${entry!.fileName}» не найден`).toBeTruthy();
+  return { fileName: entry!.fileName, mimeType: entry!.mimeType, path };
+}
+
+function colorRatio(png: PNG, color: "red" | "green" | "blue" | "yellow"): number {
+  let matched = 0;
+  let opaque = 0;
+  for (let i = 0; i < png.data.length; i += 4) {
+    const r = png.data[i]!;
+    const g = png.data[i + 1]!;
+    const b = png.data[i + 2]!;
+    const a = png.data[i + 3]!;
+    if (a < 32) continue;
+    opaque += 1;
+    const hit =
+      color === "red"
+        ? r >= 110 && r > g * 1.35 && r > b * 1.35
+        : color === "green"
+          ? g >= 90 && g > r * 1.2 && g > b * 1.2
+          : color === "blue"
+            ? b >= 110 && b > r * 1.35 && b > g * 1.15
+            : r >= 110 && g >= 110 && b < Math.min(r, g) * 0.65;
+    if (hit) matched += 1;
+  }
+  return opaque === 0 ? 0 : matched / opaque;
+}
 
 /**
  * Сравнивает два PNG-скриншота на побайтовую идентичность (размер + хэш).
@@ -322,6 +382,40 @@ export async function executeStep(
           value,
           `${step.name}: атрибут «${step.attribute}» должен присутствовать на элементе`,
         ).not.toBeNull();
+      }
+      return;
+    }
+    case "upload_asset": {
+      const asset = resolveTestAsset(step.assetId);
+      const input = page.locator(step.selector).first();
+      await expect(input, `${step.name}: input для файла должен быть доступен`).toBeAttached({
+        timeout: step.timeoutMs ?? timeouts.element,
+      });
+      await input.setInputFiles({
+        name: asset.fileName,
+        mimeType: asset.mimeType,
+        buffer: readFileSync(asset.path),
+      });
+      if (step.readySelector) {
+        await expect(page.locator(step.readySelector).first()).toBeVisible({
+          timeout: step.timeoutMs ?? timeouts.element,
+        });
+      }
+      return;
+    }
+    case "expect_image_output": {
+      const image = page.locator(step.selector).last();
+      await expect(image, `${step.name}: результат-изображение не появился`).toBeVisible({
+        timeout: step.timeoutMs ?? timeouts.chatReply,
+      });
+      if (step.expectedColor) {
+        const shot = await image.screenshot({ type: "png" });
+        const ratio = colorRatio(PNG.sync.read(shot), step.expectedColor);
+        const min = step.minColorRatio ?? 0.25;
+        expect(
+          ratio,
+          `${step.name}: доля цвета ${step.expectedColor} = ${ratio.toFixed(3)}, ожидалось ≥ ${min}`,
+        ).toBeGreaterThanOrEqual(min);
       }
       return;
     }

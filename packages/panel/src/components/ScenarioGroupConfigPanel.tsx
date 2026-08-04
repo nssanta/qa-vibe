@@ -15,7 +15,6 @@ import {
 } from "../api/scenarioGroups";
 import { KNOWN_ENVS } from "../constants";
 import { useEscapeToClose, useFetch, type Route } from "../hooks";
-import { resolveTargetHost } from "../target";
 import type { ScenarioMeta } from "../types";
 import { confirmDialog } from "./ConfirmModal";
 import { InfoTip } from "./InfoTip";
@@ -183,7 +182,6 @@ export function ScenarioGroupConfigPanel({
     intervalMs: 30000,
   });
   const activeProject = activeProjectQuery.data?.project ?? null;
-  const activeTarget = activeProjectQuery.data?.target ?? null;
   const accountOptions: SelectOption[] = useMemo(() => {
     const emails = new Set<string>();
     for (const a of accountsQuery.data?.accounts ?? []) emails.add(a.email);
@@ -323,15 +321,20 @@ export function ScenarioGroupConfigPanel({
   );
 
   const onRunFanout = async (): Promise<void> => {
-    if (env === "prod") {
+    const effectiveEnvs = new Set([
+      env,
+      ...Object.values(draft)
+        .map((override) => override.env)
+        .filter((value): value is string => value !== undefined && value !== ""),
+    ]);
+    const liveTargets = (activeProject?.targets ?? []).filter(
+      (target) => effectiveEnvs.has(target.env) && target.riskClass === "live",
+    );
+    if (liveTargets.length > 0) {
       const ok = await confirmDialog({
-        title: "Запуск по БОЕВОМУ проду",
-        message: `Набор «${group.title}» (гибкий запуск по конфигу) пойдёт на боевом ${resolveTargetHost(
-          activeProject,
-          activeTarget,
-          env,
-        )} в ПОЛНОМ режиме — деструктивные действия и трата кредитов разрешены. Продолжить?`,
-        confirmLabel: "Запустить на проде",
+        title: "Запуск на живом сайте",
+        message: `Набор «${group.title}» затронет: ${liveTargets.map((target) => `${target.name} — ${target.webUrl}`).join("; ")}. Продолжить?`,
+        confirmLabel: "Подтвердить запуск",
         cancelLabel: "Отмена",
         danger: true,
       });
@@ -343,6 +346,7 @@ export function ScenarioGroupConfigPanel({
       const res = await runGroupFanout(group.name, {
         env,
         actor: "panel",
+        ...(liveTargets.length > 0 ? { safetyMode: "confirmed" as const } : {}),
         ...(accountId !== undefined
           ? {
               accountId,

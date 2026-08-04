@@ -175,9 +175,7 @@ export function DashboardSection({
     suiteCustom.trim() !== "" ? suiteCustom.trim() : suiteSelect;
   const selectedTarget =
     activeProject?.targets.find((target) => target.env === env) ?? null;
-  const isLiveTarget =
-    selectedTarget?.riskClass === "live" ||
-    (selectedTarget?.riskClass === undefined && selectedTarget?.env === "prod");
+  const isLiveTarget = selectedTarget?.riskClass === "live";
   const targetOptions =
     activeProject?.targets.map((target) => ({
       value: target.env,

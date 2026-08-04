@@ -555,6 +555,7 @@ export function scenarioGroupsRouter(deps: {
       browserState,
       browserProfile,
       live,
+      safetyMode,
       actor,
     } = req.body as {
       env?: string;
@@ -573,6 +574,7 @@ export function scenarioGroupsRouter(deps: {
        */
       browserProfile?: string;
       live?: boolean;
+      safetyMode?: "safe" | "confirmed";
       actor?: string;
     };
     if (!env) {
@@ -622,6 +624,7 @@ export function scenarioGroupsRouter(deps: {
         ...(browserProfile ? { browserProfile } : {}),
         ...(g.config.timeouts ? { timeouts: g.config.timeouts } : {}),
         ...(typeof live === "boolean" ? { live } : {}),
+        ...(safetyMode === "confirmed" ? { safetyMode: "confirmed" as const } : {}),
         trigger: { type: "api", actor },
       });
       runs.push({ seq: run.seq, scenarios: g.scenarios, config: g.config });

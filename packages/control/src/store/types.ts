@@ -599,6 +599,29 @@ export interface CustomScenarioDoc {
   projectId?: string;
 }
 
+// ── Проектные тестовые данные ───────────────────────────────────────────────
+
+/** Метаданные бинарного fixture. Само содержимое живёт в защищённом volume. */
+export interface TestAssetDoc {
+  _id?: ObjectId;
+  /** Непрозрачный id, который разрешено хранить в DSL-шаге `upload_asset`. */
+  id: string;
+  projectId: string;
+  fileName: string;
+  mimeType: string;
+  bytes: number;
+  sha256: string;
+  /** Относительный ключ внутри QA_TEST_ASSETS_DIR; наружу не отдаётся. */
+  storageKey: string;
+  source: "uploaded" | "generated";
+  lifecycle: "library" | "temporary";
+  /** Временные assets удаляются только если не закреплены сценарием. */
+  expiresAt?: Date;
+  archived: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 // ── LLM-диагноз падений (кэш) ──────────────────────────────────────────────────
 
 /**
@@ -935,6 +958,8 @@ export interface AiAgentSessionDoc {
   accountId?: string;
   accountRole?: VaultRole;
   sessionName?: string;
+  /** Explicit assets selected for this agent run; no file paths or body are persisted. */
+  assetIds?: string[];
   executionContext?: ExecutionContext;
   createdAt: Date;
   updatedAt: Date;

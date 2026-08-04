@@ -12,6 +12,8 @@ import type { ScheduleManager } from "./schedules/manager.js";
 import type { LlmSettingsStore } from "./llm/settings.js";
 import { apiRouter } from "./http/api.js";
 import { internalAuth } from "./http/internalAuth.js";
+import { FixtureSandboxClient } from "./testAssets/fixtureSandbox.js";
+import { SandboxTestAssetGenerator } from "./testAssets/generator.js";
 
 /**
  * Сборка Express-приложения отдельно от старта сервера (тестируемость —
@@ -62,6 +64,18 @@ export function createApp(deps: {
       store: deps.store,
       runner: deps.runner,
       catalogPath: deps.catalogPath,
+      testAssetsDir: deps.config.testAssetsDir,
+      testAssetMaxBytes: deps.config.testAssetMaxBytes,
+      testAssetProjectMaxBytes: deps.config.testAssetProjectMaxBytes,
+      ...(deps.config.fixtureSandboxUrl !== ""
+        ? {
+            testAssetGenerator: new SandboxTestAssetGenerator(
+              deps.store,
+              deps.config.testAssetsDir,
+              new FixtureSandboxClient(deps.config.fixtureSandboxUrl),
+            ),
+          }
+        : {}),
       testPackRoot: resolve(deps.config.e2eDir, "../.."),
       hitl: deps.hitl,
       vault: deps.vault,

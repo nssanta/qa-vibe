@@ -108,6 +108,7 @@ async function main(): Promise<void> {
   const runner = new Runner(store, {
     e2eDir: config.e2eDir,
     artifactsDir: config.artifactsDir,
+    testAssetsDir: config.testAssetsDir,
     retentionRuns: config.retentionRuns,
     catalogPath,
     controlPort: config.port,

@@ -149,6 +149,55 @@
   animation: wizard-tl-in 0.3s ease-out backwards;
 }
 
+/* ── Шаг 1: проектные тестовые файлы ─────────────────────────────────────── */
+.test-assets-picker {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+.test-assets-picker__head {
+  display: flex;
+  gap: 12px;
+  align-items: start;
+  justify-content: space-between;
+}
+
+.test-assets-picker__head p { margin: 4px 0 0; }
+.test-assets-picker__actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: end; }
+
+.test-assets-picker__temporary {
+  display: block;
+  margin: 9px 0;
+}
+
+.test-assets-picker__list {
+  display: grid;
+  gap: 5px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.test-assets-picker__row {
+  display: grid;
+  grid-template-columns: auto minmax(120px, 1fr) minmax(150px, auto) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.test-assets-picker__row--selected { border-color: var(--accent); }
+.test-assets-picker__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.test-assets-picker__empty { margin: 10px 0 2px; }
+
+@media (max-width: 760px) {
+  .test-assets-picker__head,
+  .test-assets-picker__row { display: flex; flex-wrap: wrap; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .draft-progress__item--active .draft-progress__mark {
     animation: none;

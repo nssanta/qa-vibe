@@ -74,7 +74,7 @@ export async function apiFetch<T>(
   init?: RequestInit,
 ): Promise<T> {
   const headers = new Headers(init?.headers);
-  headers.set("Content-Type", "application/json");
+  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, { ...init, headers });
@@ -469,6 +469,8 @@ export function startAiAgent(body: {
   env: string;
   targetId: string;
   safetyMode: "safe" | "confirmed";
+  /** Explicit project-library assets that the browser agent may attach. */
+  assetIds?: string[];
   accountId?: string;
   accountRole?: "user" | "admin";
   sessionName?: string;

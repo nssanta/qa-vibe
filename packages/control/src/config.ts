@@ -13,6 +13,14 @@ export interface Config {
   internalSecret: string;
   /** Каталог артефактов прогонов (HTML-отчёты, трейсы). */
   artifactsDir: string;
+  /** Постоянное хранилище project-scoped тестовых файлов. */
+  testAssetsDir: string;
+  /** Лимит одного uploaded/generated fixture в байтах. */
+  testAssetMaxBytes: number;
+  /** Суммарный лимит активных test-assets одного проекта в байтах. */
+  testAssetProjectMaxBytes: number;
+  /** Internal broker for constrained generated fixtures; empty disables it. */
+  fixtureSandboxUrl: string;
   /** Корень workspace @qa/e2e (откуда спавнится playwright). */
   e2eDir: string;
   /** Сколько последних прогонов хранить с артефактами. */
@@ -136,6 +144,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dbName: str(env, "QA_DB_NAME", "qa_db"),
     internalSecret,
     artifactsDir: str(env, "QA_ARTIFACTS_DIR", "./artifacts"),
+    testAssetsDir: str(env, "QA_TEST_ASSETS_DIR", "./test-assets"),
+    testAssetMaxBytes: Number(str(env, "QA_TEST_ASSET_MAX_BYTES", "26214400")),
+    testAssetProjectMaxBytes: Number(
+      str(env, "QA_TEST_ASSET_PROJECT_MAX_BYTES", "262144000"),
+    ),
+    fixtureSandboxUrl: str(env, "QA_FIXTURE_SANDBOX_URL", ""),
     e2eDir: str(env, "QA_E2E_DIR", "../e2e"),
     retentionRuns: Number(str(env, "QA_RETENTION_RUNS", "30")),
     dailyCron: str(env, "QA_DAILY_CRON", ""),

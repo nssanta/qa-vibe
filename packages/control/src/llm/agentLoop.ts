@@ -23,9 +23,11 @@ import { formatIssues, stepsReference } from "./draft.js";
 import { allStepTemplates, EVAL_JS_GUIDANCE } from "./stepVocabulary.js";
 import type { WebFetchClient } from "./webFetch.js";
 import type { Store } from "../store/mongo.js";
-import type { ExecutionContext, RunDoc } from "../store/types.js";
+import type { ExecutionContext, RunDoc, TestAssetDoc } from "../store/types.js";
+import type { TestAssetGenerator } from "../testAssets/generator.js";
 import type {
   AgentApprovalRequest,
+  AgentBrowserAsset,
   AgentBrowserActionName,
   AgentBrowserEvidence,
   AgentBrowserSession,
@@ -39,6 +41,7 @@ export type AgentToolName =
   | AgentBrowserActionName
   | "web_fetch"
   | "inspect"
+  | "generate_fixture"
   | "dry_run";
 
 const KNOWN_TOOLS: readonly AgentToolName[] = [
@@ -55,6 +58,7 @@ const KNOWN_TOOLS: readonly AgentToolName[] = [
   "wait",
   "web_fetch",
   "inspect",
+  "generate_fixture",
   "dry_run",
 ];
 
@@ -82,6 +86,10 @@ export interface AgentSessionInput {
   accountId?: string;
   accountRole?: "user" | "admin";
   sessionName?: string;
+  /** Only these project assets may be used by browser `upload` or DSL `upload_asset`. */
+  assetIds?: string[];
+  /** Safe metadata for the LLM; never contains paths or bytes. */
+  assets?: Array<{ id: string; fileName: string; mimeType: string }>;
   /** Immutable project/target/account context captured by POST /ai/agent. */
   executionContext?: ExecutionContext;
   /**
@@ -166,6 +174,10 @@ export interface AgentLoopDeps {
   runner: AgentRunnerLike;
   /** One persistent Playwright context, already bound to the selected target. */
   browserSession?: AgentBrowserSession;
+  /** Optional broker-backed generated fixture service. */
+  fixtureGenerator?: TestAssetGenerator;
+  /** Resolves only a just-generated record for the already-scoped browser session. */
+  fixtureBrowserAsset?: (asset: TestAssetDoc) => AgentBrowserAsset;
   /**
    * Server-side human gate. The loop awaits this promise and resumes in the
    * same browser context after POST /ai/agent/:id/respond.
@@ -263,14 +275,15 @@ function protocolReference(): string {
     '  5) {"thought":"план","tool":"select","args":{"ref":"e5","value":"option"}}',
     '  6) {"thought":"план","tool":"check","args":{"ref":"e6","checked":true}}',
     '  7) {"thought":"план","tool":"press","args":{"ref":"e4","key":"Enter"}}',
-    '  8) {"thought":"план","tool":"upload","args":{"ref":"e7","files":[{"name":"fixture.txt","mimeType":"text/plain","base64":"..."}]}}',
+    '  8) {"thought":"план","tool":"upload","args":{"ref":"e7","assetId":"asset.выбранный-id"}}',
     '  9) {"thought":"план","tool":"wait","args":{"ms":500}}',
     ' 10) {"thought":"план","tool":"screenshot","args":{"fullPage":false}}',
     ' 11) {"thought":"план","tool":"web_fetch","args":{"url":"https://..."}}',
     ' 12) {"thought":"план","tool":"inspect","args":{"kind":"steps"|"selectors"|"catalog","q":"фильтр"}}',
-    ' 13) {"thought":"план","tool":"dry_run","args":{"steps":[{"type":"open_page","path":"/"},{"type":"element_visible","text":"DEBUG","name":"кнопка DEBUG"}]}}',
-    ' 14) {"thought":"нужно уточнение","ask":{"question":"короткий конкретный вопрос пользователю"}}',
-    ' 15) {"thought":"итог","done":{"steps":[{"type":"open_page","path":"/"}],"summary":"короткое резюме на русском"}}',
+    ' 13) {"thought":"нужна заготовка","tool":"generate_fixture","args":{"code":"export default async function(ctx){ await ctx.write({name:\"a.txt\",mimeType:\"text/plain\",data:\"ok\"}) }"}}',
+    ' 14) {"thought":"план","tool":"dry_run","args":{"steps":[{"type":"open_page","path":"/"},{"type":"element_visible","text":"DEBUG","name":"кнопка DEBUG"}]}}',
+    ' 15) {"thought":"нужно уточнение","ask":{"question":"короткий конкретный вопрос пользователю"}}',
+    ' 16) {"thought":"итог","done":{"steps":[{"type":"open_page","path":"/"}],"summary":"короткое резюме на русском"}}',
     "  Поля шага плоские рядом с type; НЕ оборачивай их в args и НЕ используй форму {open_page:{...}}.",
     "",
     "Browser tools работают в ОДНОМ persistent Playwright-контексте выбранной цели.",
@@ -279,6 +292,10 @@ function protocolReference(): string {
     "и используй только свежие ref. browser_inspect — совместимый alias snapshot.",
     "navigate не может выйти за allowlist выбранной цели. Рискованные действия",
     "сервер сам поставит на approval_required — не пытайся обходить подтверждение.",
+    "upload принимает ТОЛЬКО assetId из списка выбранных тестовых данных; base64,",
+    "пути файлов и чтение локального диска запрещены.",
+    "generate_fixture запускает ограниченный JS в одноразовом контейнере без сети. Код должен",
+    "export default async function(ctx) и завершиться одним ctx.write({name,mimeType,data}).",
     "tool:web_fetch — получить markdown публичной страницы по URL (дополнительное «зрение»).",
     "tool:inspect — локальная справка: steps (белый список шагов), selectors",
     "  (известные ориентиры DOM этого продукта), catalog (уже существующие",
@@ -364,6 +381,23 @@ function initialUserPrompt(input: AgentSessionInput, env: string): string {
       'Описание и URL не заданы — начни с inspect{kind:"catalog"} и',
       'inspect{kind:"selectors"}, чтобы понять контекст продукта, и предложи',
       "разумный базовый сценарий (открыть чат, отправить сообщение, дождаться ответа).",
+    );
+  }
+  if (input.assets && input.assets.length > 0) {
+    lines.push(
+      "Выбранные тестовые данные (можно использовать только их): " +
+        input.assets
+          .map((asset) => `${asset.id} — ${asset.fileName} (${asset.mimeType})`)
+          .join("; "),
+    );
+    lines.push(
+      "Чтобы приложить файл в браузере, вызови tool upload с его assetId, " +
+        "а в готовом сценарии используй шаг upload_asset с тем же assetId.",
+    );
+  } else {
+    lines.push(
+      "Тестовые файлы не выбраны: нельзя прикладывать существующий файл. " +
+        "Если нужен новый fixture, используй generate_fixture — после этого он появится в этой сессии.",
     );
   }
   lines.push(`Окружение для dry_run-прогонов: ${env}.`);
@@ -543,6 +577,14 @@ async function runDryRun(
   ).safeParse(stepsRaw);
   if (!parsed.success) {
     return `dry_run отклонён: шаги невалидны — ${formatIssues(parsed.error)}. Прогон НЕ запущен.`;
+  }
+  const allowedAssetIds = new Set(input.assetIds ?? []);
+  const unexpectedAssets = parsed.data
+    .filter((step) => step.type === "upload_asset")
+    .map((step) => step.assetId)
+    .filter((assetId) => !allowedAssetIds.has(assetId));
+  if (unexpectedAssets.length > 0) {
+    return `dry_run отклонён: сценарий пытается использовать невыбранные test-assets: ${[...new Set(unexpectedAssets)].join(", ")}.`;
   }
 
   const scenarioId = `custom.ai-agent-${sessionId}`;
@@ -1142,6 +1184,51 @@ async function executeTool(
   }
 
   switch (tool) {
+    case "generate_fixture": {
+      if (!deps.fixtureGenerator) {
+        return { result: "generate_fixture недоступен на этом стенде" };
+      }
+      const projectId = input.executionContext?.projectId;
+      if (!projectId) {
+        return { result: "generate_fixture требует проектный контекст" };
+      }
+      const code = typeof args.code === "string" ? args.code : "";
+      if (code.trim() === "") {
+        return { result: "generate_fixture: code обязателен" };
+      }
+      const rawInputIds = args.inputAssetIds;
+      if (rawInputIds !== undefined && (!Array.isArray(rawInputIds) || rawInputIds.some((id) => typeof id !== "string"))) {
+        return { result: "generate_fixture: inputAssetIds должен быть массивом строк" };
+      }
+      const inputAssetIds = rawInputIds === undefined ? [] : [...new Set(rawInputIds as string[])];
+      const allowed = new Set(input.assetIds ?? []);
+      const unselected = inputAssetIds.filter((id) => !allowed.has(id));
+      if (unselected.length > 0) {
+        return { result: `generate_fixture: входные assets не выбраны: ${unselected.join(", ")}` };
+      }
+      const generated = await deps.fixtureGenerator.generate({
+        projectId,
+        code,
+        ...(typeof args.fileName === "string" ? { fileName: args.fileName } : {}),
+        ...(typeof args.mimeType === "string" ? { mimeType: args.mimeType } : {}),
+        inputAssetIds,
+        lifecycle: "temporary",
+      });
+      input.assetIds = [...new Set([...(input.assetIds ?? []), generated.id])];
+      input.assets = [
+        ...(input.assets ?? []),
+        { id: generated.id, fileName: generated.fileName, mimeType: generated.mimeType },
+      ];
+      if (deps.browserSession?.addAsset && deps.fixtureBrowserAsset) {
+        deps.browserSession.addAsset(deps.fixtureBrowserAsset(generated));
+      }
+      return {
+        result: JSON.stringify({
+          asset: { id: generated.id, fileName: generated.fileName, mimeType: generated.mimeType, bytes: generated.bytes },
+          message: "Fixture создан. Используй этот asset.id в upload и upload_asset.",
+        }),
+      };
+    }
     case "browser_inspect": {
       if (!deps.runner.inspectPage)
         return { result: "browser_inspect недоступен на этом runner" };

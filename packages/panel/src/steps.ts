@@ -44,6 +44,8 @@ export const STEP_TYPE_LABEL: Record<string, string> = {
   create_agent: "Создать агента",
   delete_agent: "Удалить агента",
   upload_file: "Приложить файл",
+  upload_asset: "Приложить тестовый файл",
+  expect_image_output: "Проверить изображение-результат",
   // Крайний инструмент — произвольный JS в контексте страницы (задача #40).
   eval_js: "Выполнить JS-выражение",
 };
@@ -87,6 +89,8 @@ export const STEP_GLYPH: Record<string, string> = {
   create_agent: "✚",
   delete_agent: "⊟",
   upload_file: "⊕",
+  upload_asset: "⇧",
+  expect_image_output: "▣",
   eval_js: "λ",
 };
 

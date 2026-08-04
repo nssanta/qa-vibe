@@ -126,6 +126,49 @@ test("StepSchema: expect_download требует extension, minSize опцион
   );
 });
 
+test("StepSchema: upload_asset принимает только непрозрачный assetId и selector", () => {
+  assert.equal(
+    StepSchema.safeParse({
+      type: "upload_asset",
+      assetId: "asset.fixture-red",
+      selector: 'input[type="file"]',
+      name: "Приложить fixture",
+    }).success,
+    true,
+  );
+  assert.equal(
+    StepSchema.safeParse({
+      type: "upload_asset",
+      assetId: "",
+      selector: 'input[type="file"]',
+      name: "Приложить fixture",
+    }).success,
+    false,
+  );
+});
+
+test("StepSchema: expect_image_output поддерживает детерминированную проверку цвета", () => {
+  assert.equal(
+    StepSchema.safeParse({
+      type: "expect_image_output",
+      selector: "img.result",
+      name: "Новая картинка",
+      expectedColor: "red",
+      minColorRatio: 0.8,
+    }).success,
+    true,
+  );
+  assert.equal(
+    StepSchema.safeParse({
+      type: "expect_image_output",
+      selector: "img.result",
+      name: "Новая картинка",
+      expectedColor: "violet",
+    }).success,
+    false,
+  );
+});
+
 test("StepSchema: expect_single_window без параметров", () => {
   assert.equal(
     StepSchema.safeParse({ type: "expect_single_window" }).success,
@@ -272,6 +315,8 @@ test("STEP_TEMPLATES: покрывают все type из StepSchema", () => {
     "create_agent",
     "delete_agent",
     "upload_file",
+    "upload_asset",
+    "expect_image_output",
     "login_email_code",
     "logout",
     "eval_js",

@@ -24,10 +24,13 @@ import {
 } from "../../llm/agentLoop.js";
 import {
   AgentBrowserSessionRegistry,
+  type AgentBrowserAsset,
   type AgentBrowserSessionRegistryLike,
   type AgentBrowserSessionOpenInput,
   type AgentApprovalRequest,
 } from "../../llm/agentBrowserSession.js";
+import { resolveAssetPath, testAssetExists } from "../../testAssets/library.js";
+import type { TestAssetGenerator } from "../../testAssets/generator.js";
 import { log } from "../../log.js";
 
 /** Зависимости роутера ИИ-агента. */
@@ -46,6 +49,9 @@ export interface AiAgentRouterDeps {
   llm?: LlmClient;
   /** Таймаут поллинга dry_run-прогона, мс (см. config.ts agentDryRunTimeoutMs). */
   dryRunTimeoutMs?: number;
+  /** Project test-data root; assets are resolved here, never from browser input. */
+  testAssetsDir?: string;
+  testAssetGenerator?: TestAssetGenerator;
 }
 
 type HumanRequest =
@@ -149,6 +155,8 @@ async function runInBackground(
     interactions: AgentInteractionHub;
     browserInput?: AgentBrowserSessionOpenInput;
     dryRunTimeoutMs?: number;
+    testAssetGenerator?: TestAssetGenerator;
+    testAssetsDir?: string;
   },
   sessionId: string,
   input: AgentSessionInput,
@@ -207,6 +215,18 @@ async function runInBackground(
         catalogPath: deps.catalogPath,
         runner: deps.runner,
         ...(browserSession ? { browserSession } : {}),
+        ...(deps.testAssetGenerator ? { fixtureGenerator: deps.testAssetGenerator } : {}),
+        ...(deps.testAssetsDir
+          ? {
+              fixtureBrowserAsset: (asset) => ({
+                id: asset.id,
+                fileName: asset.fileName,
+                mimeType: asset.mimeType,
+                bytes: asset.bytes,
+                path: resolveAssetPath(deps.testAssetsDir!, asset.storageKey),
+              }),
+            }
+          : {}),
         requestHuman: (request) => deps.interactions.wait(sessionId, request),
         ...(deps.dryRunTimeoutMs
           ? { dryRunTimeoutMs: deps.dryRunTimeoutMs }
@@ -228,6 +248,7 @@ async function runInBackground(
           : {}),
         ...(result.summary ? { summary: result.summary } : {}),
         ...(result.detail ? { detail: result.detail } : {}),
+        ...(input.assetIds && input.assetIds.length > 0 ? { assetIds: input.assetIds } : {}),
       },
       $unset: { pendingRequest: "" },
     } as never);
@@ -276,6 +297,7 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
       accountId,
       accountRole,
       sessionName,
+      assetIds: rawAssetIds,
     } = req.body as {
       description?: string;
       url?: string;
@@ -286,6 +308,7 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
       accountId?: string;
       accountRole?: VaultRole;
       sessionName?: string;
+      assetIds?: unknown;
     };
     const hasDescription =
       typeof description === "string" && description.trim() !== "";
@@ -304,6 +327,18 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
       return;
     }
     if (
+      rawAssetIds !== undefined &&
+      (!Array.isArray(rawAssetIds) ||
+        rawAssetIds.length > 10 ||
+        rawAssetIds.some((id) => typeof id !== "string" || id.trim() === ""))
+    ) {
+      res.status(400).json({ error: "assetIds должен быть массивом из 1–10 непустых id" });
+      return;
+    }
+    const assetIds = rawAssetIds === undefined
+      ? []
+      : [...new Set((rawAssetIds as string[]).map((id) => id.trim()))];
+    if (
       accountRole !== undefined &&
       accountRole !== "user" &&
       accountRole !== "admin"
@@ -315,6 +350,7 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
     const now = new Date();
     let executionContext: ExecutionContext | undefined;
     let browserInput: AgentBrowserSessionOpenInput | undefined;
+    let agentAssets: AgentBrowserAsset[] = [];
     if (
       (deps.store as unknown as { projects?: unknown }).projects !== undefined
     ) {
@@ -344,8 +380,7 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         return;
       }
       resolvedEnv = target.env;
-      const riskClass =
-        target.riskClass ?? (target.env === "prod" ? "live" : "safe");
+      const riskClass = target.riskClass ?? "safe";
       if (riskClass === "live" && safetyMode !== "confirmed") {
         res.status(409).json({
           error:
@@ -410,6 +445,34 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         safetyMode: riskClass === "live" ? "confirmed" : "safe",
       };
 
+      if (assetIds.length > 0) {
+        if (!deps.testAssetsDir) {
+          res.status(503).json({ error: "библиотека тестовых данных не настроена" });
+          return;
+        }
+        const assets = await deps.store.testAssets
+          .find({ id: { $in: assetIds }, projectId: String(project._id), archived: false })
+          .toArray();
+        const byId = new Map(assets.map((asset) => [asset.id, asset]));
+        const missing = assetIds.filter(
+          (assetId) => !byId.has(assetId) || !testAssetExists(deps.testAssetsDir!, byId.get(assetId)!),
+        );
+        if (missing.length > 0) {
+          res.status(404).json({ error: `Выбранные test-assets недоступны: ${missing.join(", ")}` });
+          return;
+        }
+        agentAssets = assetIds.map((assetId) => {
+          const asset = byId.get(assetId)!;
+          return {
+            id: asset.id,
+            fileName: asset.fileName,
+            mimeType: asset.mimeType,
+            bytes: asset.bytes,
+            path: resolveAssetPath(deps.testAssetsDir!, asset.storageKey),
+          };
+        });
+      }
+
       let storageStateJson: string | undefined;
       if (typeof accountId === "string" || accountRole !== undefined) {
         if (!deps.vault) {
@@ -437,6 +500,8 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
       browserInput = {
         sessionId,
         target: executionContext.target,
+        ...(agentAssets.length > 0 ? { assets: agentAssets } : {}),
+        ...(riskClass === "live" && safetyMode === "confirmed" ? { livePlanApproved: true } : {}),
         ...(storageStateJson ? { storageStateJson } : {}),
         ...(hasUrl ? { initialUrl: url!.trim() } : {}),
       };
@@ -457,6 +522,7 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         ...(typeof sessionName === "string" ? { sessionName } : {}),
         ...(executionContext ? { projectId: executionContext.projectId } : {}),
         ...(executionContext ? { executionContext } : {}),
+        ...(assetIds.length > 0 ? { assetIds } : {}),
         createdAt: now,
         updatedAt: now,
       });
@@ -483,6 +549,8 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         ...(deps.dryRunTimeoutMs
           ? { dryRunTimeoutMs: deps.dryRunTimeoutMs }
           : {}),
+        ...(deps.testAssetGenerator ? { testAssetGenerator: deps.testAssetGenerator } : {}),
+        ...(deps.testAssetsDir ? { testAssetsDir: deps.testAssetsDir } : {}),
       },
       sessionId,
       {
@@ -497,6 +565,11 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         ...(accountRole ? { accountRole } : {}),
         ...(typeof sessionName === "string" ? { sessionName } : {}),
         ...(executionContext ? { executionContext } : {}),
+        ...(assetIds.length > 0 ? { assetIds, assets: agentAssets.map((asset) => ({
+          id: asset.id,
+          fileName: asset.fileName,
+          mimeType: asset.mimeType,
+        })) } : {}),
       },
     );
   });

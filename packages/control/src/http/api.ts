@@ -69,6 +69,12 @@ import { visualRouter } from "./routes/visual.js";
 import { scenarioTemplatesRouter } from "./routes/scenarioTemplates.js";
 import { aiAgentRouter } from "./routes/aiAgent.js";
 import { projectsRouter } from "./routes/projects.js";
+import { testAssetsRouter } from "./routes/testAssets.js";
+import {
+  ensureScenarioAssetsAvailable,
+  pinScenarioAssets,
+} from "../testAssets/library.js";
+import type { TestAssetGenerator } from "../testAssets/generator.js";
 import type { ScheduleManager } from "../schedules/manager.js";
 import type { LlmSettingsStore } from "../llm/settings.js";
 import { llmSettingsRouter } from "./routes/llmSettings.js";
@@ -212,6 +218,11 @@ export function apiRouter(deps: {
   webFetch?: WebFetchClient;
   /** Таймаут поллинга dry_run-прогона ИИ-агента, мс (см. config.ts). */
   agentDryRunTimeoutMs?: number;
+  /** Persistent project-scoped binary test-data library. */
+  testAssetsDir?: string;
+  testAssetMaxBytes?: number;
+  testAssetProjectMaxBytes?: number;
+  testAssetGenerator?: TestAssetGenerator;
   /** Менеджер cron-расписаний (для перерегистрации при CRUD /schedules). */
   scheduleManager?: ScheduleManager;
   /** Реализация fetch для серверного пробинга сессии (тесты — стаб; default — глобальный fetch). */
@@ -576,6 +587,23 @@ export function apiRouter(deps: {
       });
       return;
     }
+    let assetProjectId: string | undefined;
+    if (deps.testAssetsDir) {
+      const project = await getActiveProjectDoc(deps.store);
+      assetProjectId = String(project._id);
+      try {
+        await ensureScenarioAssetsAvailable(
+          deps.store,
+          assetProjectId,
+          parsed.data.steps,
+        );
+      } catch (error) {
+        res.status(422).json({
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      }
+    }
     const id = await uniqueCustomId(deps.store, parsed.data.title);
     const now = new Date();
     const doc: CustomScenarioDoc = {
@@ -594,6 +622,9 @@ export function apiRouter(deps: {
       ...(await activeProjectStamp(deps.store)),
     };
     await deps.store.customScenarios.insertOne(doc);
+    if (assetProjectId) {
+      await pinScenarioAssets(deps.store, assetProjectId, parsed.data.steps);
+    }
     res.status(201).json({ scenario: doc });
   });
 
@@ -615,6 +646,22 @@ export function apiRouter(deps: {
       });
       return;
     }
+    const assetProjectId = existing.projectId ??
+      (deps.testAssetsDir ? String((await getActiveProjectDoc(deps.store))._id) : undefined);
+    if (deps.testAssetsDir && assetProjectId) {
+      try {
+        await ensureScenarioAssetsAvailable(
+          deps.store,
+          assetProjectId,
+          parsed.data.steps,
+        );
+      } catch (error) {
+        res.status(422).json({
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      }
+    }
     await deps.store.customScenarios.updateOne(scoped, {
       $set: {
         title: parsed.data.title,
@@ -626,6 +673,9 @@ export function apiRouter(deps: {
         updatedAt: new Date(),
       },
     });
+    if (assetProjectId) {
+      await pinScenarioAssets(deps.store, assetProjectId, parsed.data.steps);
+    }
     const updated = await deps.store.customScenarios.findOne(scoped);
     res.json({ scenario: updated });
   });
@@ -1887,6 +1937,17 @@ export function apiRouter(deps: {
     }),
   );
   r.use(browserProfilesRouter({ store: deps.store }));
+  if (deps.testAssetsDir) {
+    r.use(
+      testAssetsRouter({
+        store: deps.store,
+        root: deps.testAssetsDir,
+        maxBytes: deps.testAssetMaxBytes,
+        projectMaxBytes: deps.testAssetProjectMaxBytes,
+        ...(deps.testAssetGenerator ? { generator: deps.testAssetGenerator } : {}),
+      }),
+    );
+  }
   r.use(visualRouter({ store: deps.store }));
   r.use(scenarioTemplatesRouter({ store: deps.store }));
   r.use(projectsRouter({ store: deps.store, vault: deps.vault }));
@@ -1901,6 +1962,8 @@ export function apiRouter(deps: {
       ...(deps.agentDryRunTimeoutMs
         ? { dryRunTimeoutMs: deps.agentDryRunTimeoutMs }
         : {}),
+      ...(deps.testAssetsDir ? { testAssetsDir: deps.testAssetsDir } : {}),
+      ...(deps.testAssetGenerator ? { testAssetGenerator: deps.testAssetGenerator } : {}),
     }),
   );
 
