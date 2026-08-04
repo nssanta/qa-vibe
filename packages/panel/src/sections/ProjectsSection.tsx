@@ -448,7 +448,7 @@ export function ProjectsSection(): JSX.Element {
         <p className="help-lead">
           Проект объединяет сайты, тесты и аккаунты. Добавь хотя бы одну цель:
           достаточно названия и URL сайта; API, админка и cookie нужны только
-          специальным pack-сценариям.
+          специальным сценариям с API, админкой или авторизацией.
         </p>
 
         {projectsQuery.error !== null && (

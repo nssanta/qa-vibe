@@ -846,7 +846,7 @@ export function AddSessionWizard({
               </summary>
               <p className="hint">
                 Эти способы зависят от auth-адаптера и возможностей
-                подключённого test pack. Они не являются общим способом для
+                исходных автотестов конкретного продукта. Они не являются общим способом для
                 любого сайта.
               </p>
               <div className="acc-wizard-methods">

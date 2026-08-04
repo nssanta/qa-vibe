@@ -27,7 +27,7 @@ export const SUITE_PRESETS: SuitePreset[] = [
   {
     id: "all",
     title: "Все доступные проверки",
-    desc: "полный набор активного test pack и каталога",
+    desc: "полный набор доступных автотестов и сценариев",
   },
   {
     id: "web-guest",

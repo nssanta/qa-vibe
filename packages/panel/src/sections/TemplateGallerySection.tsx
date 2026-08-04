@@ -88,7 +88,7 @@ export function TemplateGallerySection({
           <h2>Шаблоны тестов</h2>
           <span className="hint">
             {activeProjectName === undefined
-              ? "стартовые сценарии для любого сайта или подключённого pack"
+              ? "стартовые сценарии для любого сайта и подключённых источников"
               : `стартовые сценарии для проекта «${activeProjectName}»`}
           </span>
         </div>
@@ -96,8 +96,8 @@ export function TemplateGallerySection({
         <p className="gallery__intro hint">
           Это не готовые запуски. «Создать свой тест» сделает отдельную
           редактируемую копию в текущем проекте. Универсальные шаблоны подходят
-          любому сайту; шаблоны pack-а — только продукту, для которого этот pack
-          подключён.
+          любому сайту; специализированные шаблоны — только проекту, для
+          которого подключён их источник.
         </p>
 
         <input
@@ -122,7 +122,7 @@ export function TemplateGallerySection({
               {query.trim() === "" ? (
                 <>
                   Можно сразу собрать свой тест для текущего проекта.
-                  Подключённый test pack добавит свои специализированные
+                  Подключённый источник автотестов добавит свои специализированные
                   шаблоны.{" "}
                   <button
                     type="button"
@@ -156,12 +156,12 @@ export function TemplateGallerySection({
                       title={
                         tpl.packId === "generic-web"
                           ? "Стартовая заготовка для любого web-проекта"
-                          : `Шаблон подключённого test pack-а: ${tpl.packId}`
+                          : `Шаблон из подключённого источника: ${tpl.packId}`
                       }
                     >
                       {tpl.packId === "generic-web"
                         ? "универсальный"
-                        : `pack: ${tpl.packId}`}
+                        : `источник: ${tpl.packId}`}
                     </span>
                     {tpl.requiresAuth && (
                       <span
@@ -176,7 +176,7 @@ export function TemplateGallerySection({
                   <p className="gallery-card__source hint">
                     {tpl.packId === "generic-web"
                       ? "Источник: универсальная библиотека"
-                      : `Источник: подключённый pack «${tpl.packId}»`}
+                      : `Источник: «${tpl.packId}»`}
                   </p>
                   {tpl.needsCustomization && (
                     <p className="gallery-card__notice">

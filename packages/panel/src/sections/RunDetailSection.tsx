@@ -372,12 +372,12 @@ function TestRow({
               ) : (
                 acceptanceTest !== undefined ? (
                   <div className="test-detail__pack-source">
-                    <div className="test-detail__label">Что делает acceptance-тест</div>
+                    <div className="test-detail__label">Что делает исходный автотест</div>
                     <p className="hint">
                       {acceptanceTest.titlePath.join(" → ")}
                     </p>
                     <p className="hint">
-                      Исходник зафиксирован в подключённом пакете: <code>{acceptanceTest.file}:{acceptanceTest.line}</code>.
+                      Исходник зафиксирован в источнике автотестов: <code>{acceptanceTest.file}:{acceptanceTest.line}</code>.
                       Исполняемые действия и проверки отображаются во вкладке «Шаги», когда раннер их сообщает.
                     </p>
                   </div>
