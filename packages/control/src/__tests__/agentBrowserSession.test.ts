@@ -53,7 +53,7 @@ async function testSite(): Promise<{
   };
 }
 
-test("persistent agent browser исполняет actions, пишет evidence и требует server approval", async () => {
+test("persistent agent browser исполняет actions, пишет evidence и требует approval для опасного действия", async () => {
   const site = await testSite();
   const assetDir = await mkdtemp(join(tmpdir(), "qa-agent-browser-"));
   const fixturePath = join(assetDir, "fixture.txt");
@@ -94,21 +94,14 @@ test("persistent agent browser исполняет actions, пишет evidence �
     await session.execute("press", { selector: "#name", key: "End" });
     await session.execute("wait", { selector: "#state", state: "visible" });
 
-    const upload = await session.execute("upload", {
+    const uploaded = await session.execute("upload", {
       selector: "#file",
       assetId: "asset.fixture",
     });
-    assert.equal(upload.status, "approval_required");
-    const uploaded = await session.execute(
-      "upload",
-      {
-        selector: "#file",
-        assetId: "asset.fixture",
-      },
-      { approvalId: upload.request.requestId },
-    );
     assert.equal(uploaded.status, "ok");
-    assert.match(uploaded.evidence.text, /File fixture\.txt/);
+    if (uploaded.status === "ok") {
+      assert.match(uploaded.evidence.text, /File fixture\.txt/);
+    }
 
     const destructive = await session.execute("click", {
       selector: "#delete",
