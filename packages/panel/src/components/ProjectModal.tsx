@@ -1,9 +1,5 @@
 import { useState } from "react";
-import {
-  createProject,
-  updateProject,
-  type ProjectDoc,
-} from "../api/projects";
+import { createProject, updateProject, type ProjectDoc } from "../api/projects";
 import { useEscapeToClose } from "../hooks";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
 
@@ -11,7 +7,8 @@ import { pushErrorToast, pushSuccessToast } from "./Toast";
  * Модалка создания/правки проекта: название + заметка.
  *
  * `editing` задан → правка существующего проекта (PUT /projects/:id);
- * не задан → создание нового (POST /projects — бэк засеивает шаблонами).
+ * не задан → создание нового пустого проекта (POST /projects). Универсальные
+ * шаблоны доступны в библиотеке, но не подмешиваются в данные проекта.
  *
  * После успеха вызывает `onSaved(project)` (созданный/обновлённый проект) —
  * вызывающий код решает, что делать дальше (напр. переключатель сразу делает
@@ -56,7 +53,7 @@ export function ProjectModal({
           name: trimmedName,
           ...(note.trim() !== "" ? { note: note.trim() } : {}),
         });
-        pushSuccessToast(`Проект «${project.name}» создан и засеян шаблонами`);
+        pushSuccessToast(`Проект «${project.name}» создан`);
         onSaved(project);
       }
       onClose();
@@ -76,12 +73,19 @@ export function ProjectModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal" role="dialog" aria-modal="true" data-augmented-ui="tl-clip br-clip border">
-        <div className="modal__title">{isEdit ? "Изменить проект" : "Новый проект"}</div>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        data-augmented-ui="tl-clip br-clip border"
+      >
+        <div className="modal__title">
+          {isEdit ? "Изменить проект" : "Новый проект"}
+        </div>
         <p className="modal__body hint">
           {isEdit
-            ? "Название и заметка проекта. Цели (сайты/креды) настраиваются в карточке проекта."
-            : "Проект — контейнер целей (сайт + креды). При создании бэк автоматически засеивает его шаблонами сценариев."}
+            ? "Название и заметка проекта. Цели сайта настраиваются в карточке проекта."
+            : "Новый проект начнётся пустым: добавь цель сайта, затем создай тест с ИИ, вручную или из библиотеки шаблонов."}
         </p>
         <div className="project-modal__fields">
           <label>
@@ -109,7 +113,11 @@ export function ProjectModal({
           <button type="button" className="modal__btn-ghost" onClick={onClose}>
             Отмена
           </button>
-          <button type="button" disabled={!canSave} onClick={() => void onSubmit()}>
+          <button
+            type="button"
+            disabled={!canSave}
+            onClick={() => void onSubmit()}
+          >
             {saving ? "Сохраняю…" : isEdit ? "Сохранить" : "Создать проект"}
           </button>
         </div>

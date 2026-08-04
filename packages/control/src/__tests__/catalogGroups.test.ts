@@ -7,13 +7,15 @@ import { writeFile, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
+import { ObjectId } from "mongodb";
 import { apiRouter } from "../http/api.js";
 import type { Store } from "../store/mongo.js";
+import { migrateLegacyCatalogGroupsToDefaultProject } from "../store/projects.js";
 import type { Runner } from "../runner/runner.js";
 import type { HitlBroker } from "../hitl/broker.js";
 import type { Vault } from "../vault/vault.js";
 import { LiveHub } from "../live/hub.js";
-import { FakeCollection } from "./fakeMongo.js";
+import { FakeCollection, type Doc } from "./fakeMongo.js";
 
 function makeStore(): {
   store: Store;
@@ -29,6 +31,97 @@ function makeStore(): {
     runs: new FakeCollection(),
   } as unknown as Store;
   return { store, catalogGroups, customScenarios };
+}
+
+interface ProjectScopeFixture {
+  store: Store;
+  catalogGroups: FakeCollection;
+  customScenarios: FakeCollection;
+  settings: FakeCollection;
+  defaultProjectId: string;
+  activeProjectId: string;
+  foreignProjectId: string;
+}
+
+function projectDoc(
+  _id: ObjectId,
+  name: string,
+  isDefault = false,
+): Record<string, unknown> {
+  return {
+    _id,
+    name,
+    createdAt: new Date(),
+    targets: [],
+    packRefs: [{ id: "generic-web", version: "1" }],
+    ...(isDefault ? { isDefault: true } : {}),
+  };
+}
+
+function makeProjectScopeFixture(): ProjectScopeFixture {
+  const projects = new FakeCollection();
+  const settings = new FakeCollection();
+  const catalogGroups = new FakeCollection();
+  const customScenarios = new FakeCollection();
+  const defaultId = new ObjectId();
+  const activeId = new ObjectId();
+  const foreignId = new ObjectId();
+  const defaultProjectId = defaultId.toHexString();
+  const activeProjectId = activeId.toHexString();
+  const foreignProjectId = foreignId.toHexString();
+  projects.docs.push(
+    projectDoc(defaultId, "Default", true),
+    projectDoc(activeId, "Active"),
+    projectDoc(foreignId, "Foreign"),
+  );
+  settings.docs.push({
+    _id: "active",
+    projectId: activeProjectId,
+  } as unknown as Doc);
+  const store = {
+    projects,
+    settings,
+    catalogGroups,
+    customScenarios,
+    overrides: new FakeCollection(),
+    runs: new FakeCollection(),
+  } as unknown as Store;
+  return {
+    store,
+    catalogGroups,
+    customScenarios,
+    settings,
+    defaultProjectId,
+    activeProjectId,
+    foreignProjectId,
+  };
+}
+
+function customScenario(
+  id: string,
+  projectId: string,
+): Record<string, unknown> {
+  const now = new Date();
+  return {
+    _id: new ObjectId(),
+    id,
+    projectId,
+    title: id,
+    steps: [{ type: "open_page", path: "/" }],
+    suites: ["custom"],
+    envPolicy: { dev: "full", prod: "safe" },
+    archived: false,
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function activateProject(
+  fixture: ProjectScopeFixture,
+  projectId: string,
+): void {
+  fixture.settings.docs[0]!.projectId = projectId;
 }
 
 async function startApi(
@@ -102,6 +195,159 @@ test("catalog-groups: CRUD + дубль имени → 409", async () => {
     );
     assert.equal(del.status, 200);
     assert.equal(catalogGroups.docs.length, 0);
+  } finally {
+    await api.close();
+  }
+});
+
+test("catalog-groups: legacy folders migrate to default project without loss", async () => {
+  const fixture = makeProjectScopeFixture();
+  fixture.catalogGroups.docs.push({
+    _id: new ObjectId(),
+    name: "Старые проверки",
+    createdAt: new Date(),
+  });
+
+  const migrated = await migrateLegacyCatalogGroupsToDefaultProject(
+    fixture.store,
+  );
+  assert.equal(migrated, 1);
+  assert.equal(
+    fixture.catalogGroups.docs[0]!.projectId,
+    fixture.defaultProjectId,
+  );
+
+  const api = await startApi(fixture.store);
+  try {
+    // Старые данные не появляются у не-дефолтного активного проекта.
+    const activeList = await req(`${api.url}/api/v1/qa/catalog-groups`, "GET");
+    assert.deepEqual(activeList.json.groups, []);
+
+    activateProject(fixture, fixture.defaultProjectId);
+    const defaultList = await req(`${api.url}/api/v1/qa/catalog-groups`, "GET");
+    assert.deepEqual(
+      (defaultList.json.groups as Array<{ name: string }>).map(
+        (group) => group.name,
+      ),
+      ["Старые проверки"],
+    );
+  } finally {
+    await api.close();
+  }
+});
+
+test("catalog-groups: CRUD, move and copy never cross active project", async () => {
+  const fixture = makeProjectScopeFixture();
+  const ownGroupId = new ObjectId();
+  const foreignGroupId = new ObjectId();
+  fixture.catalogGroups.docs.push(
+    {
+      _id: ownGroupId,
+      projectId: fixture.activeProjectId,
+      name: "Shared",
+      createdAt: new Date(),
+    },
+    {
+      _id: foreignGroupId,
+      projectId: fixture.foreignProjectId,
+      name: "Foreign folder",
+      createdAt: new Date(),
+    },
+  );
+  fixture.customScenarios.docs.push(
+    customScenario("custom.own", fixture.activeProjectId),
+    customScenario("custom.foreign", fixture.foreignProjectId),
+  );
+  const api = await startApi(fixture.store);
+  try {
+    const list = await req(`${api.url}/api/v1/qa/catalog-groups`, "GET");
+    assert.deepEqual(
+      (list.json.groups as Array<{ name: string }>).map((group) => group.name),
+      ["Shared"],
+    );
+
+    // Одинаковое имя занято только внутри текущего проекта.
+    assert.equal(
+      (
+        await req(`${api.url}/api/v1/qa/catalog-groups`, "POST", {
+          name: "Shared",
+        })
+      ).status,
+      409,
+    );
+    assert.equal(
+      (
+        await req(
+          `${api.url}/api/v1/qa/catalog-groups/${foreignGroupId.toHexString()}`,
+          "PUT",
+          { name: "Нельзя" },
+        )
+      ).status,
+      404,
+    );
+    assert.equal(
+      (
+        await req(
+          `${api.url}/api/v1/qa/catalog-groups/${foreignGroupId.toHexString()}`,
+          "DELETE",
+        )
+      ).status,
+      404,
+    );
+
+    // Свой сценарий нельзя положить в папку чужого проекта.
+    assert.equal(
+      (
+        await req(`${api.url}/api/v1/qa/catalog-groups/move`, "POST", {
+          scenarioId: "custom.own",
+          groupId: foreignGroupId.toHexString(),
+        })
+      ).status,
+      404,
+    );
+    const moved = await req(
+      `${api.url}/api/v1/qa/catalog-groups/move`,
+      "POST",
+      {
+        scenarioId: "custom.own",
+        groupId: ownGroupId.toHexString(),
+      },
+    );
+    assert.equal(moved.status, 200);
+    assert.deepEqual((moved.json.scenario as { suites: string[] }).suites, [
+      "Shared",
+    ]);
+
+    // Чужой сценарий нельзя скопировать; своя копия получает текущий projectId.
+    assert.equal(
+      (
+        await req(`${api.url}/api/v1/qa/catalog-groups/copy`, "POST", {
+          scenarioId: "custom.foreign",
+        })
+      ).status,
+      404,
+    );
+    const copy = await req(`${api.url}/api/v1/qa/catalog-groups/copy`, "POST", {
+      scenarioId: "custom.own",
+    });
+    assert.equal(copy.status, 201);
+    assert.equal(
+      (copy.json.scenario as { projectId?: string }).projectId,
+      fixture.activeProjectId,
+    );
+
+    // Переключаемся на другой проект: там то же название теперь разрешено.
+    activateProject(fixture, fixture.foreignProjectId);
+    const sameNameInOtherProject = await req(
+      `${api.url}/api/v1/qa/catalog-groups`,
+      "POST",
+      { name: "Shared" },
+    );
+    assert.equal(sameNameInOtherProject.status, 201);
+    assert.equal(
+      (sameNameInOtherProject.json.group as { projectId?: string }).projectId,
+      fixture.foreignProjectId,
+    );
   } finally {
     await api.close();
   }

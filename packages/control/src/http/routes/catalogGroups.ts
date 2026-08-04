@@ -31,10 +31,19 @@ export function catalogGroupsRouter(deps: {
 }): Router {
   const r = Router();
 
+  /** Точечные операции с папкой всегда ограничены активным проектом. */
+  const scopedGroupFilter = async (
+    filter: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> => ({
+    ...filter,
+    ...(await activeProjectListFilter(deps.store)),
+  });
+
   // ── CRUD групп ──────────────────────────────────────────────────────────
   r.get("/catalog-groups", async (_req, res) => {
+    const scopeFilter = await activeProjectListFilter(deps.store);
     const groups = await deps.store.catalogGroups
-      .find()
+      .find(scopeFilter)
       .sort({ createdAt: -1 })
       .toArray();
     res.json({ groups });
@@ -47,9 +56,13 @@ export function catalogGroupsRouter(deps: {
       res.status(400).json({ error: "name обязателен" });
       return;
     }
-    // Уникальность по name (в БД есть unique-индекс) — проверяем заранее,
-    // чтобы отдать 409 вместо 500 при дубле.
-    if (await deps.store.catalogGroups.findOne({ name: trimmed })) {
+    // Уникальность по name только в активном проекте (compound-индекс в
+    // Mongo). Другой проект может завести папку с тем же названием.
+    if (
+      await deps.store.catalogGroups.findOne(
+        await scopedGroupFilter({ name: trimmed }),
+      )
+    ) {
       res.status(409).json({ error: "группа с таким name уже существует" });
       return;
     }
@@ -57,6 +70,7 @@ export function catalogGroupsRouter(deps: {
       name: trimmed,
       ...(note ? { note } : {}),
       createdAt: new Date(),
+      ...(await activeProjectStamp(deps.store)),
     };
     const result = await deps.store.catalogGroups.insertOne(doc);
     doc._id = result.insertedId;
@@ -75,22 +89,24 @@ export function catalogGroupsRouter(deps: {
       res.status(400).json({ error: "name обязателен" });
       return;
     }
-    const existing = await deps.store.catalogGroups.findOne({ _id });
+    const scoped = await scopedGroupFilter({ _id });
+    const existing = await deps.store.catalogGroups.findOne(scoped);
     if (!existing) {
       res.status(404).json({ error: "group not found" });
       return;
     }
     // Конфликт имени с ДРУГОЙ группой.
-    const clash = await deps.store.catalogGroups.findOne({ name: trimmed });
+    const clash = await deps.store.catalogGroups.findOne(
+      await scopedGroupFilter({ name: trimmed }),
+    );
     if (clash && String(clash._id) !== String(_id)) {
       res.status(409).json({ error: "группа с таким name уже существует" });
       return;
     }
-    await deps.store.catalogGroups.updateOne(
-      { _id },
-      { $set: { name: trimmed, note: note ?? "" } },
-    );
-    const updated = await deps.store.catalogGroups.findOne({ _id });
+    await deps.store.catalogGroups.updateOne(scoped, {
+      $set: { name: trimmed, note: note ?? "" },
+    });
+    const updated = await deps.store.catalogGroups.findOne(scoped);
     res.json({ group: updated });
   });
 
@@ -99,9 +115,9 @@ export function catalogGroupsRouter(deps: {
       res.status(400).json({ error: "невалидный id" });
       return;
     }
-    const result = await deps.store.catalogGroups.deleteOne({
-      _id: new ObjectId(req.params.id),
-    });
+    const result = await deps.store.catalogGroups.deleteOne(
+      await scopedGroupFilter({ _id: new ObjectId(req.params.id) }),
+    );
     res
       .status(result.deletedCount > 0 ? 200 : 404)
       .json({ ok: result.deletedCount > 0 });
@@ -123,10 +139,9 @@ export function catalogGroupsRouter(deps: {
     // Скоуп по активному проекту (см. код-ревью #18/#33): id глобально-уникален,
     // поэтому без скоупа можно было бы перекинуть ЧУЖОЙ (другого проекта) тест по
     // известному id. Легаси-доки без projectId видны под дефолтным проектом.
-    const scenario = await deps.store.customScenarios.findOne({
-      id: scenarioId,
-      ...(await activeProjectListFilter(deps.store)),
-    });
+    const scenarioScope = await activeProjectListFilter(deps.store);
+    const scenarioFilter = { id: scenarioId, ...scenarioScope };
+    const scenario = await deps.store.customScenarios.findOne(scenarioFilter);
     if (!scenario) {
       res.status(404).json({ error: "custom scenario not found" });
       return;
@@ -141,6 +156,7 @@ export function catalogGroupsRouter(deps: {
       }
       const group = await deps.store.catalogGroups.findOne({
         _id: new ObjectId(groupId),
+        ...scenarioScope,
       });
       if (!group) {
         res.status(404).json({ error: "group not found" });
@@ -150,13 +166,10 @@ export function catalogGroupsRouter(deps: {
     } else if (typeof groupName === "string" && groupName.trim() !== "") {
       target = groupName.trim();
     }
-    await deps.store.customScenarios.updateOne(
-      { id: scenarioId },
-      { $set: { suites: [target], updatedAt: new Date() } },
-    );
-    const updated = await deps.store.customScenarios.findOne({
-      id: scenarioId,
+    await deps.store.customScenarios.updateOne(scenarioFilter, {
+      $set: { suites: [target], updatedAt: new Date() },
     });
+    const updated = await deps.store.customScenarios.findOne(scenarioFilter);
     res.json({ scenario: updated });
   });
 
