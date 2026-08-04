@@ -129,6 +129,8 @@ export interface RunDoc {
       webUrl: string;
       riskClass?: "safe" | "live";
     };
+    /** Версии pack зафиксированы при старте, поэтому деталка не зависит от текущего проекта. */
+    packRefs: Array<{ id: string; version: string }>;
     safetyMode: "safe" | "confirmed";
   };
   /** Immutable scenario heads used by run details after catalog changes. */
@@ -328,6 +330,8 @@ export interface CustomScenarioResponse {
  * редактируемую custom-копию.
  */
 export interface ScenarioTemplate {
+  /** Capability pack: generic-web works as a starting point for any project. */
+  packId: string;
   id: string;
   title: string;
   description: string;
@@ -335,6 +339,8 @@ export interface ScenarioTemplate {
   category: string;
   /** Требует ли логина (шаги auth-домена). */
   requiresAuth?: boolean;
+  /** Example selectors/paths require an explicit product-specific edit first. */
+  needsCustomization?: boolean;
   steps: DraftStep[];
 }
 

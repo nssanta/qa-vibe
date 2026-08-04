@@ -12,9 +12,6 @@
 # этот файл именно для «поднять целиком одной командой».
 FROM node:24-bookworm
 
-ARG QA_BUILD_SHA=unknown
-ARG QA_BUILD_TIME=unknown
-
 WORKDIR /app
 
 # Сначала манифесты — слой зависимостей кешируется отдельно от кода.
@@ -39,6 +36,11 @@ COPY . .
 
 # Сборка веб-панели (Vite → packages/panel/dist), её раздаёт control-plane статикой.
 RUN npm run build --workspace @qa/panel
+
+# Build metadata deliberately comes after expensive dependency/browser layers:
+# changing a commit label must not redownload npm/Playwright on the next build.
+ARG QA_BUILD_SHA=unknown
+ARG QA_BUILD_TIME=unknown
 
 ENV NODE_ENV=production \
     QA_BUILD_SHA=${QA_BUILD_SHA} \

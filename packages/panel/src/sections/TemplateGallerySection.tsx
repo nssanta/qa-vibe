@@ -80,7 +80,7 @@ export function TemplateGallerySection({
         <div className="panel-block__header">
           <h2>Галерея заготовок</h2>
           <span className="hint">
-            готовые тесты — «взять как свой» и править под себя
+            универсальные — для любого сайта; domain-шаблоны — только для своего pack
           </span>
         </div>
 
@@ -117,6 +117,18 @@ export function TemplateGallerySection({
                 >
                   <div className="gallery-card__head">
                     <h3 className="gallery-card__title">{tpl.title}</h3>
+                    <span
+                      className="gallery-card__badge"
+                      title={
+                        tpl.packId === "generic-web"
+                          ? "Стартовая заготовка для любого web-проекта"
+                          : `Шаблон подключённого pack: ${tpl.packId}`
+                      }
+                    >
+                      {tpl.packId === "generic-web"
+                        ? "◌ универсальный"
+                        : `⌁ ${tpl.packId}`}
+                    </span>
                     {tpl.requiresAuth && (
                       <span
                         className="gallery-card__badge"
@@ -127,6 +139,12 @@ export function TemplateGallerySection({
                     )}
                   </div>
                   <p className="gallery-card__desc">{tpl.description}</p>
+                  {tpl.needsCustomization && (
+                    <p className="gallery-card__notice">
+                      Сначала открой как свой и замени пример пути, текста или
+                      селектора под этот сайт.
+                    </p>
+                  )}
                   <div
                     className="gallery-card__steps"
                     title={tpl.steps.map((s) => stepTypeLabel(s.type)).join(" → ")}

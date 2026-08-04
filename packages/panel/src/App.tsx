@@ -75,14 +75,18 @@ export function App(): JSX.Element {
   useHotkeys(navigate);
 
   // Онбординг-тур: автопоказ при первом входе (флаг в localStorage), перезапуск —
-  // из сайдбара «▸ обучение». Тур подсвечивает элементы Дашборда, поэтому при
-  // старте уводим на дашборд.
+  // из сайдбара «▸ обучение». Он подсвечивает элементы Дашборда, поэтому
+  // показываем его только на стартовом маршруте. Прямая ссылка на прогон,
+  // каталог или настройки не должна быть внезапно заменена дашбордом.
   const [tourOpen, setTourOpen] = useState(false);
   useEffect(() => {
     try {
       if (window.localStorage.getItem(TOUR_DONE_KEY) === null) {
-        navigate({ name: "dashboard" });
-        setTourOpen(true);
+        const onDashboard = /^#\/?runs\/?$/.test(window.location.hash);
+        if (onDashboard || window.location.hash === "") {
+          navigate({ name: "dashboard" });
+          setTourOpen(true);
+        }
       }
     } catch {
       /* localStorage недоступен — просто не показываем автотур */

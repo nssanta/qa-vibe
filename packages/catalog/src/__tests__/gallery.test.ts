@@ -6,11 +6,19 @@ import assert from "node:assert/strict";
 import { SCENARIO_TEMPLATES } from "../templates/gallery.js";
 import { StepsSchema } from "../steps.js";
 
-test("SCENARIO_TEMPLATES: содержит от 22 до 28 заготовок", () => {
+test("SCENARIO_TEMPLATES: содержит от 30 до 36 заготовок", () => {
   assert.ok(
-    SCENARIO_TEMPLATES.length >= 22 && SCENARIO_TEMPLATES.length <= 28,
-    `ожидалось 22-28 заготовок, получено ${SCENARIO_TEMPLATES.length}`,
+    SCENARIO_TEMPLATES.length >= 30 && SCENARIO_TEMPLATES.length <= 36,
+    `ожидалось 30-36 заготовок, получено ${SCENARIO_TEMPLATES.length}`,
   );
+});
+
+test("SCENARIO_TEMPLATES: generic-web содержит нейтральные заготовки с явной пометкой настройки", () => {
+  const generic = SCENARIO_TEMPLATES.filter(
+    (template) => template.packId === "generic-web",
+  );
+  assert.ok(generic.length >= 6);
+  assert.ok(generic.every((template) => template.needsCustomization === true));
 });
 
 test("SCENARIO_TEMPLATES: у каждой заготовки шаги проходят StepsSchema", () => {

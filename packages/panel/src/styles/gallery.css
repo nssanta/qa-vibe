@@ -82,6 +82,13 @@
   flex: 1 1 auto;
 }
 
+.gallery-card__notice {
+  margin: 0 0 0.7rem;
+  color: var(--warning, #d9b85c);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
 .gallery-card__steps {
   display: flex;
   align-items: center;
