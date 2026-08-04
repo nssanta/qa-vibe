@@ -46,6 +46,7 @@ import { resolveTargetHost } from "../target";
 import type {
   AiDiagnosisEntry,
   RunStatus,
+  RunDoc,
   RunTestAttachment,
   RunTestResult,
   ScenarioMeta,
@@ -93,6 +94,42 @@ interface IndexedTest {
 
 /** Точная запись импортированного Playwright acceptance-теста из immutable inventory. */
 type AcceptanceTest = TestPackInventory["tests"][number];
+
+/**
+ * Находит источник импортированного теста, не глядя на активный сейчас проект.
+ *
+ * Новый запуск несёт точный `packSelection`, поэтому деталка всегда запрашивает
+ * ровно тот id+version, который реально исполнялся. Для старых запусков такого
+ * поля ещё нет: безопасно восстанавливаем источник только из однозначных
+ * координат snapshot-а. Пользовательские сценарии без pack-координат намеренно
+ * возвращают `undefined` и остаются в обычном пути через каталог.
+ */
+function importedTestSourceForRun(
+  run: RunDoc | undefined,
+): { id: string; version: string } | undefined {
+  if (run === undefined) return undefined;
+
+  if (run.packSelection != null) {
+    return {
+      id: run.packSelection.packId,
+      version: run.packSelection.packVersion,
+    };
+  }
+
+  const refsById = new Map(
+    (run.executionContext?.packRefs ?? []).map((ref) => [ref.id, ref]),
+  );
+  const candidates = new Map<string, { id: string; version: string }>();
+  for (const scenario of run.snapshot?.scenarios ?? []) {
+    if (scenario.packId === undefined || scenario.packId === "") continue;
+    const ref = scenario.packVersion
+      ? { id: scenario.packId, version: scenario.packVersion }
+      : refsById.get(scenario.packId);
+    if (ref !== undefined) candidates.set(`${ref.id}\u0000${ref.version}`, ref);
+  }
+
+  return candidates.size === 1 ? candidates.values().next().value : undefined;
+}
 
 /** Русская подпись вида артефакта. */
 const ATTACHMENT_LABEL: Record<string, string> = {
@@ -1149,18 +1186,24 @@ export function RunDetailSection({
     return map;
   }, [catalogQuery.data, data?.run.snapshot]);
 
-  // Acceptance-тесты импортированных пакетов не являются сценариями Каталога.
-  // Берём именно версию из immutable executionContext старта, а не из активного
-  // сейчас проекта: старые прогоны остаются объяснимыми после обновления pack.
-  const maracuyaPack = data?.run.executionContext?.packRefs.find(
-    (ref) => ref.id === "maracuya",
+  // Импортированные тесты не являются сценариями Каталога. Источник берём из
+  // immutable данных именно этого прогона, а не из активного сейчас проекта:
+  // после подключения другой версии или переключения проекта история остаётся
+  // объяснимой.
+  const importedTestSource = useMemo(
+    () => importedTestSourceForRun(data?.run),
+    [data?.run],
   );
   const inventoryQuery = useFetch(
     (signal) =>
-      maracuyaPack === undefined
+      importedTestSource === undefined
         ? Promise.resolve(null)
-        : getTestPackInventory("maracuya", maracuyaPack.version, signal),
-    { deps: [maracuyaPack?.version] },
+        : getTestPackInventory(
+            importedTestSource.id,
+            importedTestSource.version,
+            signal,
+          ),
+    { deps: [importedTestSource?.id, importedTestSource?.version] },
   );
   const acceptanceTestByRunKey = useMemo(() => {
     const map = new Map<string, AcceptanceTest>();
