@@ -177,7 +177,7 @@ export type ImmutablePackRunSelection = {
     | { kind: "recommended" }
     | { kind: "all" }
     | { kind: "project"; project: string }
-    | { kind: "file"; file: string }
+    | { kind: "file"; file: string; project?: string }
     | { kind: "test"; testId: string };
 };
 

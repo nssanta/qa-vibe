@@ -14,7 +14,6 @@ import {
   moveScenario,
 } from "../api/catalogGroups";
 import { getActiveProject, listProjects } from "../api/projects";
-import { getActiveProjectTestPackInventory } from "../api/testPacks";
 import { suiteAccentStyle } from "../catalogAccent";
 import { listScenarioGroups, type ScenarioGroup } from "../api/scenarioGroups";
 import { AccountPicker } from "../components/AccountPicker";
@@ -37,7 +36,7 @@ import { ScenarioGroupsBoard } from "../components/ScenarioGroupsBoard";
 import { Select, type SelectOption } from "../components/Select";
 import { SelectionBar } from "../components/SelectionBar";
 import { SkeletonRows } from "../components/Skeleton";
-import { TestPackExplorer } from "../components/TestPackExplorer";
+import { ConnectedTestPackExplorer } from "../components/TestPackExplorer";
 import { IconChevron } from "../components/icons";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import {
@@ -124,20 +123,8 @@ export function CatalogSection({
   });
   const activeProjectId = activeProjectFetch.data?.project?._id ?? "";
   const activeProject = activeProjectFetch.data?.project;
-  const activePackRef = activeProject?.packRefs?.find(
-    (ref) => ref.id === "maracuya" && ref.version !== "",
-  );
-  const activePackVersion = activePackRef?.version ?? "";
-  const activePackInventoryFetch = useFetch(
-    (signal) =>
-      activePackRef
-        ? getActiveProjectTestPackInventory(
-            activePackRef.id,
-            activePackRef.version,
-            signal,
-          )
-        : Promise.resolve(null),
-    { intervalMs: 30000, deps: [activePackVersion] },
+  const activePackRefs = (activeProject?.packRefs ?? []).filter(
+    (ref) => ref.id.trim() !== "" && ref.version.trim() !== "",
   );
   const targetForEnv = (env: string) =>
     activeProjectFetch.data?.project.targets.find(
@@ -678,8 +665,8 @@ export function CatalogSection({
             <span className="hint">
               {libraryTab === "own" && data !== null
                 ? `${filtered.length} из ${customCount} своих`
-                : activePackInventoryFetch.data !== null
-                  ? `${activePackInventoryFetch.data.inventory.totals.tests} в pack`
+                : libraryTab === "packs"
+                  ? `${activePackRefs.length} подключённых pack`
                   : ""}
               {libraryTab === "own" && quarantinedCount > 0
                 ? ` · ${quarantinedCount} в карантине`
@@ -724,7 +711,7 @@ export function CatalogSection({
             className={libraryTab === "packs" ? "section-tabs__tab section-tabs__tab--active" : "section-tabs__tab"}
             onClick={() => setLibraryTab("packs")}
           >
-            Подключённые packs{activePackInventoryFetch.data !== null ? ` (${activePackInventoryFetch.data.inventory.totals.tests})` : ""}
+            Подключённые packs ({activePackRefs.length})
           </button>
         </div>
 
@@ -844,18 +831,30 @@ export function CatalogSection({
           </>
         )}
 
-        {libraryTab === "packs" && (
-          <TestPackExplorer
-            data={activePackInventoryFetch.data}
-            loading={activePackInventoryFetch.loading}
-            error={activePackInventoryFetch.error}
-            env={globalEnv}
-            target={targetForEnv(globalEnv) ?? null}
-            accountKey={account}
-            sessionName={sessionName}
-            navigate={navigate}
-          />
-        )}
+        {libraryTab === "packs" &&
+          (activePackRefs.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-state__title">▸ Подключённых test pack пока нет</div>
+              <div className="empty-state__hint">
+                Новый проект начинает с пустого списка: добавь собственные тесты
+                или подключи versioned e2e-pack в настройках проекта.
+              </div>
+            </div>
+          ) : (
+            <div className="test-pack-explorer-list">
+              {activePackRefs.map((packRef) => (
+                <ConnectedTestPackExplorer
+                  key={`${packRef.id}@${packRef.version}`}
+                  packRef={packRef}
+                  env={globalEnv}
+                  target={targetForEnv(globalEnv) ?? null}
+                  accountKey={account}
+                  sessionName={sessionName}
+                  navigate={navigate}
+                />
+              ))}
+            </div>
+          ))}
       </section>
 
       {libraryTab === "own" && (

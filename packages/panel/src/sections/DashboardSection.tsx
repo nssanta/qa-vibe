@@ -38,7 +38,6 @@ import { confirmDialog } from "../components/ConfirmModal";
 import {
   KNOWN_ENVS,
   KNOWN_SUITES,
-  MARACUYA_SUITE_PRESETS,
   SUITE_PRESETS,
   type SuitePreset,
 } from "../constants";
@@ -115,25 +114,77 @@ export function DashboardSection({
   });
   const activeProject = activeProjectQuery.data?.project ?? null;
   const activeTarget = activeProjectQuery.data?.target ?? null;
-  const maracuyaPackRef = activeProject?.packRefs?.find(
-    (ref) => ref.id === "maracuya" && ref.version !== "",
+  // В проекте может быть несколько immutable pack-ов. Дашборд сам находит
+  // первый ref с исполняемым inventory — без знания имени продукта. Остальные
+  // refs всегда видны в «Библиотеке тестов», в том числе template-only packs.
+  const activePackRefs = (activeProject?.packRefs ?? []).filter(
+    (ref) => ref.id.trim() !== "" && ref.version.trim() !== "",
   );
-  const maracuyaPackVersion = maracuyaPackRef?.version ?? "";
+  const activePackSignature = activePackRefs
+    .map((ref) => `${ref.id}@${ref.version}`)
+    .join("|");
+  const [unavailablePackKeys, setUnavailablePackKeys] = useState<Set<string>>(
+    new Set(),
+  );
+  const [selectedPackKey, setSelectedPackKey] = useState("");
+  useEffect(() => {
+    setUnavailablePackKeys(new Set());
+    setSelectedPackKey("");
+  }, [activePackSignature]);
+  const runnableCandidates = activePackRefs.filter(
+    (ref) => !unavailablePackKeys.has(`${ref.id}@${ref.version}`),
+  );
+  const activePackRef =
+    runnableCandidates.find(
+      (ref) => `${ref.id}@${ref.version}` === selectedPackKey,
+    ) ?? runnableCandidates[0] ?? null;
+  const activePackVersion = activePackRef?.version ?? "";
   // Inventory берём только для версии, подключённой к АКТИВНОМУ проекту.
-  // Это не глобальный старый pack: сервер проверяет project ref и manifest.
-  const maracuyaInventoryQuery = useFetch(
-    (signal) =>
-      maracuyaPackRef
-        ? getActiveProjectTestPackInventory(
-            "maracuya",
-            maracuyaPackRef.version,
-            signal,
-          )
-        : Promise.resolve(null),
-    { intervalMs: 30000, deps: [maracuyaPackVersion] },
+  // Если ref не имеет runnable inventory, автоматически пробуем следующий.
+  const activePackInventoryQuery = useFetch(
+    (signal) => {
+      if (!activePackRef) return Promise.resolve(null);
+      const packKey = `${activePackRef.id}@${activePackRef.version}`;
+      return getActiveProjectTestPackInventory(
+        activePackRef.id,
+        activePackRef.version,
+        signal,
+      ).catch((error: unknown) => {
+        // useFetch intentionally retains its previous error during a new
+        // request. Tag it so a 404 from the prior ref cannot hide the next
+        // candidate while discovery advances through connected packs.
+        if (error !== null && typeof error === "object") {
+          Object.assign(error, { packKey });
+        }
+        throw error;
+      });
+    },
+    {
+      intervalMs: 30000,
+      deps: [activePackRef?.id ?? "", activePackVersion],
+    },
   );
-  const maracuyaInventory = maracuyaInventoryQuery.data?.inventory ?? null;
-  const maracuyaPackMetadata = maracuyaInventoryQuery.data?.pack ?? null;
+  useEffect(() => {
+    if (
+      activePackRef !== null &&
+      activePackInventoryQuery.data === null &&
+      activePackInventoryQuery.error instanceof ApiError &&
+      activePackInventoryQuery.error.status === 404 &&
+      (activePackInventoryQuery.error as ApiError & { packKey?: unknown })
+        .packKey === `${activePackRef.id}@${activePackRef.version}`
+    ) {
+      const key = `${activePackRef.id}@${activePackRef.version}`;
+      setUnavailablePackKeys((current) =>
+        current.has(key) ? current : new Set([...current, key]),
+      );
+    }
+  }, [
+    activePackInventoryQuery.data,
+    activePackInventoryQuery.error,
+    activePackRef,
+  ]);
+  const activePackInventory = activePackInventoryQuery.data?.inventory ?? null;
+  const activePackMetadata = activePackInventoryQuery.data?.pack ?? null;
 
   const [suiteSelect, setSuiteSelect] = useState(KNOWN_SUITES[0] ?? "daily");
   const [suiteCustom, setSuiteCustom] = useState("");
@@ -261,28 +312,28 @@ export function DashboardSection({
 
   const onSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
-    // Подключённый Maracuya pack запускаем только через строгий project-scoped
+    // Подключённый immutable pack запускаем только через строгий project-scoped
     // маршрут. Никакого старого POST /runs с suite/grep: карточки ниже всегда
     // соответствуют проверенному immutable inventory.
-    if (maracuyaPackRef && suiteCustom.trim() !== "") {
+    if (activePackRef && suiteCustom.trim() !== "") {
       const message =
         "Отдельный файл или тест из подключённого pack выбирается в «Библиотеке тестов» — там виден точный состав и запуск не потеряет scope.";
       setSubmitError(message);
       pushErrorToast(message);
       return;
     }
-    if (maracuyaPackRef && maracuyaInventory === null) {
+    if (activePackRef && activePackInventory === null) {
       const message = "Состав подключённого pack ещё загружается. Подожди секунду и повтори запуск.";
       setSubmitError(message);
       pushErrorToast(message);
       return;
     }
     if (
-      maracuyaPackRef &&
-      maracuyaInventory !== null &&
+      activePackRef &&
+      activePackInventory !== null &&
       suiteSelect !== "all" &&
       suiteSelect !== "recommended" &&
-      !maracuyaInventory.projects.some((project) => project.id === suiteSelect)
+      !activePackInventory.projects.some((project) => project.id === suiteSelect)
     ) {
       const message =
         "Выбранный набор уже не входит в подключённый pack. Выбери «Обычный запуск», «Все» или Playwright-проект.";
@@ -332,10 +383,10 @@ export function DashboardSection({
           ? { browserProfile: browserProfileName }
           : {}),
       };
-      const res = maracuyaPackRef
-        ? await runActiveProjectTestPack(maracuyaPackRef.id, {
+      const res = activePackRef
+        ? await runActiveProjectTestPack(activePackRef.id, {
             ...commonRunInput,
-            version: maracuyaPackRef.version,
+            version: activePackRef.version,
             selection:
               suiteSelect === "recommended"
                 ? { kind: "recommended" as const }
@@ -381,39 +432,39 @@ export function DashboardSection({
   const quarantinedCount = scenarios.filter(
     (s) => s.override?.quarantined === true,
   ).length;
-  const acceptanceTests = maracuyaInventory?.totals.tests ?? null;
-  const maracuyaProjects = new Set(
-    maracuyaInventory?.projects.map((project) => project.id) ?? [],
-  );
-  const suitePresets: SuitePreset[] = maracuyaPackRef
+  const acceptanceTests = activePackInventory?.totals.tests ?? null;
+  const suitePresets: SuitePreset[] = activePackRef
     ? [
         {
           id: "recommended",
           title: "Обычный запуск",
           desc: "без известных product-gap и тяжёлых временных файлов",
         },
-        // daily/smoke/regression — legacy-группы старого каталога: pack не
-        // объявляет их immutable suite, поэтому не обещаем QA несуществующий
-        // состав. All и проекты ниже — точные Playwright target'ы pack.
-        ...SUITE_PRESETS.filter(
-          (preset) => !["daily", "smoke", "regression"].includes(preset.id),
-        ),
-        ...MARACUYA_SUITE_PRESETS.filter((preset) => maracuyaProjects.has(preset.id)),
+        {
+          id: "all",
+          title: "Все проверки pack",
+          desc: "полный exact inventory подключённого pack",
+        },
+        ...(activePackInventory?.projects ?? []).map((project) => ({
+          id: project.id,
+          title: `Playwright: ${project.id}`,
+          desc: `точный Playwright-проект из ${activePackRef.id}`,
+        })),
       ]
     : SUITE_PRESETS;
   const inventorySuiteCount = (suiteId: string): number | null => {
-    if (!maracuyaInventory) return null;
+    if (!activePackInventory) return null;
     if (suiteId === "recommended") {
       return Math.max(
         0,
-        maracuyaInventory.totals.tests -
-          (maracuyaPackMetadata?.knownProductGaps?.length ?? 0) -
-          (maracuyaPackMetadata?.heavyFixtures?.length ?? 0),
+        activePackInventory.totals.tests -
+          (activePackMetadata?.knownProductGaps?.length ?? 0) -
+          (activePackMetadata?.heavyFixtures?.length ?? 0),
       );
     }
-    if (suiteId === "all") return maracuyaInventory.totals.tests;
+    if (suiteId === "all") return activePackInventory.totals.tests;
     return (
-      maracuyaInventory.projects.find((project) => project.id === suiteId)
+      activePackInventory.projects.find((project) => project.id === suiteId)
         ?.tests ?? null
     );
   };
@@ -426,9 +477,9 @@ export function DashboardSection({
       suiteCustom.trim() === "" &&
       !suitePresets.some((preset) => preset.id === suiteSelect)
     ) {
-      setSuiteSelect(maracuyaPackRef ? "recommended" : "daily");
+      setSuiteSelect(activePackRef ? "recommended" : "daily");
     }
-  }, [maracuyaPackRef, suiteCustom, suiteSelect, suitePresets]);
+  }, [activePackRef, suiteCustom, suiteSelect, suitePresets]);
 
   const showSkeleton = runsQuery.loading && runsQuery.data === null;
 
@@ -483,15 +534,15 @@ export function DashboardSection({
                 : "ручные, кастомные и быстрые наборы"
             }
           />
-          {maracuyaPackRef && (
+          {activePackRef && (
             <StatCard
-              label="Acceptance-тесты"
+              label="Тесты подключённого pack"
               value={acceptanceTests ?? "—"}
               hint={
-                maracuyaInventoryQuery.error !== null
+                activePackInventoryQuery.error !== null
                   ? "inventory пакета недоступен"
                   : acceptanceTests !== null
-                    ? `Maracuya · ${maracuyaInventory!.totals.projects} проектов · ${maracuyaPackRef.version}`
+                    ? `${activePackMetadata?.title ?? activePackRef.id} · ${activePackInventory!.totals.projects} проектов · ${activePackRef.version}`
                     : "проверяю immutable inventory…"
               }
             />
@@ -583,14 +634,31 @@ export function DashboardSection({
               Что запустить
               <InfoTip text="Набор выбирает реальные Playwright-проекты или сохранённую группу сценариев. Для подключённого test pack число на карточке взято из его проверенного inventory." />
             </span>
+            {runnableCandidates.length > 1 && activePackRef !== null && (
+              <label className="mission-form__pack-picker">
+                <span className="hint">Подключённый test pack</span>
+                <Select
+                  value={`${activePackRef.id}@${activePackRef.version}`}
+                  onChange={(key) => {
+                    setSelectedPackKey(key);
+                    setSuiteCustom("");
+                    setSuiteSelect("recommended");
+                  }}
+                  options={runnableCandidates.map((ref) => ({
+                    value: `${ref.id}@${ref.version}`,
+                    label: `${ref.id} · ${ref.version}`,
+                  }))}
+                  ariaLabel="Подключённый test pack для запуска"
+                />
+              </label>
+            )}
             <div className="mission-cards" data-tour="suites">
               {suitePresets.map((s) => {
                 const active =
                   suiteCustom.trim() === "" && suiteSelect === s.id;
-                // При активном domain pack inventory имеет приоритет над
-                // legacy catalog: он отражает все девять реально запускаемых
-                // Playwright-проектов. Для generic карточек сохраняем прежний
-                // честный расчёт по catalog.
+                // Immutable inventory имеет приоритет над legacy-каталогом:
+                // он отражает только реально запускаемые Playwright-проекты.
+                // Без исполняемого pack сохраняем честный расчёт по каталогу.
                 const count =
                   inventorySuiteCount(s.id) ??
                   (catalogQuery.data !== null
@@ -654,7 +722,7 @@ export function DashboardSection({
           )}
 
           <div className="mission-form__controls">
-            {maracuyaPackRef ? (
+            {activePackRef ? (
               <div>
                 <span className="field-label-row">
                   Нужен один файл или тест?
@@ -718,13 +786,13 @@ export function DashboardSection({
                   аккаунта
                 </span>
               )}
-              {maracuyaPackRef &&
+              {activePackRef &&
                 parsedAccount?.role === "user" &&
                 !accountEnvMismatch && (
                   <span className="hint">
-                    Maracuya выполнит свежий вход выбранным email через
-                    настроенный OTP-источник; браузерная Vault-сессия
-                    upstream-пакетом не используется.
+                    Выбранные аккаунт и сессия передаются в запуск. Если pack
+                    выполняет свой отдельный вход, это зафиксировано в его
+                    immutable тестах.
                   </span>
                 )}
             </label>

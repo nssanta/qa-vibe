@@ -3,6 +3,11 @@
   gap: 16px;
 }
 
+.test-pack-explorer-list {
+  display: grid;
+  gap: 24px;
+}
+
 .section-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -93,6 +98,21 @@
   border-color: color-mix(in srgb, var(--danger, #e07070) 60%, var(--border, #1d6858));
 }
 
+.test-pack-explorer__account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #1d6858);
+  background: color-mix(in srgb, var(--panel, #071b16) 94%, var(--accent, #69ffcf));
+}
+
+.test-pack-explorer__account p {
+  margin: 4px 0 0;
+  max-width: 680px;
+}
+
 .test-pack-explorer__search {
   display: grid;
   gap: 6px;
@@ -178,6 +198,7 @@
 
 @media (max-width: 680px) {
   .test-pack-explorer__summary,
+  .test-pack-explorer__account,
   .test-pack-branch__head,
   .test-pack-file__head,
   .test-pack-tests li {

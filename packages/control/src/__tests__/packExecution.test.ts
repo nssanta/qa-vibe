@@ -80,6 +80,33 @@ test("packSelectionStages: all/project/file/test are resolved from inventory wit
   );
   assert.ok(fileStage.length >= 1);
   assert.ok(fileStage.every((stage) => stage.args[0] === one.file));
+
+  // A file can be listed under more than one Playwright project. The branch
+  // action in the panel must not accidentally start all of them; only old
+  // queued selections without `project` keep that compatibility behaviour.
+  const shared = inventory.tests.find((candidate) =>
+    inventory.tests.some(
+      (other) =>
+        other.file === candidate.file && other.project !== candidate.project,
+    ),
+  );
+  assert.ok(shared, "v21 fixture must contain a file shared by projects");
+  const scopedFileStage = packSelectionStages(
+    {
+      kind: "file",
+      file: shared.file,
+      project: shared.project,
+    },
+    inventory,
+  );
+  assert.deepEqual(scopedFileStage, [
+    {
+      args: [shared.file, `--project=${shared.project}`],
+      workers: /^(web-auth|web-(free|air|plus|pro))$/.test(shared.project)
+        ? 1
+        : 4,
+    },
+  ]);
   assert.throws(
     () => packSelectionStages({ kind: "project", project: "daily" }, inventory),
     /отсутствует в immutable inventory/,
@@ -223,6 +250,40 @@ test("active-project pack API exposes only enabled inventory and queues exact te
     assert.equal(api.calls[0]?.suite, undefined);
     assert.equal(api.calls[0]?.scenarios, undefined);
 
+    const shared = inventory.tests.find((candidate) =>
+      inventory.tests.some(
+        (other) =>
+          other.file === candidate.file && other.project !== candidate.project,
+      ),
+    );
+    assert.ok(shared, "v21 fixture must contain a file shared by projects");
+    const scopedFile = await fetch(
+      `${api.url}/api/v1/qa/projects/active/test-packs/maracuya/runs`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          version: MARACUYA_V21,
+          env: "dev",
+          selection: {
+            kind: "file",
+            file: shared.file,
+            project: shared.project,
+          },
+        }),
+      },
+    );
+    assert.equal(scopedFile.status, 201);
+    assert.deepEqual(api.calls[1]?.packSelection, {
+      packId: "maracuya",
+      packVersion: MARACUYA_V21,
+      selection: {
+        kind: "file",
+        file: shared.file,
+        project: shared.project,
+      },
+    });
+
     const recommended = await fetch(
       `${api.url}/api/v1/qa/projects/active/test-packs/maracuya/runs`,
       {
@@ -236,7 +297,7 @@ test("active-project pack API exposes only enabled inventory and queues exact te
       },
     );
     assert.equal(recommended.status, 201);
-    assert.deepEqual(api.calls[1]?.packSelection, {
+    assert.deepEqual(api.calls[2]?.packSelection, {
       packId: "maracuya",
       packVersion: MARACUYA_V21,
       selection: { kind: "recommended" },
