@@ -317,6 +317,56 @@ test("runAgentSession: невалидный dry_run не стартует; ис�
   assert.match(toolResult.result, /НЕ запущен/);
 });
 
+test("runAgentSession: browser dry_run не запускает текст, которого нет в свежем snapshot", async () => {
+  const { store, customScenarios, runs } = makeStore();
+  const llm = fakeLlm([
+    JSON.stringify({ tool: "snapshot", args: {} }),
+    JSON.stringify({
+      tool: "dry_run",
+      args: {
+        steps: [
+          { type: "open_page", path: "/" },
+          { type: "element_visible", name: "ложный ориентир", text: "DEBUG" },
+        ],
+      },
+    }),
+  ]);
+  const browserSession: AgentBrowserSession = {
+    async execute() {
+      return { status: "ok", evidence: BROWSER_EVIDENCE };
+    },
+    evidence: () => [BROWSER_EVIDENCE],
+    close: async () => {},
+  };
+  const { events, onEvent } = collectEvents();
+  await runAgentSession(
+    {
+      llm,
+      webFetch: fakeWebFetch(),
+      store,
+      catalogPath: "/nonexistent/catalog.json",
+      runner: makeFakeRunner(runs),
+      browserSession,
+      maxIterations: 2,
+      dryRunPollMs: 5,
+    },
+    { description: "проверь загрузку" },
+    onEvent,
+  );
+
+  assert.equal(customScenarios.docs.length, 0);
+  assert.equal(runs.docs.length, 0);
+  const rejected = events.find(
+    (event) =>
+      event.type === "tool_result" &&
+      event.result.includes("не найден в последнем snapshot"),
+  );
+  assert.equal(rejected?.type, "tool_result");
+  if (rejected?.type === "tool_result") {
+    assert.match(rejected.result, /Прогон НЕ запущен/);
+  }
+});
+
 test("runAgentSession: done с изменёнными steps требует новый успешный dry_run", async () => {
   const { store, runs } = makeStore();
   const changedSteps = VALID_STEPS.slice(0, 2);

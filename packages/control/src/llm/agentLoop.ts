@@ -592,6 +592,51 @@ async function runInspect(
 // ── Тул: dry_run ─────────────────────────────────────────────────────────────
 
 /**
+ * A browser-authored assertion must be grounded in the current page evidence.
+ * This is deliberately narrow: it verifies only text checks which are expected
+ * to be visible before the dry-run starts. Reply text and dynamic assertions
+ * remain the responsibility of their own DSL steps.
+ */
+function browserDryRunGroundingIssue(
+  browserSession: AgentBrowserSession | undefined,
+  steps: readonly Step[],
+): string | null {
+  if (!browserSession) return null;
+  const textChecks = steps
+    .filter(
+      (step) => step.type === "element_visible" || step.type === "expect_text",
+    )
+    .map((step) => (step as { text?: unknown }).text)
+    .filter(
+      (text): text is string => typeof text === "string" && text.trim() !== "",
+    );
+  if (textChecks.length === 0) return null;
+
+  const latest = browserSession.evidence().at(-1);
+  if (!latest) {
+    return "dry_run отклонён: сначала вызови snapshot и выбери проверку из реального DOM. Прогон НЕ запущен.";
+  }
+  const normalize = (value: string): string =>
+    value.replace(/\s+/g, " ").trim().toLocaleLowerCase("ru-RU");
+  const visible = normalize(
+    [
+      latest.title,
+      latest.text,
+      ...latest.elements.flatMap((element) => [
+        element.name ?? "",
+        element.placeholder ?? "",
+      ]),
+    ].join(" "),
+  );
+  const missing = textChecks.find((text) => !visible.includes(normalize(text)));
+  if (!missing) return null;
+  return (
+    `dry_run отклонён: текст «${missing.slice(0, 160)}» не найден в последнем snapshot. ` +
+    "Вызови snapshot и используй точный видимый текст текущей страницы. Прогон НЕ запущен."
+  );
+}
+
+/**
  * Исполняет tool `dry_run`: валидирует шаги, создаёт/обновляет ВРЕМЕННЫЙ
  * custom-сценарий (стабильный id на сессию — `custom.ai-agent-<sessionId>`,
  * повторные dry_run в той же сессии переиспользуют его, не плодя копий),
@@ -622,6 +667,11 @@ async function runDryRun(
   if (!parsed.success) {
     return `dry_run отклонён: шаги невалидны — ${formatIssues(parsed.error)}. Прогон НЕ запущен.`;
   }
+  const groundingIssue = browserDryRunGroundingIssue(
+    deps.browserSession,
+    parsed.data,
+  );
+  if (groundingIssue) return groundingIssue;
   const allowedAssetIds = new Set(input.assetIds ?? []);
   const unexpectedAssets = parsed.data
     .filter((step) => step.type === "upload_asset")
