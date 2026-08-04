@@ -57,7 +57,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     route: { name: "catalog" },
-    label: "Тесты проекта",
+    label: "Библиотека тестов",
     icon: IconCatalog,
     hotkey: "g c",
   },

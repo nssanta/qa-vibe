@@ -1,4 +1,7 @@
-import { apiFetch } from "../api";
+import {
+  apiFetch,
+  type RunBrowserStateInput,
+} from "../api";
 
 /** Immutable inventory acceptance-тестов одного подключённого test pack. */
 export interface TestPackInventory {
@@ -21,6 +24,57 @@ export interface TestPackInventory {
   }>;
 }
 
+/** Один разрешённый способ выбрать scope immutable pack-а. */
+export type TestPackSelection =
+  | { kind: "all" }
+  /** Обычный scope pack-а: исключает явно описанные known gaps и тяжёлые fixtures. */
+  | { kind: "recommended" }
+  | { kind: "project"; project: string }
+  | { kind: "file"; file: string }
+  | { kind: "test"; testId: string };
+
+/** Честно отмеченная известная продуктовая причина падения из manifest pack-а. */
+export interface TestPackKnownProductGap {
+  id: string;
+  sourcePath: string;
+  reason: string;
+}
+
+/** Тяжёлая временная фикстура, которую pack создаёт и удаляет сам. */
+export interface TestPackHeavyFixture {
+  sourcePath: string;
+  bytes: number;
+  reason: string;
+}
+
+/**
+ * Active-project view inventory. Важно: это не глобальный `/test-packs/:id`:
+ * сервер сначала убеждается, что конкретная версия действительно подключена
+ * к текущему проекту.
+ */
+export interface ActiveProjectTestPackInventoryResponse {
+  projectId: string;
+  ref: { id: string; version: string };
+  pack: {
+    id: string;
+    version: string;
+    title: string;
+    knownProductGaps?: TestPackKnownProductGap[];
+    heavyFixtures?: TestPackHeavyFixture[];
+  };
+  inventory: TestPackInventory;
+}
+
+/** Ответ строгого запуска pack-а. */
+export interface CreateTestPackRunResponse {
+  seq: number;
+  status: string;
+  selection: {
+    packId: string;
+    packVersion: string;
+  } & TestPackSelection;
+}
+
 /**
  * GET /test-packs/:id/inventory — сервер проверяет checksum inventory against
  * manifest before answering, therefore panel never renders a stale hand-made
@@ -35,5 +89,53 @@ export function getTestPackInventory(
   return apiFetch<TestPackInventory>(
     `/test-packs/${encodeURIComponent(id)}/inventory?${params.toString()}`,
     { signal },
+  );
+}
+
+/**
+ * Получить inventory пакета, подключённого к текущему проекту. Этот маршрут
+ * используется библиотекой: установленный где-то в системе старый pack не
+ * может случайно оказаться тестами другого проекта.
+ */
+export function getActiveProjectTestPackInventory(
+  id: string,
+  version?: string,
+  signal?: AbortSignal,
+): Promise<ActiveProjectTestPackInventoryResponse> {
+  const params = new URLSearchParams();
+  if (version !== undefined && version !== "") params.set("version", version);
+  const suffix = params.size > 0 ? `?${params.toString()}` : "";
+  return apiFetch<ActiveProjectTestPackInventoryResponse>(
+    `/projects/active/test-packs/${encodeURIComponent(id)}/inventory${suffix}`,
+    { signal },
+  );
+}
+
+/**
+ * Поставить в очередь ровно один scope из проверенного immutable inventory.
+ * Здесь намеренно нет `suite`, `grep` и произвольных аргументов Playwright:
+ * такой запуск должен быть воспроизводимым и привязанным к проекту.
+ */
+export function runActiveProjectTestPack(
+  id: string,
+  body: {
+    version?: string;
+    selection: TestPackSelection;
+    env: string;
+    targetId?: string;
+    safetyMode?: "safe" | "confirmed";
+    platforms?: string;
+    actor?: string;
+    live?: boolean;
+    accountId?: string;
+    role?: string;
+    sessionName?: string;
+    browserState?: RunBrowserStateInput;
+    browserProfile?: string;
+  },
+): Promise<CreateTestPackRunResponse> {
+  return apiFetch<CreateTestPackRunResponse>(
+    `/projects/active/test-packs/${encodeURIComponent(id)}/runs`,
+    { method: "POST", body: JSON.stringify(body) },
   );
 }
