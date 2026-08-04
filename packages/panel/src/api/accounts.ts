@@ -1,4 +1,4 @@
-import { apiFetch } from "../api";
+import { apiFetch, apiUrl } from "../api";
 
 /**
  * API-модуль раздела «Аккаунты» (vault) — менеджер сессий: аккаунты с
@@ -146,28 +146,95 @@ export interface VaultSession {
   domains?: string[];
 }
 
-/**
- * Будущий контракт управляемого входа из панели. Backend-ручки пока нет:
- * UI показывает путь как недоступный и не делает фиктивный запрос.
- */
+/** Отдельный временный браузер для ручного входа QA; в Vault он ничего сам не пишет. */
 export interface BrowserSessionCaptureRequest {
   env: string;
   role: VaultRole;
   email: string;
+  /** Exact target belonging to the active project and the same env as account. */
+  targetId: string;
   name?: string;
   label?: string;
   service?: string;
 }
 
-export interface BrowserSessionCaptureJob {
+export interface BrowserSessionCapture {
   id: string;
-  status: "opening" | "waiting_for_login" | "saving" | "done" | "error";
+  status:
+    | "waiting_for_login"
+    | "saving"
+    | "saved"
+    | "cancelled"
+    | "expired"
+    | "error";
+  target: { id: string; name: string; env: string; webUrl: string };
+  /** Safe location only; OAuth query/hash values are never returned. */
+  location?: { origin: string; path: string };
+  createdAt: string;
+  expiresAt: string;
   sessionId?: string;
   error?: string;
 }
 
-export const BROWSER_SESSION_CAPTURE_TODO =
-  "TODO(control): добавить POST /vault/session-captures и GET /vault/session-captures/:id — открыть управляемый Playwright, дождаться входа, сохранить storageState в vault и вернуть sessionId.";
+/** Start an empty isolated Playwright context at the selected project target. */
+export function startBrowserSessionCapture(
+  body: BrowserSessionCaptureRequest,
+): Promise<{ capture: BrowserSessionCapture }> {
+  return apiFetch<{ capture: BrowserSessionCapture }>("/vault/session-captures", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function getBrowserSessionCapture(
+  id: string,
+): Promise<{ capture: BrowserSessionCapture }> {
+  return apiFetch<{ capture: BrowserSessionCapture }>(
+    `/vault/session-captures/${encodeURIComponent(id)}`,
+  );
+}
+
+export function sendBrowserSessionCaptureInput(
+  id: string,
+  input:
+    | { type: "mouse"; action: "click" | "move" | "down" | "up"; x: number; y: number; button?: "left" | "right" | "middle" }
+    | { type: "key"; key?: string; text?: string }
+    | { type: "scroll"; x: number; y: number; deltaX?: number; deltaY: number },
+): Promise<{ capture: BrowserSessionCapture }> {
+  return apiFetch<{ capture: BrowserSessionCapture }>(
+    `/vault/session-captures/${encodeURIComponent(id)}/input`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+/** Explicitly saves this temporary context as encrypted Vault storageState. */
+export function saveBrowserSessionCapture(
+  id: string,
+  body: {
+    confirmed: true;
+    name?: string;
+    label?: string;
+    service?: string;
+    authMethod?: VaultAuthMethod;
+  },
+): Promise<{ capture: BrowserSessionCapture; sessionId: string }> {
+  return apiFetch<{ capture: BrowserSessionCapture; sessionId: string }>(
+    `/vault/session-captures/${encodeURIComponent(id)}/save`,
+    { method: "POST", body: JSON.stringify(body) },
+  );
+}
+
+export function cancelBrowserSessionCapture(id: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(
+    `/vault/session-captures/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
+}
+
+/** Frame is memory-only, no-store and never becomes a run artifact. */
+export function browserSessionCaptureFrameUrl(id: string, revision: number): string {
+  return `${apiUrl(`/vault/session-captures/${encodeURIComponent(id)}/frame`)}?v=${revision}`;
+}
 
 /** Папка/группа аккаунтов (ответ /account-groups). */
 export interface AccountGroup {

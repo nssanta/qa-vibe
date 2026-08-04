@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   AUTH_METHOD_OPTIONS,
-  BROWSER_SESSION_CAPTURE_TODO,
   OAUTH_PROVIDER_OPTIONS,
   ROLE_OPTIONS,
   accountKey,
@@ -16,6 +15,7 @@ import { ENV_LABELS, KNOWN_ENVS } from "../constants";
 import { useEscapeToClose, useFetch } from "../hooks";
 import { defaultSessionCookie } from "../target";
 import { Select } from "./Select";
+import { BrowserSessionCaptureWorkspace } from "./BrowserSessionCaptureWorkspace";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
 
 /**
@@ -407,45 +407,6 @@ function TokenCaptureForm({
 }
 
 // ── Шаг 2: управляемый браузер / локальные инструкции ───────────────────────
-
-function BrowserLoginReadiness({
-  account,
-}: {
-  account: WizardAccount;
-}): JSX.Element {
-  const fallbackCmd = captureCmd(account, { headed: true });
-  return (
-    <div className="acc-wizard-stage">
-      <p className="modal__body">
-        Это будет основной путь: панель откроет отдельный Playwright-браузер, вы
-        войдёте на сайте как обычно, а сессия сохранится в vault.
-      </p>
-      <div className="acc-wizard-readiness" role="status">
-        <strong>Пока недоступно: серверный захват ещё не подключён.</strong>
-        <p className="hint">
-          Кнопка намеренно выключена — панель не имитирует успешный вход и не
-          отправляет запрос в отсутствующий endpoint.
-        </p>
-        <code>{BROWSER_SESSION_CAPTURE_TODO}</code>
-      </div>
-      <button
-        type="button"
-        disabled
-        title="Нужен backend endpoint управляемого browser capture"
-      >
-        Открыть окно входа
-      </button>
-      <details className="acc-wizard-advanced">
-        <summary>Временный локальный способ для разработчика</summary>
-        <p className="hint">
-          Эта команда откроет headed-браузер локального e2e. После входа capture
-          загрузит storageState в vault.
-        </p>
-        <CopyableCmd cmd={fallbackCmd} />
-      </details>
-    </div>
-  );
-}
 
 function PasswordInstruction({
   account,
@@ -913,7 +874,13 @@ export function AddSessionWizard({
               ← назад к выбору способа
             </button>
 
-            {method === "browser" && <BrowserLoginReadiness account={target} />}
+            {method === "browser" && (
+              <BrowserSessionCaptureWorkspace
+                account={target}
+                onCreated={onCreated}
+                onClose={onClose}
+              />
+            )}
             {method === "import" && (
               <TokenCaptureForm
                 account={target}

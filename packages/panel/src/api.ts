@@ -33,6 +33,11 @@ import type {
 const API_BASE =
   (import.meta.env.VITE_QA_API_URL as string | undefined) ?? "/api/v1/qa";
 
+/** Same base used by image/video endpoints that return bytes rather than JSON. */
+export function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
 /** Пункт списка ошибок валидации (`issues[]`) из ответа control-plane (400). */
 export interface ApiIssue {
   path: string;
@@ -78,7 +83,7 @@ export async function apiFetch<T>(
     headers.set("Content-Type", "application/json");
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+    res = await fetch(apiUrl(path), { ...init, headers });
   } catch (err) {
     // AbortError — не реальная недоступность, а отмена запроса (unmount/новый цикл опроса).
     // Пробрасываем как есть, чтобы useFetch мог тихо её проигнорировать.
