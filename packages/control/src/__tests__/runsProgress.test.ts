@@ -322,28 +322,28 @@ test("POST /runs: только scenarios → 201", async () => {
   try {
     const { status } = await postRuns(api.url, {
       env: "dev",
-      scenarios: ["web.chat", " ", "web.settings"],
+      scenarios: ["custom.chat", " ", "custom.settings"],
     });
     assert.equal(status, 201);
     // Пустые строки отфильтрованы.
-    assert.deepEqual(api.calls[0]?.scenarios, ["web.chat", "web.settings"]);
+    assert.deepEqual(api.calls[0]?.scenarios, ["custom.chat", "custom.settings"]);
     assert.equal(api.calls[0]?.suite, undefined);
   } finally {
     await api.close();
   }
 });
 
-test("POST /runs: заданы и suite, и scenarios → оба переданы (scenarios приоритетнее)", async () => {
+test("POST /runs: suite и свои scenarios передаются вместе", async () => {
   const api = await startApi();
   try {
     const { status } = await postRuns(api.url, {
       suite: "daily",
       env: "dev",
-      scenarios: ["web.chat"],
+      scenarios: ["custom.chat"],
     });
     assert.equal(status, 201);
     assert.equal(api.calls[0]?.suite, "daily");
-    assert.deepEqual(api.calls[0]?.scenarios, ["web.chat"]);
+    assert.deepEqual(api.calls[0]?.scenarios, ["custom.chat"]);
   } finally {
     await api.close();
   }
