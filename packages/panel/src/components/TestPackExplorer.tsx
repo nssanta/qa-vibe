@@ -59,19 +59,16 @@ export function ConnectedTestPackExplorer({
     { intervalMs: 30000, deps: [packRef.id, packRef.version] },
   );
 
-  if (
-    inventoryFetch.data === null &&
-    inventoryFetch.error instanceof ApiError &&
-    inventoryFetch.error.status === 404
-  ) {
+  if (inventoryFetch.data?.kind === "templates") {
+    const templatePack = inventoryFetch.data;
     return (
       <section className="test-pack-explorer" aria-label={`Test pack ${packRef.id}`}>
         <div className="test-pack-explorer__summary">
           <div>
             <span className="test-pack-explorer__eyebrow">Подключённый test pack</span>
-            <h3>{packRef.id}</h3>
+            <h3>{templatePack.pack.title}</h3>
             <p className="hint">
-              Версия <code>{packRef.version}</code> · без runnable immutable inventory
+              <code>{templatePack.ref.id}</code> · версия <code>{templatePack.ref.version}</code> · без runnable immutable inventory
             </p>
           </div>
         </div>

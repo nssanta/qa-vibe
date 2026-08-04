@@ -241,10 +241,7 @@ export function apiRouter(deps: {
    * unscoped inventory route remains read-only compatibility for existing
    * run details; new execution routes must go through this gate.
    */
-  const activePackInventory = async (id: string, version?: string) => {
-    if (!deps.testPackRoot) {
-      throw new Error("test pack inventory root не настроен");
-    }
+  const activePackRef = async (id: string, version?: string) => {
     const project = await getActiveProjectDoc(deps.store);
     const ref = (project.packRefs ?? []).find(
       (candidate) =>
@@ -254,6 +251,13 @@ export function apiRouter(deps: {
     if (!ref) {
       throw new Error("этот test pack не подключён к активному проекту");
     }
+    return { project, ref };
+  };
+  const activePackInventory = async (id: string, version?: string) => {
+    if (!deps.testPackRoot) {
+      throw new Error("test pack inventory root не настроен");
+    }
+    const { project, ref } = await activePackRef(id, version);
     const loaded = await readVerifiedTestPackInventory({
       root: deps.testPackRoot,
       id: ref.id,
@@ -485,11 +489,30 @@ export function apiRouter(deps: {
    */
   r.get("/projects/active/test-packs/:id/inventory", async (req, res) => {
     try {
-      const { project, ref, pack, inventory } = await activePackInventory(
-        req.params.id,
-        typeof req.query.version === "string" ? req.query.version : undefined,
-      );
+      const version =
+        typeof req.query.version === "string" ? req.query.version : undefined;
+      const { project, ref } = await activePackRef(req.params.id, version);
+      const manifest = resolveTestPack({ id: ref.id, version: ref.version });
+      // A capability/template pack is deliberately non-runnable. Returning an
+      // explicit success makes the library and dashboard distinguish that from
+      // a broken or unconnected pack, without emitting an expected 404 in the
+      // browser console.
+      if (!manifest.runtime?.inventoryPath) {
+        res.json({
+          kind: "templates",
+          projectId: String(project._id),
+          ref: { id: ref.id, version: ref.version },
+          pack: {
+            id: manifest.id,
+            version: manifest.version,
+            title: manifest.title,
+          },
+        });
+        return;
+      }
+      const { pack, inventory } = await activePackInventory(req.params.id, version);
       res.json({
+        kind: "runnable",
         projectId: String(project._id),
         ref: { id: ref.id, version: ref.version },
         pack: {

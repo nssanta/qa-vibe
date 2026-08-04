@@ -167,11 +167,14 @@ export function DashboardSection({
   useEffect(() => {
     if (
       activePackRef !== null &&
-      activePackInventoryQuery.data === null &&
-      activePackInventoryQuery.error instanceof ApiError &&
-      activePackInventoryQuery.error.status === 404 &&
-      (activePackInventoryQuery.error as ApiError & { packKey?: unknown })
-        .packKey === `${activePackRef.id}@${activePackRef.version}`
+      ((activePackInventoryQuery.data?.kind === "templates" &&
+        activePackInventoryQuery.data.ref.id === activePackRef.id &&
+        activePackInventoryQuery.data.ref.version === activePackRef.version) ||
+        (activePackInventoryQuery.data === null &&
+          activePackInventoryQuery.error instanceof ApiError &&
+          activePackInventoryQuery.error.status === 404 &&
+          (activePackInventoryQuery.error as ApiError & { packKey?: unknown })
+            .packKey === `${activePackRef.id}@${activePackRef.version}`))
     ) {
       const key = `${activePackRef.id}@${activePackRef.version}`;
       setUnavailablePackKeys((current) =>
@@ -183,8 +186,22 @@ export function DashboardSection({
     activePackInventoryQuery.error,
     activePackRef,
   ]);
-  const activePackInventory = activePackInventoryQuery.data?.inventory ?? null;
-  const activePackMetadata = activePackInventoryQuery.data?.pack ?? null;
+  // `useFetch` intentionally keeps the last successful response while a new
+  // request is in flight. Do not mistake the preceding template-only pack for
+  // the next candidate: it would hide that candidate before its inventory
+  // request gets a chance to resolve.
+  const activePackResponse =
+    activePackRef !== null &&
+    activePackInventoryQuery.data?.ref.id === activePackRef.id &&
+    activePackInventoryQuery.data.ref.version === activePackRef.version
+      ? activePackInventoryQuery.data
+      : null;
+  const activePackInventory =
+    activePackResponse?.kind === "runnable"
+      ? activePackResponse.inventory
+      : null;
+  const activePackMetadata =
+    activePackResponse?.kind === "runnable" ? activePackResponse.pack : null;
 
   const [suiteSelect, setSuiteSelect] = useState(KNOWN_SUITES[0] ?? "daily");
   const [suiteCustom, setSuiteCustom] = useState("");

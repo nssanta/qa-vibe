@@ -207,11 +207,27 @@ test("active-project pack API exposes only enabled inventory and queues exact te
   const { inventory } = await v21Inventory();
   const api = await startApi();
   try {
+    const templateOnly = await fetch(
+      `${api.url}/api/v1/qa/projects/active/test-packs/generic-web/inventory?version=1`,
+    );
+    assert.equal(templateOnly.status, 200);
+    assert.deepEqual(await templateOnly.json(), {
+      kind: "templates",
+      projectId: (await (await fetch(`${api.url}/api/v1/qa/projects/active`)).json()).project._id,
+      ref: { id: "generic-web", version: "1" },
+      pack: {
+        id: "generic-web",
+        version: "1",
+        title: "Универсальные web-тесты",
+      },
+    });
+
     const view = await fetch(
       `${api.url}/api/v1/qa/projects/active/test-packs/maracuya/inventory?version=${MARACUYA_V21}`,
     );
     assert.equal(view.status, 200);
     const viewBody = (await view.json()) as {
+      kind: "runnable";
       projectId: string;
       ref: { id: string; version: string };
       pack: {
@@ -220,6 +236,7 @@ test("active-project pack API exposes only enabled inventory and queues exact te
       };
       inventory: { totals: { tests: number } };
     };
+    assert.equal(viewBody.kind, "runnable");
     assert.ok(viewBody.projectId);
     assert.deepEqual(viewBody.ref, { id: "maracuya", version: MARACUYA_V21 });
     assert.equal(viewBody.inventory.totals.tests, 229);
