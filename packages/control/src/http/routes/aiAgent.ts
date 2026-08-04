@@ -18,10 +18,17 @@ import {
 } from "../../store/projects.js";
 import {
   runAgentSession,
+  safeAgentToolArgs,
   type AgentEvent,
   type AgentRunnerLike,
   type AgentSessionInput,
 } from "../../llm/agentLoop.js";
+import {
+  AgentRuntimeRegistry,
+  type AgentSessionRuntime,
+} from "../../llm/agentRuntime.js";
+import { AgentLiveHub } from "../../live/agentHub.js";
+import { parseLiveInput } from "../../live/hub.js";
 import {
   AgentBrowserSessionRegistry,
   type AgentBrowserAsset,
@@ -52,6 +59,9 @@ export interface AiAgentRouterDeps {
   /** Project test-data root; assets are resolved here, never from browser input. */
   testAssetsDir?: string;
   testAssetGenerator?: TestAssetGenerator;
+  /** Optional injectable registries for lifecycle/live route tests. */
+  runtimeRegistry?: AgentRuntimeRegistry;
+  agentLive?: AgentLiveHub;
 }
 
 type HumanRequest =
@@ -136,6 +146,87 @@ function storedEvidence(
   }));
 }
 
+/** One ordered, safe event writer shared by the loop and lifecycle HTTP calls. */
+class AgentSessionJournal {
+  private seq = 0;
+  private frameNo = 0;
+
+  constructor(
+    private readonly store: Store,
+    private readonly sessionId: string,
+    private readonly browserSessions: AgentBrowserSessionRegistryLike,
+    private readonly live: AgentLiveHub,
+  ) {}
+
+  async event(event: AgentEvent): Promise<void> {
+    const { type, ...rest } = event;
+    const payload = this.safePayload(event, rest as Record<string, unknown>);
+    this.seq += 1;
+    await this.store.aiAgentEvents.insertOne({
+      sessionId: this.sessionId,
+      seq: this.seq,
+      ts: new Date(),
+      type,
+      payload,
+    });
+    if (event.type === "evidence" && event.evidence.screenshotId) {
+      const screenshot = this.browserSessions.getScreenshot(
+        this.sessionId,
+        event.evidence.screenshotId,
+      );
+      if (screenshot) {
+        this.live.publishFrame(this.sessionId, {
+          frameNo: ++this.frameNo,
+          ts: Date.now(),
+          dataBase64: screenshot.body.toString("base64"),
+        });
+      }
+    }
+  }
+
+  async lifecycle(
+    action: "paused" | "resumed" | "takeover" | "stopped",
+    mode: "running" | "paused" | "manual" | "stopped",
+  ): Promise<void> {
+    await this.event({
+      type: "session_lifecycle",
+      action,
+      mode,
+    } as AgentEvent);
+  }
+
+  private safePayload(
+    event: AgentEvent,
+    fallback: Record<string, unknown>,
+  ): Record<string, unknown> {
+    if (event.type === "tool_call") {
+      const args =
+        event.args !== null && typeof event.args === "object"
+          ? (event.args as Record<string, unknown>)
+          : {};
+      return { tool: event.tool, args: safeAgentToolArgs(event.tool, args) };
+    }
+    if (event.type === "tool_result" && event.tool === "generate_fixture") {
+      // Fixture result is represented by fixture_generated; never retain a
+      // sandbox error/implementation fragment in the generic tool log.
+      return {
+        tool: event.tool,
+        result:
+          event.result.includes("упал") || event.result.includes("ошибка")
+            ? "Генерация тестового файла не удалась"
+            : "Генерация тестового файла завершена",
+      };
+    }
+    if (event.type === "thought") {
+      return { thought: event.thought.slice(0, 1200) };
+    }
+    if (event.type === "retry") {
+      return { reason: event.reason.slice(0, 1200) };
+    }
+    return fallback;
+  }
+}
+
 /**
  * Исполняет сессию в фоне: пишет каждое событие цикла в `ai_agent_events`
  * (монотонный `seq` в рамках сессии) и по завершении — финал в документ
@@ -153,6 +244,11 @@ async function runInBackground(
     llm: LlmClient;
     browserSessions: AgentBrowserSessionRegistryLike;
     interactions: AgentInteractionHub;
+    runtime: AgentSessionRuntime;
+    runtimeRegistry: AgentRuntimeRegistry;
+    journal: AgentSessionJournal;
+    live: AgentLiveHub;
+    onClosed?: () => void;
     browserInput?: AgentBrowserSessionOpenInput;
     dryRunTimeoutMs?: number;
     testAssetGenerator?: TestAssetGenerator;
@@ -161,17 +257,8 @@ async function runInBackground(
   sessionId: string,
   input: AgentSessionInput,
 ): Promise<void> {
-  let seq = 0;
   const onEvent = async (event: AgentEvent): Promise<void> => {
-    seq += 1;
-    const { type, ...rest } = event;
-    await deps.store.aiAgentEvents.insertOne({
-      sessionId,
-      seq,
-      ts: new Date(),
-      type,
-      payload: rest as Record<string, unknown>,
-    });
+    await deps.journal.event(event);
     if (event.type === "approval_required") {
       await deps.store.aiAgentSessions.updateOne({ sessionId }, {
         $set: {
@@ -200,6 +287,23 @@ async function runInBackground(
         $set: { status: "running", updatedAt: new Date() },
         $unset: { pendingRequest: "" },
       } as never);
+    } else if (event.type === "fixture_generated") {
+      await deps.store.aiAgentSessions.updateOne({ sessionId }, {
+        $push: {
+          generatedAssets: {
+            id: event.asset.id,
+            fileName: event.asset.fileName,
+            mimeType: event.asset.mimeType,
+            bytes: event.asset.bytes,
+            source: event.asset.source,
+            lifecycle: event.asset.lifecycle,
+            ...(event.asset.expiresAt
+              ? { expiresAt: new Date(event.asset.expiresAt) }
+              : {}),
+          },
+        },
+        $set: { updatedAt: new Date() },
+      } as never);
     }
   };
 
@@ -215,7 +319,9 @@ async function runInBackground(
         catalogPath: deps.catalogPath,
         runner: deps.runner,
         ...(browserSession ? { browserSession } : {}),
-        ...(deps.testAssetGenerator ? { fixtureGenerator: deps.testAssetGenerator } : {}),
+        ...(deps.testAssetGenerator
+          ? { fixtureGenerator: deps.testAssetGenerator }
+          : {}),
         ...(deps.testAssetsDir
           ? {
               fixtureBrowserAsset: (asset) => ({
@@ -228,6 +334,7 @@ async function runInBackground(
             }
           : {}),
         requestHuman: (request) => deps.interactions.wait(sessionId, request),
+        runtime: deps.runtime,
         ...(deps.dryRunTimeoutMs
           ? { dryRunTimeoutMs: deps.dryRunTimeoutMs }
           : {}),
@@ -235,9 +342,15 @@ async function runInBackground(
       input,
       onEvent,
     );
+    const runtimeMode = deps.runtime.current();
     await deps.store.aiAgentSessions.updateOne({ sessionId }, {
       $set: {
-        status: result.stopReason === "done" ? "done" : "stopped",
+        status:
+          runtimeMode === "manual"
+            ? "manual"
+            : result.stopReason === "done"
+              ? "done"
+              : "stopped",
         updatedAt: new Date(),
         finishedAt: new Date(),
         stopReason: result.stopReason,
@@ -248,7 +361,9 @@ async function runInBackground(
           : {}),
         ...(result.summary ? { summary: result.summary } : {}),
         ...(result.detail ? { detail: result.detail } : {}),
-        ...(input.assetIds && input.assetIds.length > 0 ? { assetIds: input.assetIds } : {}),
+        ...(input.assetIds && input.assetIds.length > 0
+          ? { assetIds: input.assetIds }
+          : {}),
       },
       $unset: { pendingRequest: "" },
     } as never);
@@ -267,7 +382,15 @@ async function runInBackground(
       .catch(() => {});
   } finally {
     deps.interactions.respond(sessionId, { cancelled: true });
-    await deps.browserSessions.close(sessionId).catch(() => {});
+    if (deps.runtime.current() !== "manual") {
+      await deps.browserSessions.close(sessionId).catch(() => {});
+      deps.live.end(
+        sessionId,
+        deps.runtime.current() === "stopped" ? "stopped" : "ended",
+      );
+      deps.runtimeRegistry.delete(sessionId);
+      deps.onClosed?.();
+    }
   }
 }
 
@@ -281,6 +404,9 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
   const browserSessions =
     deps.browserSessions ?? new AgentBrowserSessionRegistry();
   const interactions = new AgentInteractionHub();
+  const runtimes = deps.runtimeRegistry ?? new AgentRuntimeRegistry();
+  const agentLive = deps.agentLive ?? new AgentLiveHub();
+  const journals = new Map<string, AgentSessionJournal>();
 
   r.post("/ai/agent", async (req, res) => {
     if (!deps.llm) {
@@ -298,6 +424,7 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
       accountRole,
       sessionName,
       assetIds: rawAssetIds,
+      fixtureMode,
     } = req.body as {
       description?: string;
       url?: string;
@@ -309,6 +436,7 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
       accountRole?: VaultRole;
       sessionName?: string;
       assetIds?: unknown;
+      fixtureMode?: "auto" | "ask";
     };
     const hasDescription =
       typeof description === "string" && description.trim() !== "";
@@ -332,12 +460,23 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         rawAssetIds.length > 10 ||
         rawAssetIds.some((id) => typeof id !== "string" || id.trim() === ""))
     ) {
-      res.status(400).json({ error: "assetIds должен быть массивом из 1–10 непустых id" });
+      res
+        .status(400)
+        .json({ error: "assetIds должен быть массивом из 1–10 непустых id" });
       return;
     }
-    const assetIds = rawAssetIds === undefined
-      ? []
-      : [...new Set((rawAssetIds as string[]).map((id) => id.trim()))];
+    const assetIds =
+      rawAssetIds === undefined
+        ? []
+        : [...new Set((rawAssetIds as string[]).map((id) => id.trim()))];
+    if (
+      fixtureMode !== undefined &&
+      fixtureMode !== "auto" &&
+      fixtureMode !== "ask"
+    ) {
+      res.status(400).json({ error: "fixtureMode должен быть auto или ask" });
+      return;
+    }
     if (
       accountRole !== undefined &&
       accountRole !== "user" &&
@@ -447,18 +586,30 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
 
       if (assetIds.length > 0) {
         if (!deps.testAssetsDir) {
-          res.status(503).json({ error: "библиотека тестовых данных не настроена" });
+          res
+            .status(503)
+            .json({ error: "библиотека тестовых данных не настроена" });
           return;
         }
         const assets = await deps.store.testAssets
-          .find({ id: { $in: assetIds }, projectId: String(project._id), archived: false })
+          .find({
+            id: { $in: assetIds },
+            projectId: String(project._id),
+            archived: false,
+          })
           .toArray();
         const byId = new Map(assets.map((asset) => [asset.id, asset]));
         const missing = assetIds.filter(
-          (assetId) => !byId.has(assetId) || !testAssetExists(deps.testAssetsDir!, byId.get(assetId)!),
+          (assetId) =>
+            !byId.has(assetId) ||
+            !testAssetExists(deps.testAssetsDir!, byId.get(assetId)!),
         );
         if (missing.length > 0) {
-          res.status(404).json({ error: `Выбранные test-assets недоступны: ${missing.join(", ")}` });
+          res
+            .status(404)
+            .json({
+              error: `Выбранные test-assets недоступны: ${missing.join(", ")}`,
+            });
           return;
         }
         agentAssets = assetIds.map((assetId) => {
@@ -501,7 +652,9 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         sessionId,
         target: executionContext.target,
         ...(agentAssets.length > 0 ? { assets: agentAssets } : {}),
-        ...(riskClass === "live" && safetyMode === "confirmed" ? { livePlanApproved: true } : {}),
+        ...(riskClass === "live" && safetyMode === "confirmed"
+          ? { livePlanApproved: true }
+          : {}),
         ...(storageStateJson ? { storageStateJson } : {}),
         ...(hasUrl ? { initialUrl: url!.trim() } : {}),
       };
@@ -523,6 +676,7 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         ...(executionContext ? { projectId: executionContext.projectId } : {}),
         ...(executionContext ? { executionContext } : {}),
         ...(assetIds.length > 0 ? { assetIds } : {}),
+        fixtureMode: fixtureMode ?? "auto",
         createdAt: now,
         updatedAt: now,
       });
@@ -532,6 +686,16 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         .json({ error: `не удалось создать сессию: ${String(err)}` });
       return;
     }
+
+    const runtime = runtimes.create(sessionId);
+    const journal = new AgentSessionJournal(
+      deps.store,
+      sessionId,
+      browserSessions,
+      agentLive,
+    );
+    journals.set(sessionId, journal);
+    agentLive.begin(sessionId);
 
     res.status(201).json({ sessionId });
     // Исполнение — асинхронно (fire-and-forget): ответ клиенту уже ушёл,
@@ -545,11 +709,18 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         llm: deps.llm,
         browserSessions,
         interactions,
+        runtime,
+        runtimeRegistry: runtimes,
+        journal,
+        live: agentLive,
+        onClosed: () => journals.delete(sessionId),
         ...(browserInput ? { browserInput } : {}),
         ...(deps.dryRunTimeoutMs
           ? { dryRunTimeoutMs: deps.dryRunTimeoutMs }
           : {}),
-        ...(deps.testAssetGenerator ? { testAssetGenerator: deps.testAssetGenerator } : {}),
+        ...(deps.testAssetGenerator
+          ? { testAssetGenerator: deps.testAssetGenerator }
+          : {}),
         ...(deps.testAssetsDir ? { testAssetsDir: deps.testAssetsDir } : {}),
       },
       sessionId,
@@ -565,13 +736,288 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         ...(accountRole ? { accountRole } : {}),
         ...(typeof sessionName === "string" ? { sessionName } : {}),
         ...(executionContext ? { executionContext } : {}),
-        ...(assetIds.length > 0 ? { assetIds, assets: agentAssets.map((asset) => ({
-          id: asset.id,
-          fileName: asset.fileName,
-          mimeType: asset.mimeType,
-        })) } : {}),
+        ...(assetIds.length > 0
+          ? {
+              assetIds,
+              assets: agentAssets.map((asset) => ({
+                id: asset.id,
+                fileName: asset.fileName,
+                mimeType: asset.mimeType,
+              })),
+            }
+          : {}),
+        fixtureMode: fixtureMode ?? "auto",
       },
     );
+  });
+
+  async function scopedRuntime(sessionId: string): Promise<
+    | {
+        runtime: AgentSessionRuntime;
+        journal: AgentSessionJournal;
+        status: string;
+      }
+    | { error: "not_found" | "not_live" }
+  > {
+    const scopeFilter = await activeProjectListFilter(deps.store);
+    const session = await deps.store.aiAgentSessions.findOne({
+      sessionId,
+      ...scopeFilter,
+    });
+    if (!session) return { error: "not_found" };
+    const runtime = runtimes.get(sessionId);
+    const journal = journals.get(sessionId);
+    if (!runtime || !journal) return { error: "not_live" };
+    return { runtime, journal, status: session.status };
+  }
+
+  r.post("/ai/agent/:sessionId/pause", async (req, res) => {
+    const scoped = await scopedRuntime(req.params.sessionId);
+    if ("error" in scoped) {
+      res.status(scoped.error === "not_found" ? 404 : 409).json({
+        error:
+          scoped.error === "not_found"
+            ? "session not found"
+            : "сессия не активна в этом control-процессе",
+      });
+      return;
+    }
+    if (interactions.current(req.params.sessionId)) {
+      res
+        .status(409)
+        .json({
+          error: "сессия уже ждёт ответ QA; используй respond или takeover",
+        });
+      return;
+    }
+    if (!scoped.runtime.pause()) {
+      res
+        .status(409)
+        .json({
+          error: `нельзя поставить на паузу из состояния ${scoped.runtime.current()}`,
+        });
+      return;
+    }
+    await deps.store.aiAgentSessions.updateOne(
+      { sessionId: req.params.sessionId },
+      { $set: { status: "paused", updatedAt: new Date() } } as never,
+    );
+    await scoped.journal.lifecycle("paused", "paused");
+    res.json({ ok: true, status: "paused" });
+  });
+
+  r.post("/ai/agent/:sessionId/resume", async (req, res) => {
+    const scoped = await scopedRuntime(req.params.sessionId);
+    if ("error" in scoped) {
+      res.status(scoped.error === "not_found" ? 404 : 409).json({
+        error:
+          scoped.error === "not_found"
+            ? "session not found"
+            : "сессия не активна в этом control-процессе",
+      });
+      return;
+    }
+    if (!scoped.runtime.resume()) {
+      res
+        .status(409)
+        .json({
+          error: `нельзя продолжить из состояния ${scoped.runtime.current()}`,
+        });
+      return;
+    }
+    await deps.store.aiAgentSessions.updateOne(
+      { sessionId: req.params.sessionId },
+      { $set: { status: "running", updatedAt: new Date() } } as never,
+    );
+    await scoped.journal.lifecycle("resumed", "running");
+    res.json({ ok: true, status: "running" });
+  });
+
+  r.post("/ai/agent/:sessionId/takeover", async (req, res) => {
+    const scoped = await scopedRuntime(req.params.sessionId);
+    if ("error" in scoped) {
+      res.status(scoped.error === "not_found" ? 404 : 409).json({
+        error:
+          scoped.error === "not_found"
+            ? "session not found"
+            : "сессия не активна в этом control-процессе",
+      });
+      return;
+    }
+    if (!scoped.runtime.takeover()) {
+      res
+        .status(409)
+        .json({
+          error: `нельзя передать управление из состояния ${scoped.runtime.current()}`,
+        });
+      return;
+    }
+    interactions.respond(req.params.sessionId, { cancelled: true });
+    await deps.store.aiAgentSessions.updateOne(
+      { sessionId: req.params.sessionId },
+      {
+        $set: {
+          status: "manual",
+          updatedAt: new Date(),
+          stopReason: "cancelled",
+        },
+        $unset: { pendingRequest: "" },
+      } as never,
+    );
+    await scoped.journal.lifecycle("takeover", "manual");
+    res.json({ ok: true, status: "manual" });
+  });
+
+  r.post("/ai/agent/:sessionId/stop", async (req, res) => {
+    const scoped = await scopedRuntime(req.params.sessionId);
+    if ("error" in scoped) {
+      res.status(scoped.error === "not_found" ? 404 : 409).json({
+        error:
+          scoped.error === "not_found"
+            ? "session not found"
+            : "сессия не активна в этом control-процессе",
+      });
+      return;
+    }
+    const wasManual = scoped.runtime.current() === "manual";
+    if (!scoped.runtime.stop()) {
+      res.status(409).json({ error: "сессия уже остановлена" });
+      return;
+    }
+    interactions.respond(req.params.sessionId, { cancelled: true });
+    await deps.store.aiAgentSessions.updateOne(
+      { sessionId: req.params.sessionId },
+      {
+        $set: {
+          status: "stopped",
+          updatedAt: new Date(),
+          finishedAt: new Date(),
+          stopReason: "cancelled",
+        },
+        $unset: { pendingRequest: "" },
+      } as never,
+    );
+    await scoped.journal.lifecycle("stopped", "stopped");
+    if (wasManual) {
+      await browserSessions.close(req.params.sessionId).catch(() => {});
+      agentLive.end(req.params.sessionId, "stopped");
+      runtimes.delete(req.params.sessionId);
+      journals.delete(req.params.sessionId);
+    }
+    res.json({ ok: true, status: "stopped" });
+  });
+
+  r.post("/ai/agent/:sessionId/input", async (req, res) => {
+    const cmd = parseLiveInput(req.body);
+    if (!cmd) {
+      res.status(400).json({ error: "невалидная команда ввода" });
+      return;
+    }
+    const scoped = await scopedRuntime(req.params.sessionId);
+    if ("error" in scoped) {
+      res.status(scoped.error === "not_found" ? 404 : 409).json({
+        error:
+          scoped.error === "not_found"
+            ? "session not found"
+            : "сессия не активна в этом control-процессе",
+      });
+      return;
+    }
+    if (
+      scoped.runtime.current() !== "manual" &&
+      scoped.runtime.current() !== "paused"
+    ) {
+      res
+        .status(409)
+        .json({ error: "ввод доступен только на паузе или после takeover" });
+      return;
+    }
+    const browser = browserSessions.get(req.params.sessionId);
+    if (!browser?.manualInput) {
+      res
+        .status(409)
+        .json({
+          error: "ручное управление браузером недоступно для этой сессии",
+        });
+      return;
+    }
+    try {
+      const evidence = await browser.manualInput(cmd);
+      await scoped.journal.event({ type: "evidence", evidence });
+      res.json({
+        ok: true,
+        evidence: {
+          id: evidence.id,
+          ts: evidence.ts,
+          action: evidence.action,
+          url: evidence.url,
+          title: evidence.title,
+          ...(evidence.screenshotId
+            ? { screenshotId: evidence.screenshotId }
+            : {}),
+        },
+      });
+    } catch (error) {
+      res
+        .status(409)
+        .json({
+          error: error instanceof Error ? error.message : String(error),
+        });
+    }
+  });
+
+  r.get("/ai/agent/:sessionId/live", async (req, res) => {
+    const scopeFilter = await activeProjectListFilter(deps.store);
+    const session = await deps.store.aiAgentSessions.findOne({
+      sessionId: req.params.sessionId,
+      ...scopeFilter,
+    });
+    if (!session) {
+      res.status(404).json({ error: "session not found" });
+      return;
+    }
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders();
+    if (
+      !["running", "paused", "manual", "approval_required"].includes(
+        session.status,
+      )
+    ) {
+      res.write(
+        `event: end\ndata: ${JSON.stringify({ reason: `сессия уже в статусе ${session.status}` })}\n\n`,
+      );
+      res.end();
+      return;
+    }
+    const subscribed = agentLive.subscribe(req.params.sessionId, res);
+    if (subscribed !== "ok") {
+      if (subscribed === "limit") {
+        res.write(
+          `event: end\ndata: ${JSON.stringify({ error: "слишком много подписчиков" })}\n\n`,
+        );
+        res.end();
+      }
+      return;
+    }
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(": ping\n\n");
+      } catch {
+        clearInterval(heartbeat);
+        agentLive.unsubscribe(req.params.sessionId, res);
+      }
+    }, 15_000);
+    res.on("error", () => {
+      clearInterval(heartbeat);
+      agentLive.unsubscribe(req.params.sessionId, res);
+    });
+    req.on("close", () => {
+      clearInterval(heartbeat);
+      agentLive.unsubscribe(req.params.sessionId, res);
+    });
   });
 
   r.post("/ai/agent/:sessionId/respond", async (req, res) => {

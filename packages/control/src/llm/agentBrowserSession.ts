@@ -10,6 +10,7 @@ import type {
   Page,
 } from "playwright";
 import type { ExecutionTargetSnapshot } from "../store/types.js";
+import type { LiveInputCmd } from "../live/hub.js";
 
 export type AgentBrowserActionName =
   | "navigate"
@@ -21,7 +22,9 @@ export type AgentBrowserActionName =
   | "check"
   | "press"
   | "upload"
-  | "wait";
+  | "wait"
+  /** Evidence label for an explicit QA command after the agent is paused/manual. */
+  | "manual_input";
 
 export interface AgentBrowserElement {
   ref: string;
@@ -48,9 +51,11 @@ export interface AgentBrowserEvidence {
   error?: string;
 }
 
+export type AgentApprovalAction = AgentBrowserActionName | "generate_fixture";
+
 export interface AgentApprovalRequest {
   requestId: string;
-  action: AgentBrowserActionName;
+  action: AgentApprovalAction;
   risk: "live_target" | "destructive" | "financial" | "sensitive" | "upload";
   summary: string;
   args: Record<string, unknown>;
@@ -69,6 +74,8 @@ export interface AgentBrowserSession {
   evidence(): AgentBrowserEvidence[];
   /** Adds a newly generated, server-resolved asset to this same session only. */
   addAsset?(asset: AgentBrowserAsset): void;
+  /** Human-only command bridge; never exposed as a model tool. */
+  manualInput?(cmd: LiveInputCmd): Promise<AgentBrowserEvidence>;
   close(): Promise<void>;
 }
 
@@ -257,6 +264,31 @@ class PlaywrightAgentBrowserSession implements AgentBrowserSession {
     this.closed = true;
     await this.context.close().catch(() => {});
     await this.browser.close().catch(() => {});
+  }
+
+  async manualInput(cmd: LiveInputCmd): Promise<AgentBrowserEvidence> {
+    if (this.closed) throw new Error("agent browser session is closed");
+    const viewport = this.page.viewportSize() ?? { width: 1280, height: 800 };
+    if (cmd.type === "mouse") {
+      const x = Math.round(cmd.x * viewport.width);
+      const y = Math.round(cmd.y * viewport.height);
+      if (cmd.action === "move") await this.page.mouse.move(x, y);
+      else if (cmd.action === "down")
+        await this.page.mouse.down({ button: cmd.button ?? "left" });
+      else if (cmd.action === "up")
+        await this.page.mouse.up({ button: cmd.button ?? "left" });
+      else await this.page.mouse.click(x, y, { button: cmd.button ?? "left" });
+    } else if (cmd.type === "key") {
+      if (cmd.text) await this.page.keyboard.insertText(cmd.text);
+      if (cmd.key) await this.page.keyboard.press(cmd.key);
+    } else {
+      await this.page.mouse.move(
+        Math.round(cmd.x * viewport.width),
+        Math.round(cmd.y * viewport.height),
+      );
+      await this.page.mouse.wheel(cmd.deltaX ?? 0, cmd.deltaY);
+    }
+    return this.captureEvidence("manual_input", false);
   }
 
   async execute(
@@ -582,16 +614,21 @@ class PlaywrightAgentBrowserSession implements AgentBrowserSession {
           throw new Error("upload: assetId не был выбран для этой сессии");
         }
         if (asset.bytes > MAX_UPLOAD_BYTES) {
-          throw new Error(`upload: ${asset.fileName} превышает лимит ${MAX_UPLOAD_BYTES} байт`);
+          throw new Error(
+            `upload: ${asset.fileName} превышает лимит ${MAX_UPLOAD_BYTES} байт`,
+          );
         }
         const buffer = await readFile(asset.path);
-        await this.locator(args).setInputFiles({
-          name: asset.fileName,
-          mimeType: asset.mimeType,
-          buffer,
-        }, {
-          timeout: ACTION_TIMEOUT_MS,
-        });
+        await this.locator(args).setInputFiles(
+          {
+            name: asset.fileName,
+            mimeType: asset.mimeType,
+            buffer,
+          },
+          {
+            timeout: ACTION_TIMEOUT_MS,
+          },
+        );
         return;
       }
       case "wait": {

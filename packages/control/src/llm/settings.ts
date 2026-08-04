@@ -535,6 +535,8 @@ export interface ProviderCompletionRequest {
   temperature?: number;
   timeoutMs?: number;
   maxOutputTokens?: number;
+  /** Optional caller cancellation; used by the interactive AI-agent runtime. */
+  abortSignal?: AbortSignal;
 }
 
 function providerLanguageModel(
@@ -594,6 +596,7 @@ export async function completeProvider(
         ? { maxOutputTokens: request.maxOutputTokens }
         : {}),
       timeout: request.timeoutMs ?? 60_000,
+      ...(request.abortSignal ? { abortSignal: request.abortSignal } : {}),
       maxRetries: 0,
     });
     if (result.rawFinishReason === "error" || result.finishReason === "error") {

@@ -115,6 +115,9 @@ class FeatureClient implements LlmClient {
       if (unavailableConnections.has(route.connectionId)) continue;
       for (let attempt = 0; attempt < MAX_ROUTE_ATTEMPTS; attempt++) {
         try {
+          if (opts.abortSignal?.aborted) {
+            throw new LlmError("LLM-запрос отменён пользователем");
+          }
           const { connection, secret } =
             await this.settings.connectionWithSecret(route.connectionId);
           const result = await this.deps.complete(
@@ -129,6 +132,7 @@ class FeatureClient implements LlmClient {
                 opts.timeoutMs ?? MAX_REQUEST_RETRY_BUDGET_MS,
                 Math.max(1, deadline - this.deps.now()),
               ),
+              ...(opts.abortSignal ? { abortSignal: opts.abortSignal } : {}),
             },
           );
           this.lastModel = `${connection.providerId}/${
@@ -136,6 +140,9 @@ class FeatureClient implements LlmClient {
           }`;
           return result.text;
         } catch (error) {
+          if (opts.abortSignal?.aborted) {
+            throw new LlmError("LLM-запрос отменён пользователем");
+          }
           lastError = error;
           const willRetry =
             attempt + 1 < MAX_ROUTE_ATTEMPTS && shouldRetrySameRoute(error);

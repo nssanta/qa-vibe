@@ -229,6 +229,17 @@ async function waitAgentStatus(
   throw new Error(`сессия не достигла status=${expected}`);
 }
 
+async function waitFor(
+  predicate: () => boolean,
+  detail: string,
+): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(detail);
+}
+
 // ── POST /ai/agent ───────────────────────────────────────────────────────────
 
 test("POST /ai/agent: без LLM → 503", async () => {
@@ -450,6 +461,232 @@ test("Browser Agent v2 API: exact target, approval_required → /respond → don
         type,
       );
     }
+  } finally {
+    await api.close();
+  }
+});
+
+test("AI agent lifecycle: pause aborts LLM safely, resume continues the same session", async () => {
+  const { store, runs } = makeStore();
+  let calls = 0;
+  const llm: LlmClient = {
+    async complete(opts) {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<string>((_resolve, reject) => {
+          opts.abortSignal?.addEventListener(
+            "abort",
+            () => reject(new Error("cancelled")),
+            { once: true },
+          );
+        });
+      }
+      return calls === 2
+        ? JSON.stringify({ tool: "dry_run", args: { steps: VALID_STEPS } })
+        : JSON.stringify({
+            done: { steps: VALID_STEPS, summary: "после паузы" },
+          });
+    },
+    modelName: () => "controlled-fake",
+  };
+  const browserSessions: AgentBrowserSessionRegistryLike = {
+    open: async () => {
+      throw new Error("browser must not open without a project target");
+    },
+    get: () => undefined,
+    getScreenshot: () => undefined,
+    close: async () => {},
+  };
+  const api = await startDirectAgentApi({
+    store,
+    llm,
+    runner: makeFakeRunner(runs),
+    browserSessions,
+  });
+  try {
+    const started = await postJson(`${api.url}/api/v1/qa/ai/agent`, {
+      description: "проверить жизненный цикл",
+    });
+    assert.equal(started.status, 201);
+    const sessionId = String(started.json.sessionId);
+    await waitFor(() => calls === 1, "LLM call did not start");
+
+    const paused = await postJson(
+      `${api.url}/api/v1/qa/ai/agent/${sessionId}/pause`,
+      {},
+    );
+    assert.deepEqual(paused, {
+      status: 200,
+      json: { ok: true, status: "paused" },
+    });
+    assert.equal(
+      (await waitAgentStatus(api.url, sessionId, "paused")).status,
+      "paused",
+    );
+
+    const resumed = await postJson(
+      `${api.url}/api/v1/qa/ai/agent/${sessionId}/resume`,
+      {},
+    );
+    assert.deepEqual(resumed, {
+      status: 200,
+      json: { ok: true, status: "running" },
+    });
+    const done = await waitAgentStatus(api.url, sessionId, "done");
+    assert.equal(done.summary, "после паузы");
+    const events = (await (
+      await fetch(`${api.url}/api/v1/qa/ai/agent/${sessionId}/events?limit=100`)
+    ).json()) as {
+      events: Array<{ type: string; payload: Record<string, unknown> }>;
+    };
+    assert.ok(
+      events.events.some(
+        (event) =>
+          event.type === "session_lifecycle" &&
+          event.payload.action === "paused",
+      ),
+    );
+    assert.ok(
+      events.events.some(
+        (event) =>
+          event.type === "session_lifecycle" &&
+          event.payload.action === "resumed",
+      ),
+    );
+  } finally {
+    await api.close();
+  }
+});
+
+test("AI agent lifecycle: takeover enables scoped manual input and stop closes it", async () => {
+  const { store, runs } = makeStore();
+  const projects = new FakeCollection();
+  const settings = new FakeCollection();
+  const projectId = new ObjectId();
+  projects.docs.push({
+    _id: projectId,
+    name: "universal fixture",
+    isDefault: true,
+    createdAt: new Date(),
+    targets: [
+      {
+        id: "target",
+        name: "QA",
+        env: "qa",
+        riskClass: "safe",
+        webUrl: "https://target.example",
+      },
+    ],
+    packRefs: [{ id: "generic-web", version: "1" }],
+  });
+  settings.docs.push({ _id: "active", projectId: String(projectId) } as never);
+  Object.assign(store as unknown as Record<string, unknown>, {
+    projects,
+    settings,
+  });
+  let calls = 0;
+  const llm: LlmClient = {
+    async complete(opts) {
+      calls += 1;
+      return new Promise<string>((_resolve, reject) => {
+        opts.abortSignal?.addEventListener(
+          "abort",
+          () => reject(new Error("cancelled")),
+          { once: true },
+        );
+      });
+    },
+    modelName: () => "controlled-fake",
+  };
+  const manualEvidence: AgentBrowserEvidence = {
+    id: "manual-evidence",
+    ts: new Date(0).toISOString(),
+    action: "manual_input",
+    url: "https://target.example/",
+    title: "Target",
+    text: "manual click",
+    elements: [],
+    consoleErrors: [],
+    networkFailures: [],
+    screenshotId: "manual-shot",
+  };
+  const browser: AgentBrowserSession = {
+    execute: async () => ({ status: "ok", evidence: manualEvidence }),
+    evidence: () => [],
+    manualInput: async (cmd) => {
+      assert.equal(cmd.type, "mouse");
+      return manualEvidence;
+    },
+    close: async () => {},
+  };
+  const browserSessions: AgentBrowserSessionRegistryLike = {
+    open: async () => browser,
+    get: () => browser,
+    getScreenshot: (_sessionId, screenshotId) =>
+      screenshotId === "manual-shot"
+        ? { body: Buffer.from("jpeg"), contentType: "image/jpeg" }
+        : undefined,
+    close: async () => {},
+  };
+  const api = await startDirectAgentApi({
+    store,
+    llm,
+    runner: makeFakeRunner(runs),
+    browserSessions,
+  });
+  try {
+    const started = await postJson(`${api.url}/api/v1/qa/ai/agent`, {
+      description: "остановить агента и проверить браузер",
+      env: "qa",
+      targetId: "target",
+    });
+    const sessionId = String(started.json.sessionId);
+    await waitFor(() => calls === 1, "LLM call did not start");
+    const takeover = await postJson(
+      `${api.url}/api/v1/qa/ai/agent/${sessionId}/takeover`,
+      {},
+    );
+    assert.deepEqual(takeover, {
+      status: 200,
+      json: { ok: true, status: "manual" },
+    });
+    await waitAgentStatus(api.url, sessionId, "manual");
+
+    const input = await postJson(
+      `${api.url}/api/v1/qa/ai/agent/${sessionId}/input`,
+      {
+        type: "mouse",
+        action: "click",
+        x: 0.5,
+        y: 0.5,
+      },
+    );
+    assert.equal(input.status, 200);
+    assert.equal(
+      (input.json.evidence as Record<string, unknown>).screenshotId,
+      "manual-shot",
+    );
+
+    const liveAbort = new AbortController();
+    const live = await fetch(
+      `${api.url}/api/v1/qa/ai/agent/${sessionId}/live`,
+      {
+        signal: liveAbort.signal,
+      },
+    );
+    const firstChunk = await live.body!.getReader().read();
+    liveAbort.abort();
+    assert.match(new TextDecoder().decode(firstChunk.value), /event: frame/);
+    assert.match(new TextDecoder().decode(firstChunk.value), /anBlZw==/);
+
+    const stop = await postJson(
+      `${api.url}/api/v1/qa/ai/agent/${sessionId}/stop`,
+      {},
+    );
+    assert.deepEqual(stop, {
+      status: 200,
+      json: { ok: true, status: "stopped" },
+    });
   } finally {
     await api.close();
   }
