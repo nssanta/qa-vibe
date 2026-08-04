@@ -131,9 +131,7 @@ export function CatalogSection({
     env: string,
   ): Promise<{ targetId?: string; safetyMode?: "confirmed" } | undefined> => {
     const target = targetForEnv(env);
-    const live =
-      target?.riskClass === "live" ||
-      (target?.riskClass === undefined && target?.env === "prod");
+    const live = target?.riskClass === "live";
     if (live) {
       const ok = await confirmDialog({
         title: "Запуск на живом сайте",

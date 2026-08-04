@@ -31,9 +31,7 @@ export function EnvSelector({
       ) ?? targets[0];
     if (active) onChange(active.env);
   }, [onChange, projectQuery.data?.project.activeTargetId, selected, targets]);
-  const live =
-    selected?.riskClass === "live" ||
-    (selected?.riskClass === undefined && selected?.env === "prod");
+  const live = selected?.riskClass === "live";
   return (
     <div
       className={`env-selector ${compact ? "env-selector--compact" : ""} ${live ? "env-selector--danger" : ""}`}

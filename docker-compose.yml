@@ -46,6 +46,8 @@ services:
       QA_E2E_DIR: /app/packages/e2e
       QA_PANEL_DIR: /app/packages/panel/dist
       QA_ARTIFACTS_DIR: /app/artifacts
+      QA_TEST_ASSETS_DIR: /app/test-assets
+      QA_FIXTURE_SANDBOX_URL: http://fixture-sandbox:8092
       QA_PANEL_ACCESS_MODE: local
       # Локальная панель не получает service-token в браузер; граница — loopback.
       INTERNAL_SECRET: ""
@@ -53,12 +55,27 @@ services:
     shm_size: "2g"
     depends_on:
       - mongo
+      - fixture-sandbox
     volumes:
       # Отчёты/видео прогонов и захваченные сессии переживают пересборку.
       - qa-artifacts:/app/artifacts
+      - qa-test-assets:/app/test-assets
       - qa-auth:/app/packages/e2e/.auth
+
+  fixture-sandbox:
+    build:
+      context: .
+      dockerfile: Dockerfile.fixture-sandbox
+    restart: unless-stopped
+    environment:
+      QA_FIXTURE_JOB_IMAGE: qa-fixture-job:local-v8
+    # Only this internal broker has Docker access. It has no auth/artifact/
+    # project volumes and no host port; disposable jobs receive no socket.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
 
 volumes:
   qa-mongo-data:
   qa-artifacts:
+  qa-test-assets:
   qa-auth:

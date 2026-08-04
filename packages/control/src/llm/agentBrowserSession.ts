@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 
 import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import type {
   Browser,
   BrowserContext,
@@ -66,15 +67,30 @@ export interface AgentBrowserSession {
     opts?: { approvalId?: string },
   ): Promise<AgentBrowserActionResult>;
   evidence(): AgentBrowserEvidence[];
+  /** Adds a newly generated, server-resolved asset to this same session only. */
+  addAsset?(asset: AgentBrowserAsset): void;
   close(): Promise<void>;
 }
 
 export interface AgentBrowserSessionOpenInput {
   sessionId: string;
   target: ExecutionTargetSnapshot;
+  /** Server-resolved project assets. Their filesystem paths never leave control-plane. */
+  assets?: AgentBrowserAsset[];
+  /** A human confirmed this exact run plan for a live target before the session opened. */
+  livePlanApproved?: boolean;
   /** Decrypted Playwright storageState JSON. It is never persisted by this module. */
   storageStateJson?: string;
   initialUrl?: string;
+}
+
+export interface AgentBrowserAsset {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  bytes: number;
+  /** Absolute path inside QA_TEST_ASSETS_DIR; never persisted or returned to UI/model. */
+  path: string;
 }
 
 export interface AgentBrowserSessionRegistryLike {
@@ -104,7 +120,7 @@ interface ScreenshotRecord {
 
 const ACTION_TIMEOUT_MS = 15_000;
 const MAX_WAIT_MS = 30_000;
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const MAX_EVIDENCE = 100;
 const RETAIN_EVIDENCE_MS = 30 * 60_000;
 
@@ -130,22 +146,9 @@ function redactActionArgs(
 ): Record<string, unknown> {
   const safe = { ...args };
   if (action === "fill" && "value" in safe) safe.value = "[redacted]";
-  if (action === "upload" && Array.isArray(safe.files)) {
-    safe.files = safe.files.map((file) => {
-      if (file === null || typeof file !== "object") return "[invalid file]";
-      const item = file as Record<string, unknown>;
-      return {
-        name: typeof item.name === "string" ? item.name : "file",
-        mimeType:
-          typeof item.mimeType === "string"
-            ? item.mimeType
-            : "application/octet-stream",
-        bytes:
-          typeof item.base64 === "string"
-            ? Buffer.byteLength(item.base64, "base64")
-            : 0,
-      };
-    });
+  if (action === "upload") {
+    delete safe.files;
+    if (typeof safe.assetId !== "string") safe.assetId = "[missing]";
   }
   return safe;
 }
@@ -222,6 +225,8 @@ class PlaywrightAgentBrowserSession implements AgentBrowserSession {
     private readonly context: BrowserContext,
     private readonly target: ExecutionTargetSnapshot,
     private readonly allowedOrigins: Set<string>,
+    private readonly assets: Map<string, AgentBrowserAsset>,
+    private readonly livePlanApproved: boolean,
     initialPage: Page,
     private readonly initialUrl?: string,
   ) {
@@ -232,6 +237,10 @@ class PlaywrightAgentBrowserSession implements AgentBrowserSession {
 
   screenshot(id: string): ScreenshotRecord | undefined {
     return this.screenshots.get(id);
+  }
+
+  addAsset(asset: AgentBrowserAsset): void {
+    this.assets.set(asset.id, asset);
   }
 
   evidence(): AgentBrowserEvidence[] {
@@ -464,18 +473,6 @@ class PlaywrightAgentBrowserSession implements AgentBrowserSession {
     | undefined
   > {
     if (!STATE_CHANGING_ACTIONS.has(action)) return undefined;
-    if (this.target.riskClass === "live") {
-      return {
-        risk: "live_target",
-        summary: `${action} изменяет состояние live-цели «${this.target.name}»`,
-      };
-    }
-    if (action === "upload") {
-      return {
-        risk: "upload",
-        summary: "Загрузка файла требует явного подтверждения пользователя",
-      };
-    }
     const descriptor = [
       JSON.stringify(redactActionArgs(action, args)),
       await this.locatorDescription(args),
@@ -500,6 +497,12 @@ class PlaywrightAgentBrowserSession implements AgentBrowserSession {
       return {
         risk: "sensitive",
         summary: `Действие ${action} может отправить форму или чувствительные данные`,
+      };
+    }
+    if (this.target.riskClass === "live" && !this.livePlanApproved) {
+      return {
+        risk: "live_target",
+        summary: `${action} изменяет состояние live-цели «${this.target.name}»`,
       };
     }
     return undefined;
@@ -570,34 +573,23 @@ class PlaywrightAgentBrowserSession implements AgentBrowserSession {
         return;
       }
       case "upload": {
-        if (!Array.isArray(args.files) || args.files.length === 0) {
-          throw new Error("upload: files[] is required");
+        const assetId = asNonEmptyString(args.assetId);
+        if (!assetId) {
+          throw new Error("upload: нужен assetId выбранного тестового файла");
         }
-        if (args.files.length > 5) throw new Error("upload: maximum 5 files");
-        const files = args.files.map((raw) => {
-          if (raw === null || typeof raw !== "object") {
-            throw new Error("upload: each file must be an object");
-          }
-          const file = raw as Record<string, unknown>;
-          const name = asNonEmptyString(file.name);
-          const base64 = asNonEmptyString(file.base64);
-          if (!name || !base64) {
-            throw new Error("upload: file name and base64 are required");
-          }
-          const buffer = Buffer.from(base64, "base64");
-          if (buffer.byteLength > MAX_UPLOAD_BYTES) {
-            throw new Error(
-              `upload: ${name} exceeds ${MAX_UPLOAD_BYTES} bytes`,
-            );
-          }
-          return {
-            name,
-            mimeType:
-              asNonEmptyString(file.mimeType) ?? "application/octet-stream",
-            buffer,
-          };
-        });
-        await this.locator(args).setInputFiles(files, {
+        const asset = this.assets.get(assetId);
+        if (!asset) {
+          throw new Error("upload: assetId не был выбран для этой сессии");
+        }
+        if (asset.bytes > MAX_UPLOAD_BYTES) {
+          throw new Error(`upload: ${asset.fileName} превышает лимит ${MAX_UPLOAD_BYTES} байт`);
+        }
+        const buffer = await readFile(asset.path);
+        await this.locator(args).setInputFiles({
+          name: asset.fileName,
+          mimeType: asset.mimeType,
+          buffer,
+        }, {
           timeout: ACTION_TIMEOUT_MS,
         });
         return;
@@ -806,6 +798,8 @@ export class AgentBrowserSessionRegistry implements AgentBrowserSessionRegistryL
         context,
         input.target,
         normalizedOrigins(input.target),
+        new Map((input.assets ?? []).map((asset) => [asset.id, asset])),
+        input.livePlanApproved === true,
         page,
         input.initialUrl,
       );

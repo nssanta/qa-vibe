@@ -143,6 +143,8 @@ export function setGroupOverrides(
  */
 export interface RunGroupFanoutBody {
   env: string;
+  /** One explicit confirmation can cover every live target selected by per-test overrides. */
+  safetyMode?: "safe" | "confirmed";
   platforms?: string;
   accountId?: string;
   /** Плоская строка, как в createRun — по историческим причинам не сужена до VaultRole. */
