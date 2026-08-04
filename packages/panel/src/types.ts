@@ -133,6 +133,21 @@ export interface RunDoc {
     packRefs: Array<{ id: string; version: string }>;
     safetyMode: "safe" | "confirmed";
   };
+  /**
+   * Точный источник импортированного теста, выбранный при постановке прогона.
+   * Отсутствует у пользовательских сценариев и исторических прогонов до
+   * появления выбора test pack.
+   */
+  packSelection?: {
+    packId: string;
+    packVersion: string;
+    selection:
+      | { kind: "recommended" }
+      | { kind: "all" }
+      | { kind: "project"; project: string }
+      | { kind: "file"; file: string; project?: string }
+      | { kind: "test"; testId: string };
+  } | null;
   /** Immutable scenario heads used by run details after catalog changes. */
   snapshot?: {
     capturedAt: string;
