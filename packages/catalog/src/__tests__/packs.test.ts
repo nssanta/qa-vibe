@@ -38,6 +38,11 @@ test("resolveTestPacks отклоняет неизвестную версию", 
     2,
   );
   assert.equal(
+    resolveTestPacks([{ id: "maracuya", version: "2026-07-29-full-v9" }])
+      .length,
+    2,
+  );
+  assert.equal(
     resolveTestPack({ id: "maracuya" }).version,
     MARACUYA_PACK.version,
   );
@@ -53,12 +58,12 @@ test("resolveTestPacks отклоняет неизвестную версию", 
 test("Maracuya current manifest advertises strict acceptance and inventory counts", () => {
   const pack = listTestPacks().find((item) => item.id === "maracuya");
   assert.ok(pack);
-  assert.equal(pack.version, "2026-07-29-full-v9");
-  assert.equal(pack.runtime?.sourceDir, "packs/maracuya/source-v9");
-  assert.equal(pack.runtime?.inventoryPath, "packs/maracuya/inventory-v9.json");
+  assert.equal(pack.version, "2026-08-03-full-v20");
+  assert.equal(pack.runtime?.sourceDir, "packs/maracuya/source-v20");
+  assert.equal(pack.runtime?.inventoryPath, "packs/maracuya/inventory-v20.json");
   assert.equal(pack.playwrightProjects.length, 9);
-  assert.equal(pack.source?.acceptanceTests, 197);
-  assert.equal(pack.source?.acceptanceFiles, 78);
+  assert.equal(pack.source?.acceptanceTests, 203);
+  assert.equal(pack.source?.acceptanceFiles, 82);
   assert.equal(pack.source?.setupTests, 1);
   assert.equal(pack.source?.setupFiles, 1);
 });

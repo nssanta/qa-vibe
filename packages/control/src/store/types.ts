@@ -1009,8 +1009,14 @@ export interface LogSourceConfig {
   url?: string;
   /** Basic-auth логин (нужен для `grafana-loki`; опционален для `loki`). */
   user?: string;
-  /** Basic-auth пароль (нужен для `grafana-loki`; опционален для `loki`). */
+  /**
+   * Legacy plaintext password. New writes MUST NOT persist this field: the
+   * projects route stores `passwordEnc` through Vault instead. It remains
+   * readable only for a one-time compatible migration of existing documents.
+   */
   password?: string;
+  /** AES-GCM vault envelope of the Basic-auth password; never returned by HTTP. */
+  passwordEnc?: string;
   /** UID датасорса Loki в Grafana (нужен только для `grafana-loki`). */
   datasourceUid?: string;
   /** Имя лейбла сервиса в LogQL-селекторе; пусто ⇒ дефолт `"service_name"`. */

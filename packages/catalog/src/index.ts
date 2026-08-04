@@ -39,6 +39,7 @@ export {
   GENERIC_WEB_PACK,
   MARACUYA_PACK,
   MARACUYA_PACK_V8,
+  MARACUYA_PACK_V9,
   listTestPacks,
   resolveTestPack,
   resolveTestPacks,

@@ -6,6 +6,7 @@ import { ensureBuiltinBrowserProfiles } from "./store/browserProfiles.js";
 import { Runner } from "./runner/runner.js";
 import { HitlBroker } from "./hitl/broker.js";
 import { Vault } from "./vault/vault.js";
+import { migrateLegacyTargetLogSecrets } from "./vault/migrateTargetSecrets.js";
 import { HttpLlmClient } from "./llm/client.js";
 import { LlmSettingsStore } from "./llm/settings.js";
 import { RoutedLlmClient } from "./llm/routedClient.js";
@@ -47,6 +48,15 @@ async function main(): Promise<void> {
   // к моменту listen() дефолтный проект уже гарантированно ровно один
   // (доп. страховка на уровне БД — partial-unique индекс, см. mongo.ts).
   const defaultProject = await ensureDefaultProject(store);
+  // Vault создаётся до Runner: адаптеры runtime получают доступ к
+  // краткоживущей расшифровке target secrets, не через process.env/Mongo.
+  const vault = new Vault(store, config.vaultKey);
+  const migratedLogSecrets = await migrateLegacyTargetLogSecrets(store, vault);
+  if (migratedLogSecrets > 0) {
+    log.info("migrated legacy target log secrets", {
+      projects: migratedLogSecrets,
+    });
+  }
   const llmSettings = new LlmSettingsStore(
     store,
     config.vaultKey,
@@ -103,6 +113,7 @@ async function main(): Promise<void> {
     controlPort: config.port,
     internalSecret: config.internalSecret,
     hub: liveHub,
+    vault,
     // Параллельность из config (фолбэк на env оставлен внутри Runner).
     maxConcurrentRuns: config.maxConcurrentRuns,
     onRunFinished,
@@ -119,7 +130,6 @@ async function main(): Promise<void> {
 
   const hitl = new HitlBroker(store, config.hitlTimeoutMs);
   hitl.start();
-  const vault = new Vault(store, config.vaultKey);
 
   // «Зрение» ИИ-агента сборки сценариев (web-search-engine) — конфигурируется
   // независимо от llm: web_fetch может быть выключен даже при рабочем LLM

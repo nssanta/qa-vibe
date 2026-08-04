@@ -49,7 +49,7 @@ export interface LogSourceConfig {
   url?: string;
   /** Basic-auth логин. */
   user?: string;
-  /** Basic-auth пароль. Бэк хранит и отдаёт как есть — панель его не кэширует. */
+  /** Basic-auth пароль. Передаётся только при сохранении; сервер шифрует его и никогда не возвращает. */
   password?: string;
   /** UID датасорса Loki в Grafana (только для `grafana-loki`). */
   datasourceUid?: string;
@@ -110,6 +110,8 @@ export interface ProjectDoc {
   targets: TargetProfile[];
   /** Id активной цели проекта (если задана). */
   activeTargetId?: string;
+  /** Подключённые immutable test pack-версии; generic-web всегда неявно доступен. */
+  packRefs?: Array<{ id: string; version: string }>;
   /** Дефолтный проект — защищён от удаления. */
   isDefault?: boolean;
 }

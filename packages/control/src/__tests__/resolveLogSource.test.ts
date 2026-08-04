@@ -9,7 +9,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ObjectId } from "mongodb";
 import type { Store } from "../store/mongo.js";
-import { resolveLogSource } from "../observability/resolveLogSource.js";
+import {
+  TargetLogSourceError,
+  resolveLogSource,
+} from "../observability/resolveLogSource.js";
 import { FakeCollection } from "./fakeMongo.js";
 
 const ENV_DEV = {
@@ -197,4 +200,42 @@ test("resolveLogSource: цель с logSource provider=none → null БЕЗ фо
   );
   const resolved = await resolveLogSource(store, "dev", ENV_DEV, fakeFetchOk());
   assert.equal(resolved, null);
+});
+
+test("resolveLogSource: битый passwordEnc цели не падает в env другого стенда", async () => {
+  const { store, projects, settings } = makeStore();
+  const projectId = new ObjectId();
+  projects.docs.push({
+    _id: projectId,
+    name: "p",
+    targets: [
+      {
+        id: "t1",
+        env: "dev",
+        webUrl: "https://target.example",
+        logSource: {
+          provider: "grafana-loki",
+          url: "https://target-grafana.example",
+          user: "qa",
+          passwordEnc: "v1:broken",
+          datasourceUid: "loki",
+        },
+      },
+    ],
+    activeTargetId: "t1",
+  });
+  await settings.updateOne(
+    { _id: "active" },
+    { $set: { projectId: String(projectId) } },
+    { upsert: true },
+  );
+  await assert.rejects(
+    () =>
+      resolveLogSource(store, "dev", ENV_DEV, fakeFetchOk(), {
+        openOpaqueSecret: () => {
+          throw new Error("bad ciphertext");
+        },
+      }),
+    TargetLogSourceError,
+  );
 });

@@ -1616,12 +1616,24 @@ export function apiRouter(deps: {
     // фолбэк на process-env (QA_LOKI_*/QA_GRAFANA_*, прежнее поведение) —
     // см. resolveLogSource.ts. Ответ/статусы НЕ меняются относительно
     // прежнего прямого lokiTargetFromEnv+queryLoki.
-    const resolved = await resolveLogSource(
-      deps.store,
-      env,
-      process.env,
-      deps.fetchImpl,
-    );
+    let resolved;
+    try {
+      resolved = await resolveLogSource(
+        deps.store,
+        env,
+        process.env,
+        deps.fetchImpl,
+        deps.vault,
+      );
+    } catch (error) {
+      res.status(503).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : "Не удалось открыть настройки логов цели",
+      });
+      return;
+    }
     if (!resolved) {
       res
         .status(503)
@@ -1877,7 +1889,7 @@ export function apiRouter(deps: {
   r.use(browserProfilesRouter({ store: deps.store }));
   r.use(visualRouter({ store: deps.store }));
   r.use(scenarioTemplatesRouter({ store: deps.store }));
-  r.use(projectsRouter({ store: deps.store }));
+  r.use(projectsRouter({ store: deps.store, vault: deps.vault }));
   r.use(
     aiAgentRouter({
       store: deps.store,

@@ -118,6 +118,21 @@ export class Vault {
   }
 
   /**
+   * Seal a non-account secret owned by the control plane (for example access
+   * to a target's observability backend). The value is never logged or sent
+   * through an HTTP response; this only centralizes the same vault envelope
+   * used by account/session records.
+   */
+  sealOpaqueSecret(plain: string): string {
+    return this.seal(plain);
+  }
+
+  /** Open an opaque secret only for a short-lived in-memory runtime adapter. */
+  openOpaqueSecret(blob: string): string {
+    return this.open(blob);
+  }
+
+  /**
    * Создаёт/обновляет аккаунт (уникален по env+role+email+projectId, см.
    * store/mongo.ts). Пароль обновляется, только если передан secret.
    *

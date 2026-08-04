@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
 import {
   ApiError,
@@ -10,6 +10,7 @@ import {
 import { getBrowserProfiles } from "../api/browserProfiles";
 import { listScenarioGroups } from "../api/scenarioGroups";
 import { getActiveProject } from "../api/projects";
+import { getTestPackInventory } from "../api/testPacks";
 import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
 import { StackedBar } from "../components/Bars";
@@ -31,7 +32,13 @@ import { SuiteBreakdownBars } from "../components/SuiteBreakdownBars";
 import { Switch } from "../components/Switch";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { confirmDialog } from "../components/ConfirmModal";
-import { KNOWN_ENVS, KNOWN_SUITES, SUITE_PRESETS } from "../constants";
+import {
+  KNOWN_ENVS,
+  KNOWN_SUITES,
+  MARACUYA_SUITE_PRESETS,
+  SUITE_PRESETS,
+  type SuitePreset,
+} from "../constants";
 import {
   isPhosphorTheme,
   useFetch,
@@ -105,6 +112,21 @@ export function DashboardSection({
   });
   const activeProject = activeProjectQuery.data?.project ?? null;
   const activeTarget = activeProjectQuery.data?.target ?? null;
+  const maracuyaPackRef = activeProject?.packRefs?.find(
+    (ref) => ref.id === "maracuya" && ref.version !== "",
+  );
+  const maracuyaPackVersion = maracuyaPackRef?.version ?? "";
+  // Inventory берём только для реально подключённой версии pack. Сервер
+  // сверяет inventory с его manifest, поэтому карточки показывают импортированный
+  // Playwright-scope, а не старую витрину каталога.
+  const maracuyaInventoryQuery = useFetch(
+    (signal) =>
+      maracuyaPackRef
+        ? getTestPackInventory("maracuya", maracuyaPackRef.version, signal)
+        : Promise.resolve(null),
+    { intervalMs: 30000, deps: [maracuyaPackVersion] },
+  );
+  const maracuyaInventory = maracuyaInventoryQuery.data;
 
   const [suiteSelect, setSuiteSelect] = useState(KNOWN_SUITES[0] ?? "daily");
   const [suiteCustom, setSuiteCustom] = useState("");
@@ -314,6 +336,41 @@ export function DashboardSection({
   const quarantinedCount = scenarios.filter(
     (s) => s.override?.quarantined === true,
   ).length;
+  const acceptanceTests = maracuyaInventory?.totals.tests ?? null;
+  const maracuyaProjects = new Set(
+    maracuyaInventory?.projects.map((project) => project.id) ?? [],
+  );
+  const suitePresets: SuitePreset[] = maracuyaPackRef
+    ? [
+        // daily/smoke/regression — legacy-группы старого каталога: v20 не
+        // объявляет их immutable suite, поэтому не обещаем QA несуществующий
+        // состав. All и проекты ниже — точные Playwright target'ы pack.
+        ...SUITE_PRESETS.filter(
+          (preset) => !["daily", "smoke", "regression"].includes(preset.id),
+        ),
+        ...MARACUYA_SUITE_PRESETS.filter((preset) => maracuyaProjects.has(preset.id)),
+      ]
+    : SUITE_PRESETS;
+  const inventorySuiteCount = (suiteId: string): number | null => {
+    if (!maracuyaInventory) return null;
+    if (suiteId === "all") return maracuyaInventory.totals.tests;
+    return (
+      maracuyaInventory.projects.find((project) => project.id === suiteId)
+        ?.tests ?? null
+    );
+  };
+
+  // Переключение проекта может убрать domain pack вместе с его projects. Не
+  // оставляем в состоянии скрытый `web-pro`, который generic runner прочёл бы
+  // как бессмысленный grep: возвращаемся к безопасному ежедневному набору.
+  useEffect(() => {
+    if (
+      suiteCustom.trim() === "" &&
+      !suitePresets.some((preset) => preset.id === suiteSelect)
+    ) {
+      setSuiteSelect(maracuyaPackRef ? "web-guest" : "daily");
+    }
+  }, [maracuyaPackRef, suiteCustom, suiteSelect, suitePresets]);
 
   const showSkeleton = runsQuery.loading && runsQuery.data === null;
 
@@ -363,9 +420,24 @@ export function DashboardSection({
             label="Сценариев в каталоге"
             value={catalogQuery.data !== null ? scenarios.length : "—"}
             hint={
-              catalogQuery.error !== null ? "каталог недоступен" : undefined
+              catalogQuery.error !== null
+                ? "каталог недоступен"
+                : "ручные, кастомные и быстрые наборы"
             }
           />
+          {maracuyaPackRef && (
+            <StatCard
+              label="Acceptance-тесты"
+              value={acceptanceTests ?? "—"}
+              hint={
+                maracuyaInventoryQuery.error !== null
+                  ? "inventory пакета недоступен"
+                  : acceptanceTests !== null
+                    ? `Maracuya · ${maracuyaInventory!.totals.projects} проектов · ${maracuyaPackRef.version}`
+                    : "проверяю immutable inventory…"
+              }
+            />
+          )}
           <StatCard
             label="В карантине"
             value={catalogQuery.data !== null ? quarantinedCount : "—"}
@@ -431,12 +503,14 @@ export function DashboardSection({
           <summary>Как это работает?</summary>
           <ol>
             <li>
-              Выбери <strong>набор</strong> — какую группу проверок гонять (для
-              ежедневной приёмки — «Ежедневный чек-лист»).
+              Выбери <strong>набор</strong> — что именно проверять. Число на
+              карточке — реальное число acceptance-тестов, которое запустится;
+              «Все доступные проверки» — полный pack.
             </li>
             <li>
-              Проверь <strong>цель</strong>: это конкретный адрес проекта.
-              Live-цель перед запуском потребует отдельного подтверждения.
+              Проверь <strong>сайт для проверки</strong>: это конкретный адрес
+              из активного проекта. Для live-сайта перед запуском будет
+              отдельное подтверждение.
             </li>
             <li>
               Жми <strong>Запустить</strong> — прогон появится в блоке «Сейчас»,
@@ -448,19 +522,22 @@ export function DashboardSection({
         <form className="mission-form" onSubmit={(e) => void onSubmit(e)}>
           <div className="mission-form__presets">
             <span className="field-label-row mission-form__legend">
-              Набор (suite)
-              <InfoTip text="Набор — это группа сценариев из каталога. Один клик выбирает, что именно проверяем." />
+              Что запустить
+              <InfoTip text="Набор выбирает реальные Playwright-проекты или сохранённую группу сценариев. Для подключённого test pack число на карточке взято из его проверенного inventory." />
             </span>
             <div className="mission-cards" data-tour="suites">
-              {SUITE_PRESETS.map((s) => {
+              {suitePresets.map((s) => {
                 const active =
                   suiteCustom.trim() === "" && suiteSelect === s.id;
-                // Честный подсчёт: как этот набор резолвит раннер (проект по префиксу
-                // sourceFile / suite по членству / union для all). null → счётчик прячем.
+                // При активном domain pack inventory имеет приоритет над
+                // legacy catalog: он отражает все девять реально запускаемых
+                // Playwright-проектов. Для generic карточек сохраняем прежний
+                // честный расчёт по catalog.
                 const count =
-                  catalogQuery.data !== null
+                  inventorySuiteCount(s.id) ??
+                  (catalogQuery.data !== null
                     ? suiteScenarioCount(s.id, scenarios)
-                    : null;
+                    : null);
                 return (
                   <motion.button
                     type="button"
@@ -521,8 +598,8 @@ export function DashboardSection({
           <div className="mission-form__controls">
             <label>
               <span className="field-label-row">
-                Свой suite
-                <InfoTip text="Переопределяет выбор выше — можно указать точечный suite, которого нет в списке (например web.chat-guest.smoke)." />
+                Точный набор или путь
+                <InfoTip text="Переопределяет выбор выше. Используй, если точно знаешь Playwright project, suite или путь к spec-файлу; обычно достаточно карточек выше." />
               </span>
               <input
                 type="text"
@@ -567,6 +644,15 @@ export function DashboardSection({
                   аккаунта
                 </span>
               )}
+              {maracuyaPackRef &&
+                parsedAccount?.role === "user" &&
+                !accountEnvMismatch && (
+                  <span className="hint">
+                    Maracuya выполнит свежий вход выбранным email через
+                    настроенный OTP-источник; браузерная Vault-сессия
+                    upstream-пакетом не используется.
+                  </span>
+                )}
             </label>
             <div className="mission-form__live-field">
               <span className="field-label-row">
@@ -685,8 +771,8 @@ export function DashboardSection({
           <div className="empty-state">
             <div className="empty-state__title">▸ Прогонов пока нет</div>
             <div className="empty-state__hint">
-              Запусти первый прогон формой выше ↑: выбери набор (для приёмки —
-              daily) и жми «Запустить».
+              Запусти первый прогон формой выше ↑: выбери набор и жми
+              «Запустить».
             </div>
           </div>
         )}

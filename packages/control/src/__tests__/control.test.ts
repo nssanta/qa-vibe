@@ -136,6 +136,32 @@ test("maracuyaSuiteStages: unit/tier резолвятся как Playwright proj
   ]);
 });
 
+test("maracuyaSuiteStages: legacy daily не исполняется поверх immutable v20", async () => {
+  const { maracuyaSuiteStages } = await import("../runner/runner.js");
+  assert.throws(
+    () => maracuyaSuiteStages("daily"),
+    /не определён в подключённом Maracuya pack/,
+  );
+});
+
+test("maracuyaAccountEnv: selected Vault user maps only to upstream email", async () => {
+  const { maracuyaAccountEnv } = await import("../runner/runner.js");
+  assert.deepEqual(
+    maracuyaAccountEnv(
+      { accountId: "qa-user@example.test", accountRole: "user" },
+      { source: "vault" },
+    ),
+    { E2E_USER_EMAIL: "qa-user@example.test" },
+  );
+  assert.deepEqual(
+    maracuyaAccountEnv(
+      { accountId: "qa-user@example.test", accountRole: "user" },
+      { source: "guest" },
+    ),
+    {},
+  );
+});
+
 test("suiteStages: файловая суита делится по tests/web/auth", async () => {
   const { suiteStages } = await import("../runner/runner.js");
   const catalog = {

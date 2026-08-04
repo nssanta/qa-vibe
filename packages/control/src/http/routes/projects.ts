@@ -8,6 +8,7 @@ import {
   newTargetId,
 } from "../../store/projects.js";
 import { validateLogSourceConfig } from "../../observability/validateLogSourceConfig.js";
+import type { Vault } from "../../vault/vault.js";
 
 /**
  * Редактирует конфиг источника логов ОДНОЙ цели для КЛИЕНТСКОГО ответа
@@ -17,21 +18,33 @@ import { validateLogSourceConfig } from "../../observability/validateLogSourceCo
  * непусто, без необходимости показывать/перевводить сам пароль.
  * Null/undefined-толерантно (удобно вызывать на `target: TargetProfile | null`).
  *
- * ВАЖНО: применять ТОЛЬКО к HTTP-ответам ЭТОГО роутера. Документ в Mongo
- * пароль хранит как есть; `observability/resolveLogSource.ts` читает его
- * НАПРЯМУЮ из стора, минуя этот редактор — иначе резолву `/logs` будет нечем
- * авторизоваться в Grafana/Loki (см. тест «/logs всё ещё резолвится» в
- * logsApi.test.ts).
+ * ВАЖНО: применять ТОЛЬКО к HTTP-ответам ЭТОГО роутера. В Mongo новый пароль
+ * хранится только как `passwordEnc`; для legacy-документов временно возможен
+ * `password`. Оба поля удаляются из ответа. Расшифровка происходит лишь в
+ * памяти ровно перед запросом к Grafana/Loki.
  */
 export function redactTarget(
   t: TargetProfile | null | undefined,
 ): TargetProfile | null | undefined {
   if (t == null) return t;
-  if (t.logSource?.password === undefined) return t;
-  const { password, ...restLogSource } = t.logSource;
+  if (
+    t.logSource?.password === undefined &&
+    t.logSource?.passwordEnc === undefined
+  )
+    return t;
+  const {
+    password,
+    passwordEnc,
+    passwordSet: _passwordSet,
+    ...restLogSource
+  } = t.logSource;
   return {
     ...t,
-    logSource: { ...restLogSource, passwordSet: password !== "" },
+    logSource: {
+      ...restLogSource,
+      passwordSet:
+        passwordEnc !== undefined || (password !== undefined && password !== ""),
+    },
   };
 }
 
@@ -62,7 +75,11 @@ export function redactProject(
  * @param deps store.
  * @returns Router с ручками /projects*.
  */
-export function projectsRouter(deps: { store: Store }): Router {
+export function projectsRouter(deps: {
+  store: Store;
+  /** Required in the application; optional only for legacy isolated route tests. */
+  vault?: Pick<Vault, "sealOpaqueSecret" | "openOpaqueSecret">;
+}): Router {
   const r = Router();
 
   // ── Активный проект (+ активная цель) ───────────────────────────────────
@@ -353,18 +370,32 @@ export function projectsRouter(deps: { store: Store }): Router {
       typeof rawBody.provider === "string" ? rawBody.provider : undefined;
     const bodyPasswordEmpty =
       typeof rawBody.password !== "string" || rawBody.password.trim() === "";
+    const existingPassword = existingLogSource?.passwordEnc
+      ? deps.vault?.openOpaqueSecret(existingLogSource.passwordEnc)
+      : existingLogSource?.password;
     const mergedBody =
       bodyPasswordEmpty &&
-      existingLogSource?.password !== undefined &&
-      existingLogSource.provider === bodyProvider
-        ? { ...rawBody, password: existingLogSource.password }
+      existingPassword !== undefined &&
+      existingLogSource?.provider === bodyProvider
+        ? { ...rawBody, password: existingPassword }
         : rawBody;
     const parsed = validateLogSourceConfig(mergedBody);
     if (!parsed.ok) {
       res.status(400).json({ error: parsed.error });
       return;
     }
-    targets[idx] = { ...targets[idx]!, logSource: parsed.config };
+    // `password` exists only in this request-local validated object. New
+    // application writes are sealed before Mongo; legacy unit-only routes
+    // without a Vault keep historical plaintext behavior for compatibility.
+    const { password, ...withoutPassword } = parsed.config;
+    const storedLogSource =
+      password !== undefined && deps.vault
+        ? {
+            ...withoutPassword,
+            passwordEnc: deps.vault.sealOpaqueSecret(password),
+          }
+        : parsed.config;
+    targets[idx] = { ...targets[idx]!, logSource: storedLogSource };
     await deps.store.projects.updateOne({ _id }, { $set: { targets } });
     const updated = await deps.store.projects.findOne({ _id });
     res.json({

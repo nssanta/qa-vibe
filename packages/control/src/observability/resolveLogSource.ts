@@ -9,6 +9,7 @@
 
 import type { Store } from "../store/mongo.js";
 import type { LogSourceConfig } from "../store/types.js";
+import type { Vault } from "../vault/vault.js";
 import { getActiveProjectAndTarget } from "../store/projects.js";
 import { lokiTargetFromEnv, queryLoki } from "./loki.js";
 import { createLogProvider } from "./providers.js";
@@ -19,6 +20,11 @@ export interface ResolvedLogSource {
   provider: LogProvider;
   /** `"target"` — конфиг из TargetProfile.logSource активного проекта; `"env"` — фолбэк на process-env. */
   source: "target" | "env";
+}
+
+/** A target explicitly configured logs, but its protected configuration is unusable. */
+export class TargetLogSourceError extends Error {
+  override name = "TargetLogSourceError";
 }
 
 /**
@@ -54,19 +60,47 @@ export async function resolveLogSource(
   envName: string,
   env: NodeJS.ProcessEnv = process.env,
   fetchImpl: typeof fetch = fetch,
+  vault?: Pick<Vault, "openOpaqueSecret">,
 ): Promise<ResolvedLogSource | null> {
+  let project: Awaited<ReturnType<typeof getActiveProjectAndTarget>>["project"];
   try {
-    const { project } = await getActiveProjectAndTarget(store);
-    const target = (project.targets ?? []).find((t) => t.env === envName);
-    const logSource: LogSourceConfig | undefined = target?.logSource;
-    if (logSource) {
-      const provider = createLogProvider(logSource, fetchImpl);
-      return provider ? { provider, source: "target" } : null;
-    }
+    ({ project } = await getActiveProjectAndTarget(store));
   } catch {
     // Неполный/тестовый стор (нет коллекций projects/settings) — считаем,
     // что активного проекта нет, и просто уходим в фолбэк ниже (см.
     // gatewayTargetFromActiveProject — тот же принцип терпимости).
+  }
+
+  const target = project?.targets.find((t) => t.env === envName);
+  const logSource: LogSourceConfig | undefined = target?.logSource;
+  if (logSource) {
+    // Mongo holds only `passwordEnc` for all new configs. Decrypt into a local
+    // object for this one outbound call, never into HTTP/RunDoc/logs. A target
+    // config that cannot decrypt must NOT fall through to a process-env target.
+    const { passwordEnc, ...runtimeLogSource } = logSource;
+    let password: string | undefined;
+    if (passwordEnc !== undefined) {
+      if (!vault) {
+        throw new TargetLogSourceError(
+          "Не удалось открыть защищённые настройки логов цели. Пересохрани источник логов.",
+        );
+      }
+      try {
+        password = vault.openOpaqueSecret(passwordEnc);
+      } catch {
+        throw new TargetLogSourceError(
+          "Не удалось открыть защищённые настройки логов цели. Пересохрани источник логов.",
+        );
+      }
+    }
+    const provider = createLogProvider(
+      {
+        ...runtimeLogSource,
+        ...(password !== undefined ? { password } : {}),
+      },
+      fetchImpl,
+    );
+    return provider ? { provider, source: "target" } : null;
   }
 
   const lokiTarget = lokiTargetFromEnv(envName, env);

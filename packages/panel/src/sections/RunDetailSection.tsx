@@ -25,6 +25,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { IconChevron, IconCopy } from "../components/icons";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { getActiveProject } from "../api/projects";
+import { getTestPackInventory, type TestPackInventory } from "../api/testPacks";
 import {
   openCatalogWithSearch,
   useFetch,
@@ -89,6 +90,9 @@ interface IndexedTest {
   test: RunTestResult;
   idx: number;
 }
+
+/** Точная запись импортированного Playwright acceptance-теста из immutable inventory. */
+type AcceptanceTest = TestPackInventory["tests"][number];
 
 /** Русская подпись вида артефакта. */
 const ATTACHMENT_LABEL: Record<string, string> = {
@@ -191,6 +195,7 @@ function TestRow({
   maxMs,
   isNew,
   scenario,
+  acceptanceTest,
   diagnosisEntry,
   diagnosesReady,
 }: {
@@ -199,6 +204,7 @@ function TestRow({
   maxMs: number;
   isNew: boolean;
   scenario: ScenarioMeta | undefined;
+  acceptanceTest: AcceptanceTest | undefined;
   diagnosisEntry: AiDiagnosisEntry | undefined;
   diagnosesReady: boolean;
 }): JSX.Element {
@@ -327,13 +333,26 @@ function TestRow({
                   )}
                 </>
               ) : (
-                <p className="hint">
-                  {isStaleCustom
-                    ? "Свой тест из более раннего прогона — он был изменён или убран в архив, поэтому «головы» под этим id в каталоге уже нет. Актуальную версию ищи в Каталоге («Только свои»)."
-                    : hasScenarioId
-                      ? "Сценарий вне каталога (создан прогоном или устаревший id) — «головы» в каталоге нет."
-                      : "Тест без scenarioId — деталей из каталога нет."}
-                </p>
+                acceptanceTest !== undefined ? (
+                  <div className="test-detail__pack-source">
+                    <div className="test-detail__label">Что делает acceptance-тест</div>
+                    <p className="hint">
+                      {acceptanceTest.titlePath.join(" → ")}
+                    </p>
+                    <p className="hint">
+                      Исходник зафиксирован в подключённом пакете: <code>{acceptanceTest.file}:{acceptanceTest.line}</code>.
+                      Исполняемые действия и проверки отображаются во вкладке «Шаги», когда раннер их сообщает.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="hint">
+                    {isStaleCustom
+                      ? "Свой тест из более раннего прогона — он был изменён или убран в архив, поэтому «головы» под этим id в каталоге уже нет. Актуальную версию ищи в Каталоге («Только свои»)."
+                      : hasScenarioId
+                        ? "Сценарий вне каталога (создан прогоном или устаревший id) — «головы» в каталоге нет."
+                        : "Тест без scenarioId — деталей из каталога нет."}
+                  </p>
+                )
               )}
 
               {isFail && (
@@ -1130,6 +1149,28 @@ export function RunDetailSection({
     return map;
   }, [catalogQuery.data, data?.run.snapshot]);
 
+  // Acceptance-тесты импортированных пакетов не являются сценариями Каталога.
+  // Берём именно версию из immutable executionContext старта, а не из активного
+  // сейчас проекта: старые прогоны остаются объяснимыми после обновления pack.
+  const maracuyaPack = data?.run.executionContext?.packRefs.find(
+    (ref) => ref.id === "maracuya",
+  );
+  const inventoryQuery = useFetch(
+    (signal) =>
+      maracuyaPack === undefined
+        ? Promise.resolve(null)
+        : getTestPackInventory("maracuya", maracuyaPack.version, signal),
+    { deps: [maracuyaPack?.version] },
+  );
+  const acceptanceTestByRunKey = useMemo(() => {
+    const map = new Map<string, AcceptanceTest>();
+    for (const item of inventoryQuery.data?.tests ?? []) {
+      // Playwright JSON reports project + leaf title, exactly as inventory does.
+      map.set(`${item.project}\u0000${item.title}`, item);
+    }
+    return map;
+  }, [inventoryQuery.data]);
+
   const status = data?.run.status;
   useEffect(() => {
     const desired =
@@ -1749,6 +1790,9 @@ export function RunDetailSection({
                                 ? scenarioById.get(test.scenarioId)
                                 : undefined
                             }
+                            acceptanceTest={acceptanceTestByRunKey.get(
+                              `${test.project}\u0000${test.title}`,
+                            )}
                             diagnosisEntry={diagnosesById.get(testKey(test))}
                             diagnosesReady={diagnosesReady}
                           />

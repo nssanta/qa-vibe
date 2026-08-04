@@ -1,10 +1,10 @@
 {
   "id": "maracuya",
-  "version": "2026-07-29-full-v9",
+  "version": "2026-08-03-full-v20",
   "title": "Maracuya acceptance pack",
   "runtime": {
-    "sourceDir": "packs/maracuya/source-v9",
-    "inventoryPath": "packs/maracuya/inventory-v9.json"
+    "sourceDir": "packs/maracuya/source-v20",
+    "inventoryPath": "packs/maracuya/inventory-v20.json"
   },
   "compatibleRuntimes": [
     {
@@ -25,10 +25,10 @@
   ],
   "source": {
     "path": "/mnt/ssd1tb/___PROGRAMS/1_RABOTA/2026/may_2026/e2e-qa/e2e",
-    "suiteVersion": "2026-07-29-full-v9",
-    "sourceOnlyChecksum": "673e8285bf51b7d2f115276bbf6c52c9521621311cd61cfebdc473e23f8c1553",
+    "suiteVersion": "2026-08-03-full-v20",
+    "sourceOnlyChecksum": "4e6aa28779005b013333755d00679a4fa24806b2f2acf79147b3d0cbeabca561",
     "checksumAlgorithm": "sha256-file-list-v1",
-    "importedAt": "2026-07-29",
+    "importedAt": "2026-08-04",
     "included": [
       "package.json",
       "playwright.config.ts",
@@ -56,8 +56,8 @@
     ]
   },
   "expected": {
-    "acceptanceTests": 197,
-    "acceptanceFiles": 78,
+    "acceptanceTests": 203,
+    "acceptanceFiles": 82,
     "playwrightProjects": 9,
     "setupTests": 1,
     "setupFiles": 1,

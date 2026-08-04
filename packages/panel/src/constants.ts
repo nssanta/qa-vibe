@@ -24,7 +24,11 @@ export const SUITE_PRESETS: SuitePreset[] = [
     title: "Полная регрессия",
     desc: "расширенный набор, идёт долго",
   },
-  { id: "all", title: "Все сценарии", desc: "всё, что есть в каталоге" },
+  {
+    id: "all",
+    title: "Все доступные проверки",
+    desc: "полный набор активного test pack и каталога",
+  },
   {
     id: "web-guest",
     title: "Веб: гость",
@@ -33,6 +37,20 @@ export const SUITE_PRESETS: SuitePreset[] = [
   { id: "web-auth", title: "Веб: с входом", desc: "сценарии под QA-аккаунтом" },
   { id: "admin", title: "Админка", desc: "проверки админ-панели" },
   { id: "telegram", title: "Telegram", desc: "телеграм-вход и мини-апп" },
+];
+
+/**
+ * Дополнительные Playwright-проекты пакета Maracuya. Они намеренно не входят
+ * в базовый список выше: другой проект не должен видеть чужие тарифные
+ * проверки. Дашборд добавляет их только когда активен соответствующий pack и
+ * его immutable inventory подтверждает, что проекты реально существуют.
+ */
+export const MARACUYA_SUITE_PRESETS: SuitePreset[] = [
+  { id: "unit", title: "Unit", desc: "быстрые проверки доменной логики" },
+  { id: "web-free", title: "Веб: Free", desc: "сценарии тарифа Free" },
+  { id: "web-air", title: "Веб: Air", desc: "сценарии тарифа Air" },
+  { id: "web-plus", title: "Веб: Plus", desc: "сценарии тарифа Plus" },
+  { id: "web-pro", title: "Веб: Pro", desc: "сценарии тарифа Pro" },
 ];
 
 /** Совместимость: голый список id наборов. */

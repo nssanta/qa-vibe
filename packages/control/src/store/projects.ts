@@ -152,8 +152,10 @@ export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
             { id: "generic-web", version: "1" },
             { id: "maracuya", version: MARACUYA_PACK.version },
           ];
+    // Existing Maracuya projects follow the current acceptance pack. Historical
+    // versions remain resolvable only through immutable Run snapshots/repeats.
     const currentPackRefs = packRefs.map((ref) =>
-      ref.id === "maracuya" && ref.version === "2026-07-29-full-v8"
+      ref.id === "maracuya" && ref.version !== MARACUYA_PACK.version
         ? { ...ref, version: MARACUYA_PACK.version }
         : ref,
     );

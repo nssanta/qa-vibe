@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { ObjectId } from "mongodb";
 import {
   access,
   cp,
@@ -948,6 +949,50 @@ export class Runner {
   }
 
   /**
+   * Compatibility adapter for the immutable Maracuya runtime only.
+   *
+   * The platform keeps a generic per-target `logSource`; this pack's upstream
+   * OTP reader already has a proven Grafana contract, so we map the target
+   * configuration into child-process variables at the last possible moment.
+   * No secret is added to RunDoc, executionContext, runner logs, or artifacts.
+   * A future pack may implement another adapter without changing project data.
+   */
+  private async maracuyaOtpEnv(run: RunDoc): Promise<Record<string, string>> {
+    const context = run.executionContext;
+    if (!context || !ObjectId.isValid(context.projectId)) return {};
+    const project = await this.store.projects.findOne({
+      _id: new ObjectId(context.projectId),
+    });
+    const target = project?.targets.find((item) => item.id === context.targetId);
+    const source = target?.logSource;
+    // The upstream runtime knows Grafana's login/session + container-label
+    // protocol. Direct Loki or a disabled source stay generic but cannot be
+    // silently misrepresented as a working OTP channel.
+    if (source?.provider !== "grafana-loki") return {};
+    const vault = this.resolveVault();
+    const password = source.passwordEnc
+      ? vault?.openOpaqueSecret(source.passwordEnc)
+      : source.password;
+    if (!source.url || !source.user || !source.datasourceUid || !password) {
+      log.warn("maracuya otp adapter unavailable", {
+        seq: run.seq,
+        reason: "target grafana configuration incomplete",
+      });
+      return {};
+    }
+    return {
+      E2E_CODE_STRATEGY: "grafana",
+      GRAFANA_URL: source.url,
+      GRAFANA_USER: source.user,
+      GRAFANA_PASSWORD: password,
+      GRAFANA_LOKI_DS: source.datasourceUid,
+      ...(source.gatewayContainer
+        ? { GRAFANA_GATEWAY_CONTAINER: source.gatewayContainer }
+        : {}),
+    };
+  }
+
+  /**
    * Завершающие действия прогона (после записи финального статуса): закрытие
    * live-сессии, безопасный вызов onRunFinished и ретенция. Вызывается ровно
    * один раз на прогон (из finally executeRun); все шаги защищены от исключений.
@@ -1171,6 +1216,14 @@ export class Runner {
         maracuyaRuntimeDir = runtime.dir;
         cleanupPackRuntime = runtime.cleanup;
       }
+      const maracuyaOtpEnv = hasMaracuya
+        ? await this.maracuyaOtpEnv(claimed)
+        : {};
+      if (hasMaracuya && claimed.accountRole === "admin" && claimed.accountId) {
+        throw new Error(
+          "Maracuya pack пока не умеет применять Vault-сессию администратора: upstream требует отдельные admin credentials. Выбери user-аккаунт или гостевой запуск.",
+        );
+      }
 
       // Общие для всех стадий env прогона: состояние браузера (QA_BROWSER_*),
       // таймауты (QA_TIMEOUT_* — см. код-ревью #32) и путь к vault-сессии
@@ -1214,6 +1267,8 @@ export class Runner {
         ...(session.authStoragePath
           ? { QA_AUTH_STORAGE_STATE: session.authStoragePath }
           : {}),
+        ...maracuyaOtpEnv,
+        ...(hasMaracuya ? maracuyaAccountEnv(claimed, session) : {}),
       };
 
       let tail = "";
@@ -1542,10 +1597,35 @@ export function maracuyaSuiteStages(
       },
     ];
   }
-  return suiteStages(suite, catalog).map((stage) => ({
-    ...stage,
-    runtime: "maracuya",
-  }));
+  // `daily` / `smoke` / `regression` are legacy catalog groups, not suites of
+  // the immutable v20 source. Executing their old source-file list in a newer
+  // pack can point at deleted or tests-local files. An explicit source path is
+  // still allowed for advanced QA use; named pack runs must be exact projects.
+  if (suite.startsWith("tests/")) {
+    return [{ args: [suite], workers: 1, runtime: "maracuya" }];
+  }
+  throw new Error(
+    `Набор «${suite}» не определён в подключённом Maracuya pack. Выбери «all» или один из Playwright-проектов.`,
+  );
+}
+
+/**
+ * Upstream Maracuya v20 performs its own fresh login and does not consume the
+ * platform's QA_AUTH_STORAGE_STATE. Map the explicitly selected Vault user to
+ * its supported email input, without exposing a password or session contents.
+ */
+export function maracuyaAccountEnv(
+  run: Pick<RunDoc, "accountId" | "accountRole">,
+  session: { source: "vault" | "disk" | "guest" },
+): Record<string, string> {
+  if (
+    run.accountRole !== "user" ||
+    session.source !== "vault" ||
+    !run.accountId
+  ) {
+    return {};
+  }
+  return { E2E_USER_EMAIL: run.accountId };
 }
 
 /**

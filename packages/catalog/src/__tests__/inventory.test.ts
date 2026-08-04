@@ -10,7 +10,7 @@ const repoRoot = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../../..",
 );
-const inventoryPath = resolve(repoRoot, "packs/maracuya/inventory-v9.json");
+const inventoryPath = resolve(repoRoot, "packs/maracuya/inventory-v20.json");
 const manifestPath = resolve(repoRoot, "packs/maracuya/manifest.json");
 
 function expectedStableId(
@@ -24,26 +24,26 @@ function expectedStableId(
     .join("/")}#${titlePath.map(encodeURIComponent).join("/")}`;
 }
 
-test("tracked Maracuya v9 inventory validates and has 197 stable identities", async () => {
+test("tracked Maracuya v20 inventory validates and has 203 stable identities", async () => {
   const inventory = TestPackInventorySchema.parse(
     JSON.parse(await readFile(inventoryPath, "utf8")),
   );
   assert.deepEqual(inventory.pack, {
     id: "maracuya",
-    version: "2026-07-29-full-v9",
+    version: "2026-08-03-full-v20",
   });
   assert.deepEqual(inventory.totals, {
-    tests: 197,
-    files: 78,
+    tests: 203,
+    files: 82,
     projects: 9,
   });
   assert.equal(inventory.source.checksum, MARACUYA_PACK.source?.checksum);
   assert.equal(inventory.projects.length, 9);
   assert.equal(
     inventory.projects.reduce((sum, project) => sum + project.tests, 0),
-    197,
+    203,
   );
-  assert.equal(new Set(inventory.tests.map((item) => item.id)).size, 197);
+  assert.equal(new Set(inventory.tests.map((item) => item.id)).size, 203);
   for (const item of inventory.tests) {
     assert.equal(
       item.id,

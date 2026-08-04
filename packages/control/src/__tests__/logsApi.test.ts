@@ -19,7 +19,7 @@ import { apiRouter } from "../http/api.js";
 import type { Store } from "../store/mongo.js";
 import type { Runner } from "../runner/runner.js";
 import type { HitlBroker } from "../hitl/broker.js";
-import type { Vault } from "../vault/vault.js";
+import { Vault } from "../vault/vault.js";
 import { LiveHub } from "../live/hub.js";
 import { FakeCollection } from "./fakeMongo.js";
 
@@ -30,6 +30,7 @@ const ENV_DEV = {
   QA_LOKI_UID: "P8E80F9AEF21F6940",
   QA_LOKI_SUFFIX_DEV: "-dev",
 };
+const VAULT_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 function makeStore(): { store: Store; projects: FakeCollection; settings: FakeCollection } {
   const projects = new FakeCollection();
@@ -54,7 +55,7 @@ async function startApi(
       runner: {} as unknown as Runner,
       catalogPath: "/nonexistent/catalog.json",
       hitl: {} as unknown as HitlBroker,
-      vault: {} as unknown as Vault,
+      vault: new Vault(store, VAULT_KEY),
       live: new LiveHub(),
       ...(fetchImpl ? { fetchImpl } : {}),
     }),
@@ -374,6 +375,68 @@ test("PUT/DELETE .../log-source: успешный set (loki), затем clear (
     // Без per-target конфига и без env — снова 503.
     const getLogsAfter = await req(`${api.url}/api/v1/qa/logs?env=dev&services=web`, "GET");
     assert.equal(getLogsAfter.status, 503);
+  } finally {
+    await api.close();
+  }
+});
+
+test("PUT .../log-source: новый пароль хранится в Vault-envelope, HTTP его не возвращает, /logs всё ещё авторизуется", async () => {
+  const { store, projects, settings } = makeStore();
+  const projectId = new ObjectId();
+  projects.docs.push({
+    _id: projectId,
+    name: "P",
+    createdAt: new Date(),
+    isDefault: true,
+    targets: [
+      {
+        id: "t1",
+        name: "QA",
+        env: "qa",
+        webUrl: "https://web.example",
+      },
+    ],
+    activeTargetId: "t1",
+  });
+  await settings.updateOne(
+    { _id: "active" },
+    { $set: { projectId: String(projectId) } },
+    { upsert: true },
+  );
+  let authorization = "";
+  const fetchImpl = (async (_url: string, init?: RequestInit) => {
+    authorization = new Headers(init?.headers).get("authorization") ?? "";
+    return new Response(JSON.stringify({ data: { result: [] } }), {
+      status: 200,
+    });
+  }) as unknown as typeof fetch;
+  const api = await startApi(store, fetchImpl);
+  try {
+    const put = await req(
+      `${api.url}/api/v1/qa/projects/${projectId}/targets/t1/log-source`,
+      "PUT",
+      {
+        provider: "grafana-loki",
+        url: "https://grafana.example",
+        user: "qa-reader",
+        password: "fixture-password",
+        datasourceUid: "loki-main",
+      },
+    );
+    assert.equal(put.status, 200);
+    assert.doesNotMatch(JSON.stringify(put.json), /fixture-password/);
+    const stored = projects.docs[0]?.targets as Array<{
+      logSource?: { password?: string; passwordEnc?: string };
+    }>;
+    assert.equal(stored[0]?.logSource?.password, undefined);
+    assert.match(stored[0]?.logSource?.passwordEnc ?? "", /^v1:/);
+
+    const logs = await req(
+      `${api.url}/api/v1/qa/logs?env=qa&services=web`,
+      "GET",
+    );
+    assert.equal(logs.status, 200);
+    assert.match(authorization, /^Basic /);
   } finally {
     await api.close();
   }

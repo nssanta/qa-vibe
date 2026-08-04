@@ -101,11 +101,11 @@ export const MARACUYA_PACK_V8: TestPackManifest = {
   },
 };
 
-/** Current Maracuya runtime and inventory. */
-export const MARACUYA_PACK: TestPackManifest = {
+/** Historical runtime retained for runs created before the v20 import. */
+export const MARACUYA_PACK_V9: TestPackManifest = {
   ...MARACUYA_PACK_V8,
   version: "2026-07-29-full-v9",
-  title: "Maracuya acceptance",
+  title: "Maracuya acceptance (v9 historical)",
   runtime: {
     sourceDir: "packs/maracuya/source-v9",
     inventoryPath: "packs/maracuya/inventory-v9.json",
@@ -122,11 +122,37 @@ export const MARACUYA_PACK: TestPackManifest = {
   },
 };
 
+/** Current Maracuya runtime and inventory. */
+export const MARACUYA_PACK: TestPackManifest = {
+  ...MARACUYA_PACK_V9,
+  version: "2026-08-03-full-v20",
+  title: "Maracuya acceptance",
+  runtime: {
+    sourceDir: "packs/maracuya/source-v20",
+    inventoryPath: "packs/maracuya/inventory-v20.json",
+  },
+  source: {
+    suiteVersion: "2026-08-03-full-v20",
+    checksum:
+      "4e6aa28779005b013333755d00679a4fa24806b2f2acf79147b3d0cbeabca561",
+    acceptanceTests: 203,
+    acceptanceFiles: 82,
+    setupTests: 1,
+    setupFiles: 1,
+    nonAcceptance: 13,
+  },
+};
+
 const currentRegistry = new Map(
   [GENERIC_WEB_PACK, MARACUYA_PACK].map((manifest) => [manifest.id, manifest]),
 );
 const versionRegistry = new Map(
-  [GENERIC_WEB_PACK, MARACUYA_PACK_V8, MARACUYA_PACK].map((manifest) => [
+  [
+    GENERIC_WEB_PACK,
+    MARACUYA_PACK_V8,
+    MARACUYA_PACK_V9,
+    MARACUYA_PACK,
+  ].map((manifest) => [
     `${manifest.id}@${manifest.version}`,
     manifest,
   ]),
