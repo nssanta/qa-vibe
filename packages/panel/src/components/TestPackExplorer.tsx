@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ApiError, parseAccountKeyForRun } from "../api";
+import { parseAccountKeyForRun } from "../api";
 import {
   getActiveProjectTestPackInventory,
   runActiveProjectTestPack,
@@ -32,12 +32,7 @@ function formatBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
-/**
- * Loads one explicitly connected pack in its own component so React can safely
- * render every active-project ref. A pack may legitimately provide templates
- * only (for example generic-web) and therefore have no runnable immutable
- * inventory yet; it is still visible rather than silently disappearing.
- */
+/** Загружает один источник автотестов текущего проекта. */
 export function ConnectedTestPackExplorer({
   packRef,
   env,
@@ -52,7 +47,7 @@ export function ConnectedTestPackExplorer({
   accountKey: string;
   sessionName: string;
   navigate: (route: Route) => void;
-}): JSX.Element {
+}): JSX.Element | null {
   const inventoryFetch = useFetch(
     (signal) =>
       getActiveProjectTestPackInventory(packRef.id, packRef.version, signal),
@@ -60,25 +55,9 @@ export function ConnectedTestPackExplorer({
   );
 
   if (inventoryFetch.data?.kind === "templates") {
-    const templatePack = inventoryFetch.data;
-    return (
-      <section className="test-pack-explorer" aria-label={`Test pack ${packRef.id}`}>
-        <div className="test-pack-explorer__summary">
-          <div>
-            <span className="test-pack-explorer__eyebrow">Подключённый test pack</span>
-            <h3>{templatePack.pack.title}</h3>
-            <p className="hint">
-              <code>{templatePack.ref.id}</code> · версия <code>{templatePack.ref.version}</code> · без runnable immutable inventory
-            </p>
-          </div>
-        </div>
-        <div className="test-pack-explorer__notice">
-          Этот pack подключён к проекту и определяет доступные шаблоны/шаги,
-          но пока не содержит versioned исполняемого e2e-inventory. Создай тест
-          из «Шаблонов тестов» или подключи версию pack с runtime inventory.
-        </div>
-      </section>
-    );
+    // Источник только с шаблонами принадлежит экрану создания, а не дереву
+    // запускаемых тестов проекта.
+    return null;
   }
 
   return (
@@ -95,11 +74,7 @@ export function ConnectedTestPackExplorer({
   );
 }
 
-/**
- * Immutable pack — это внешний проверенный набор. В отличие от «Моих тестов»
- * его нельзя править в панели: можно посмотреть точный inventory или запустить
- * только фактически импортированный project/file/test.
- */
+/** Дерево автотестов, полученных из исходного репозитория проекта. */
 export function TestPackExplorer({
   data,
   loading,
@@ -254,10 +229,10 @@ export function TestPackExplorer({
   if (data === null) {
     return (
       <div className="empty-state">
-        <div className="empty-state__title">▸ Подключённых test pack пока нет</div>
+        <div className="empty-state__title">▸ Автотесты пока не подключены</div>
         <div className="empty-state__hint">
-          Здесь появятся versioned e2e-наборы, явно подключённые к этому проекту.
-          Универсальные заготовки доступны в «Шаблонах тестов».
+          Автотесты из исходного репозитория появятся здесь после подключения
+          источника к проекту.
         </div>
       </div>
     );
@@ -265,13 +240,13 @@ export function TestPackExplorer({
 
   const allKey = "all";
   return (
-    <section className="test-pack-explorer" aria-label="Подключённый test pack">
+    <section className="test-pack-explorer" aria-label="Автотесты проекта">
       <div className="test-pack-explorer__summary">
         <div>
-          <span className="test-pack-explorer__eyebrow">Подключённый test pack</span>
-          <h3>{data.pack.title}</h3>
+          <span className="test-pack-explorer__eyebrow">Автотесты проекта</span>
+          <h3>Проверки из исходного репозитория</h3>
           <p className="hint">
-            Версия <code>{data.ref.version}</code> · {data.inventory.totals.tests} тестов · {data.inventory.totals.files} файлов · {data.inventory.totals.projects} Playwright-проектов
+            {data.inventory.totals.tests} тестов · {data.inventory.totals.files} файлов · {data.inventory.totals.projects} групп запуска
           </p>
         </div>
         <div className="test-pack-explorer__launches">
@@ -289,7 +264,7 @@ export function TestPackExplorer({
             type="button"
             className="btn-sm"
             disabled={running !== null}
-            onClick={() => void run({ kind: "all" }, "весь pack")}
+            onClick={() => void run({ kind: "all" }, "все автотесты")}
           >
             {running === allKey
               ? "Запускаю…"
@@ -299,36 +274,37 @@ export function TestPackExplorer({
       </div>
 
       <p className="test-pack-explorer__intro hint">
-        Это исходный e2e-набор, сохранённый в неизменяемой версии. Его тесты нельзя случайно отредактировать; ниже можно выбрать точный Playwright-проект, файл или один тест.
+        Проверки получены из исходного репозитория. Здесь можно выбрать группу,
+        файл или отдельный тест и запустить точную проверку; изменения в коде
+        вносятся в самом репозитории.
       </p>
 
       <div className="test-pack-explorer__notice test-pack-explorer__notice--summary">
         <strong>Как запускать:</strong> «Обычный запуск» исключает известные
-        product-gap и тяжёлые временные файлы. «Все» запускает полный exact
-        pack. Для узкой проверки выбери Playwright-проект, файл или тест ниже.
+        ограничения и тяжёлые временные файлы. «Все» запускает все проверки.
+        Для узкой проверки выбери группу, файл или тест ниже.
       </div>
 
       <div className="test-pack-explorer__account">
         <div>
           <strong>Под каким аккаунтом запускать</strong>
           <p className="hint">
-            Этот выбор и выбранная сессия будут переданы в точный запуск pack.
-            Если сам upstream-набор выполняет отдельный вход, это описано в его
-            тестах.
+            Этот выбор и выбранная сессия будут переданы в запуск. Если тест
+            выполняет отдельный вход, это описано в его шагах.
           </p>
         </div>
-        <AccountPicker ariaLabel="Аккаунт и сессия для запуска test pack" />
+        <AccountPicker ariaLabel="Аккаунт и сессия для запуска автотестов" />
       </div>
 
       {data.pack.knownProductGaps !== undefined &&
         data.pack.knownProductGaps.length > 0 && (
           <details className="test-pack-explorer__notice test-pack-explorer__notice--gap">
             <summary>
-              Известные product-gap: {data.pack.knownProductGaps.length}
+              Известные ограничения: {data.pack.knownProductGaps.length}
             </summary>
             <p className="hint">
-              Эти проверки остаются в полном pack и могут падать ожидаемо: это
-              не выдано за зелёный результат.
+              Эти проверки остаются в полном запуске и могут падать ожидаемо:
+              это не выдано за зелёный результат.
             </p>
             <ul>
               {data.pack.knownProductGaps.map((gap) => (
@@ -357,7 +333,7 @@ export function TestPackExplorer({
         )}
 
       <label className="test-pack-explorer__search">
-        Поиск в pack
+        Поиск среди автотестов
         <input
           type="search"
           placeholder="название, ID, файл, тег или Playwright-проект"
@@ -368,7 +344,7 @@ export function TestPackExplorer({
 
       {branches.length === 0 ? (
         <div className="empty-state">
-          <div className="empty-state__title">▸ В pack ничего не найдено</div>
+          <div className="empty-state__title">▸ Автотесты не найдены</div>
           <div className="empty-state__hint">Очисти или измени запрос.</div>
         </div>
       ) : (

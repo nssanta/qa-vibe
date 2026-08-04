@@ -3,30 +3,29 @@
   gap: 16px;
 }
 
-.test-pack-explorer-list {
+.catalog__source-tests {
   display: grid;
   gap: 24px;
+  margin: 20px 0 30px;
 }
 
-.section-tabs {
+.catalog__created-tests-heading {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 16px 0;
-  border-bottom: 1px solid var(--border, #1d6858);
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 10px 0 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border, #1d6858);
 }
 
-.section-tabs__tab {
-  border: 1px solid var(--border, #1d6858);
-  border-bottom: 0;
-  padding: 8px 12px;
-  color: var(--text-muted, #8fbbad);
-  background: transparent;
+.catalog__created-tests-heading h3,
+.catalog__created-tests-heading p {
+  margin: 0;
 }
 
-.section-tabs__tab--active {
-  color: var(--accent, #69ffcf);
-  background: color-mix(in srgb, var(--panel, #071b16) 86%, var(--accent, #69ffcf));
+.catalog__created-tests-heading p {
+  margin-top: 4px;
 }
 
 .test-pack-explorer__summary,
@@ -199,6 +198,7 @@
 @media (max-width: 680px) {
   .test-pack-explorer__summary,
   .test-pack-explorer__account,
+  .catalog__created-tests-heading,
   .test-pack-branch__head,
   .test-pack-file__head,
   .test-pack-tests li {
