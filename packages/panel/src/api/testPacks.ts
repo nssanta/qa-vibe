@@ -54,6 +54,7 @@ export interface TestPackHeavyFixture {
  * к текущему проекту.
  */
 export interface ActiveProjectTestPackInventoryResponse {
+  kind: "runnable";
   projectId: string;
   ref: { id: string; version: string };
   pack: {
@@ -65,6 +66,25 @@ export interface ActiveProjectTestPackInventoryResponse {
   };
   inventory: TestPackInventory;
 }
+
+/**
+ * Pack может поставлять только vocabulary/заготовки. Это нормальное состояние
+ * для универсального pack-а, а не ошибка загрузки и не попытка что-то запустить.
+ */
+export interface ActiveProjectTemplateOnlyPackResponse {
+  kind: "templates";
+  projectId: string;
+  ref: { id: string; version: string };
+  pack: {
+    id: string;
+    version: string;
+    title: string;
+  };
+}
+
+export type ActiveProjectTestPackResponse =
+  | ActiveProjectTestPackInventoryResponse
+  | ActiveProjectTemplateOnlyPackResponse;
 
 /** Ответ строгого запуска pack-а. */
 export interface CreateTestPackRunResponse {
@@ -102,11 +122,11 @@ export function getActiveProjectTestPackInventory(
   id: string,
   version?: string,
   signal?: AbortSignal,
-): Promise<ActiveProjectTestPackInventoryResponse> {
+): Promise<ActiveProjectTestPackResponse> {
   const params = new URLSearchParams();
   if (version !== undefined && version !== "") params.set("version", version);
   const suffix = params.size > 0 ? `?${params.toString()}` : "";
-  return apiFetch<ActiveProjectTestPackInventoryResponse>(
+  return apiFetch<ActiveProjectTestPackResponse>(
     `/projects/active/test-packs/${encodeURIComponent(id)}/inventory${suffix}`,
     { signal },
   );
