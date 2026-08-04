@@ -336,6 +336,39 @@ export async function getDefaultProjectId(store: Store): Promise<string> {
 }
 
 /**
+ * Одноразово относит legacy-папки каталога без `projectId` к дефолтному
+ * проекту. Вызывается из {@link Store.connect} ДО замены старого глобального
+ * индекса `{name:1}` на `{projectId:1,name:1}`: пока старый индекс существует,
+ * одинаковых имён среди существующих папок быть не может, поэтому backfill не
+ * теряет и не переименовывает данные.
+ *
+ * Неполный тестовый store намеренно оставляем без миграции: он поддерживает
+ * прежнее поведение роутов, где project scope — no-op.
+ */
+export async function migrateLegacyCatalogGroupsToDefaultProject(
+  store: Store,
+): Promise<number> {
+  if (
+    !hasProjectSupport(store) ||
+    !(store as { catalogGroups?: unknown }).catalogGroups
+  ) {
+    return 0;
+  }
+  const hasLegacyFolder = await store.catalogGroups.findOne({
+    projectId: { $exists: false },
+  });
+  // Не создаём дефолтный проект раньше времени на совершенно новой БД:
+  // он понадобится ровно тогда, когда есть что мигрировать.
+  if (!hasLegacyFolder) return 0;
+  const defaultProjectId = await getDefaultProjectId(store);
+  const result = await store.catalogGroups.updateMany(
+    { projectId: { $exists: false } },
+    { $set: { projectId: defaultProjectId } },
+  );
+  return result.modifiedCount;
+}
+
+/**
  * Резолвит id активного и дефолтного проекта для скоупа LIST-эндпоинтов.
  * Возвращает `null`, ТОЛЬКО если стор в принципе не поддерживает проекты
  * (неполный тестовый мок без коллекций projects/settings, см.

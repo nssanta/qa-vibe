@@ -78,7 +78,12 @@ function TargetCard({
     <div className={`target-card ${isActive ? "target-card--active" : ""}`}>
       <div className="target-card__head">
         <strong className="target-card__name">{target.name}</strong>
-        <span className="chip chip--muted">{target.env}</span>
+        <span
+          className="chip chip--muted"
+          title="Внутренний технический код цели"
+        >
+          код: {target.env}
+        </span>
         <span
           className={`chip ${target.riskClass === "live" ? "chip--warn" : "chip--muted"}`}
         >
@@ -257,7 +262,8 @@ function ProjectCard({
         </div>
         {targets.length === 0 ? (
           <p className="hint">
-            Целей пока нет — добавь сайт/креды кнопкой выше.
+            Целей пока нет — добавь сайт кнопкой выше. Аккаунт для проверки
+            можно выбрать позже при создании или запуске теста.
           </p>
         ) : (
           <div className="target-list">
@@ -345,7 +351,7 @@ export function ProjectsSection(): JSX.Element {
     const ok = await confirmDialog({
       title: `Удалить проект «${p.name}»?`,
       message:
-        "Проект и все его цели будут удалены. Сценарии/данные проекта на бэке тоже уйдут.",
+        "Будут удалены проект и его цели. Историю прогонов и тестовые данные перед удалением лучше экспортировать: эта операция не должна восприниматься как очистка всей QA-базы.",
       confirmLabel: "Удалить",
       cancelLabel: "Отмена",
       danger: true,

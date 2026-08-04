@@ -4,9 +4,9 @@ import { useEscapeToClose } from "../hooks";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
 
 /**
- * Модалка добавления/правки ЦЕЛИ проекта — профиля «сайт + креды». Именно эти
- * поля (адреса стенда и параметры cookie сессии) делают платформу generic: под
- * каждый продукт/окружение — свой набор адресов, не захардкоженный под maracuya.
+ * Модалка добавления/правки ЦЕЛИ проекта — профиля сайта. Именно эти поля
+ * делают платформу generic: у каждого продукта свои адреса, без привязки к
+ * dev/prod и конкретному приложению.
  *
  * `editing` задан → правка (в payload уходит его `id`, бэк обновляет цель);
  * не задан → добавление новой цели.
@@ -119,25 +119,25 @@ export function TargetModal({
           {isEdit ? "Изменить цель" : "Новая цель"}
         </div>
         <p className="modal__body hint">
-          Куда и под чем гоняем: адреса стенда (веб / API / админка) и параметры
-          cookie сессии.
+          Укажи сайт, который нужно проверять. Достаточно названия и URL;
+          остальные поля нужны только для особых интеграций.
         </p>
         <div className="target-modal__fields">
           <label className="target-modal__field">
             Название цели
             <input
               type="text"
-              placeholder="например, Прод"
+              placeholder="например, Личный кабинет"
               value={name}
               onChange={(e) => setName(e.target.value)}
               autoFocus
             />
           </label>
           <label className="target-modal__field">
-            Код цели <span className="hint">— опционально</span>
+            Внутренний код <span className="hint">— опционально</span>
             <input
               type="text"
-              placeholder="создастся из названия"
+              placeholder="создастся из названия; не показывается в работе QA"
               value={env}
               onChange={(e) => setEnv(e.target.value)}
             />

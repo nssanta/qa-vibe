@@ -796,13 +796,13 @@ export interface VisualBaselineDoc {
 /**
  * Пользовательская папка (группа) каталога сценариев (qa_db.catalog_groups).
  * Позволяет раскладывать сценарии по своим папкам поверх структуры кода.
- * Уникальность — по name.
- *
- * TODO(projects): папки каталога пока НЕ скоупятся по активному проекту —
- * см. store/projects.ts (осознанно вне рамок текущего захода).
+ * Уникальность — по (projectId, name). Старые записи без projectId при
+ * старте control-plane безопасно относятся к дефолтному проекту.
  */
 export interface CatalogGroupDoc {
   _id?: ObjectId;
+  /** Проект-владелец; у legacy-документов досеивается при подключении к Mongo. */
+  projectId?: string;
   name: string;
   note?: string;
   createdAt: Date;

@@ -34,7 +34,10 @@ import type {
   WebhookDoc,
 } from "./types.js";
 import { log } from "../log.js";
-import { dedupeDefaultProjects } from "./projects.js";
+import {
+  dedupeDefaultProjects,
+  migrateLegacyCatalogGroupsToDefaultProject,
+} from "./projects.js";
 
 /**
  * Обёртка над Mongo: ленивое подключение, типизированные коллекции, индексы.
@@ -120,7 +123,11 @@ export class Store {
     await this.customScenarios.createIndex({ id: 1 }, { unique: true });
     await this.customScenarios.createIndex({ archived: 1 });
     await this.testAssets.createIndex({ id: 1 }, { unique: true });
-    await this.testAssets.createIndex({ projectId: 1, archived: 1, createdAt: -1 });
+    await this.testAssets.createIndex({
+      projectId: 1,
+      archived: 1,
+      createdAt: -1,
+    });
     await this.testAssets.createIndex({ expiresAt: 1 }, { sparse: true });
     await this.aiDiagnoses.createIndex(
       { runSeq: 1, testId: 1 },
@@ -143,16 +150,13 @@ export class Store {
     const visualBaselineIndexes = await this.indexesOrEmpty(
       this.visualBaselines,
     );
-    if (
-      visualBaselineIndexes.some((idx) => idx.name === "name_1_env_1")
-    ) {
+    if (visualBaselineIndexes.some((idx) => idx.name === "name_1_env_1")) {
       await this.visualBaselines.dropIndex("name_1_env_1");
     }
     await this.visualBaselines.createIndex(
       { name: 1, env: 1, projectId: 1 },
       { unique: true },
     );
-    await this.catalogGroups.createIndex({ name: 1 }, { unique: true });
     // scenario_groups («Мои наборы», см. код-ревью FIX4): раньше был ГЛОБАЛЬНЫЙ
     // уникальный индекс {name:1} — а PUT/DELETE/overrides/run искали набор по
     // name БЕЗ скоупа проекта (см. http/routes/scenarioGroups.ts). Итог: два
@@ -222,6 +226,26 @@ export class Store {
     await this.projects.createIndex(
       { isDefault: 1 },
       { unique: true, partialFilterExpression: { isDefault: true } },
+    );
+    // catalog_groups: legacy-папки до этого релиза не имели projectId и были
+    // защищены глобальным unique {name:1}. СНАЧАЛА гарантируем дефолтный
+    // проект и проставляем его id во все legacy-доки, затем заменяем индекс на
+    // per-project. Этот порядок сохраняет все папки и не допускает временной
+    // коллизии имён внутри дефолтного проекта.
+    const migratedCatalogGroups =
+      await migrateLegacyCatalogGroupsToDefaultProject(this);
+    if (migratedCatalogGroups > 0) {
+      log.info("catalog_groups: legacy folders assigned to default project", {
+        migrated: migratedCatalogGroups,
+      });
+    }
+    const catalogGroupIndexes = await this.indexesOrEmpty(this.catalogGroups);
+    if (catalogGroupIndexes.some((i) => i.name === "name_1")) {
+      await this.catalogGroups.dropIndex("name_1");
+    }
+    await this.catalogGroups.createIndex(
+      { projectId: 1, name: 1 },
+      { unique: true },
     );
     log.info("mongo connected", { db: this.dbName });
   }
