@@ -475,6 +475,11 @@ test("runAgentSession: невалидный JSON дважды подряд → s
     llm.calls[0]?.instructions ?? "",
     /element_visible[\s\S]*НИКОГДА не передавай как tool верхнего уровня/,
   );
+  assert.doesNotMatch(llm.calls[0]?.instructions ?? "", /DEBUG/);
+  assert.match(
+    llm.calls[0]?.instructions ?? "",
+    /подставляй только точный видимый текст\/состояние из свежего snapshot/,
+  );
   assert.match(
     llm.calls[1]?.messages.at(-1)?.content ?? "",
     /Тип шага сценария передавай только внутри dry_run\.args\.steps или done\.steps/,
