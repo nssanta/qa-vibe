@@ -248,14 +248,18 @@ export function DashboardSection({
 
   const effectiveSuite =
     suiteCustom.trim() !== "" ? suiteCustom.trim() : suiteSelect;
+  const projectTargets = activeProject?.targets ?? [];
   const selectedTarget =
-    activeProject?.targets.find((target) => target.env === env) ?? null;
+    projectTargets.find((target) => target.env === env) ?? null;
+  const needsTarget = activeProject !== null && selectedTarget === null;
   const isLiveTarget = selectedTarget?.riskClass === "live";
   const targetOptions =
-    activeProject?.targets.map((target) => ({
-      value: target.env,
-      label: `${target.name} · ${target.webUrl}`,
-    })) ?? KNOWN_ENVS.map((value) => ({ value, label: value }));
+    activeProject === null
+      ? KNOWN_ENVS.map((value) => ({ value, label: value }))
+      : projectTargets.map((target) => ({
+          value: target.env,
+          label: `${target.name} · ${target.webUrl}`,
+        }));
   const envWarning = isLiveTarget
     ? "⚠️ Live-цель: перед запуском будет показан точный адрес и запрошено подтверждение."
     : undefined;
@@ -283,6 +287,11 @@ export function DashboardSection({
     title: string;
     scenarioIds: string[];
   }): Promise<void> => {
+    if (needsTarget) {
+      pushErrorToast("Сначала добавь цель сайта в разделе «Проекты».");
+      navigate({ name: "projects" });
+      return;
+    }
     if (isLiveTarget) {
       const ok = await confirmDialog({
         title: "Запуск на живом сайте",
@@ -329,18 +338,24 @@ export function DashboardSection({
 
   const onSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
-    // Подключённый immutable pack запускаем только через строгий project-scoped
-    // маршрут. Никакого старого POST /runs с suite/grep: карточки ниже всегда
-    // соответствуют проверенному immutable inventory.
+    if (needsTarget) {
+      const message = "Сначала добавь цель сайта в разделе «Проекты» — без адреса запуск невозможен.";
+      setSubmitError(message);
+      pushErrorToast(message);
+      navigate({ name: "projects" });
+      return;
+    }
+    // Исходные автотесты запускаем только через строгий project-scoped маршрут.
+    // Карточки ниже всегда соответствуют проверенному составу источника.
     if (activePackRef && suiteCustom.trim() !== "") {
       const message =
-        "Отдельный файл или тест из подключённого pack выбирается в «Библиотеке тестов» — там виден точный состав и запуск не потеряет scope.";
+        "Отдельный файл или тест из исходных автотестов выбери в «Библиотеке тестов» — там виден точный состав и запуск не потеряет контекст проекта.";
       setSubmitError(message);
       pushErrorToast(message);
       return;
     }
     if (activePackRef && activePackInventory === null) {
-      const message = "Состав подключённого pack ещё загружается. Подожди секунду и повтори запуск.";
+      const message = "Состав автотестов проекта ещё загружается. Подожди секунду и повтори запуск.";
       setSubmitError(message);
       pushErrorToast(message);
       return;
@@ -353,7 +368,7 @@ export function DashboardSection({
       !activePackInventory.projects.some((project) => project.id === suiteSelect)
     ) {
       const message =
-        "Выбранный набор уже не входит в подключённый pack. Выбери «Обычный запуск», «Все» или Playwright-проект.";
+        "Выбранный набор уже не входит в источник автотестов проекта. Выбери «Обычный запуск», «Все автотесты» или Playwright-проект.";
       setSubmitError(message);
       pushErrorToast(message);
       return;
@@ -459,13 +474,13 @@ export function DashboardSection({
         },
         {
           id: "all",
-          title: "Все проверки pack",
-          desc: "полный exact inventory подключённого pack",
+          title: "Все автотесты",
+          desc: "полный проверенный состав автотестов проекта",
         },
         ...(activePackInventory?.projects ?? []).map((project) => ({
           id: project.id,
           title: `Playwright: ${project.id}`,
-          desc: `точный Playwright-проект из ${activePackRef.id}`,
+          desc: `точный Playwright-проект из источника ${activePackRef.id}`,
         })),
       ]
     : SUITE_PRESETS;
@@ -486,7 +501,7 @@ export function DashboardSection({
     );
   };
 
-  // Переключение проекта может убрать domain pack вместе с его projects. Не
+  // Переключение проекта может убрать источник автотестов вместе с его projects. Не
   // оставляем в состоянии скрытый `web-pro`, который generic runner прочёл бы
   // как бессмысленный grep: возвращаемся к безопасному обычному запуску.
   useEffect(() => {
@@ -553,14 +568,14 @@ export function DashboardSection({
           />
           {activePackRef && (
             <StatCard
-              label="Тесты подключённого pack"
+              label="Автотесты проекта"
               value={acceptanceTests ?? "—"}
               hint={
                 activePackInventoryQuery.error !== null
-                  ? "inventory пакета недоступен"
+                  ? "состав автотестов недоступен"
                   : acceptanceTests !== null
                     ? `${activePackMetadata?.title ?? activePackRef.id} · ${activePackInventory!.totals.projects} проектов · ${activePackRef.version}`
-                    : "проверяю immutable inventory…"
+                    : "проверяю состав автотестов…"
               }
             />
           )}
@@ -631,7 +646,7 @@ export function DashboardSection({
             <li>
               Выбери <strong>набор</strong> — что именно проверять. Число на
               карточке — реальное число acceptance-тестов, которое запустится;
-              «Все доступные проверки» — полный pack.
+              «Все автотесты» — полный состав источника автотестов.
             </li>
             <li>
               Проверь <strong>сайт для проверки</strong>: это конкретный адрес
@@ -649,11 +664,11 @@ export function DashboardSection({
           <div className="mission-form__presets">
             <span className="field-label-row mission-form__legend">
               Что запустить
-              <InfoTip text="Набор выбирает реальные Playwright-проекты или сохранённую группу сценариев. Для подключённого test pack число на карточке взято из его проверенного inventory." />
+              <InfoTip text="Набор выбирает реальные Playwright-проекты или сохранённую группу сценариев. Для исходных автотестов число на карточке взято из проверенного состава источника." />
             </span>
             {runnableCandidates.length > 1 && activePackRef !== null && (
               <label className="mission-form__pack-picker">
-                <span className="hint">Подключённый test pack</span>
+                <span className="hint">Источник автотестов</span>
                 <Select
                   value={`${activePackRef.id}@${activePackRef.version}`}
                   onChange={(key) => {
@@ -665,7 +680,7 @@ export function DashboardSection({
                     value: `${ref.id}@${ref.version}`,
                     label: `${ref.id} · ${ref.version}`,
                   }))}
-                  ariaLabel="Подключённый test pack для запуска"
+                  ariaLabel="Источник автотестов для запуска"
                 />
               </label>
             )}
@@ -743,14 +758,14 @@ export function DashboardSection({
               <div>
                 <span className="field-label-row">
                   Нужен один файл или тест?
-                  <InfoTip text="Карточки выше запускают весь pack или Playwright-проект. Для одного файла или теста открой библиотеку: там виден точный immutable состав и кнопка запуска рядом с элементом." />
+                  <InfoTip text="Карточки выше запускают все автотесты или один Playwright-проект. Для одного файла или теста открой библиотеку: там виден точный состав и запуск рядом с элементом." />
                 </span>
                 <button
                   type="button"
                   className="link-button"
                   onClick={() => navigate({ name: "catalog" })}
                 >
-                  Открыть библиотеку test pack →
+                  Открыть тесты проекта →
                 </button>
               </div>
             ) : (
@@ -767,21 +782,34 @@ export function DashboardSection({
                 />
               </label>
             )}
-            <label data-tour="env">
-              <span className="field-label-row">
-                Цель
-                <InfoTip text="Конкретная цель проекта, на которой выполняются тесты. Live-цель всегда требует отдельного подтверждения перед запуском." />
-              </span>
-              <Select
-                value={env}
-                onChange={setEnv}
-                options={targetOptions}
-                ariaLabel="Цель запуска"
-              />
-              {envWarning !== undefined && (
-                <span className="env-selector__warning">{envWarning}</span>
-              )}
-            </label>
+            {needsTarget ? (
+              <div className="env-selector__warning" data-tour="env">
+                В этом проекте пока нет сайта для проверки. {" "}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => navigate({ name: "projects" })}
+                >
+                  Добавить цель →
+                </button>
+              </div>
+            ) : (
+              <label data-tour="env">
+                <span className="field-label-row">
+                  Цель
+                  <InfoTip text="Конкретный сайт проекта, на котором выполняются тесты. Для живой цели платформа отдельно попросит подтверждение." />
+                </span>
+                <Select
+                  value={env}
+                  onChange={setEnv}
+                  options={targetOptions}
+                  ariaLabel="Цель запуска"
+                />
+                {envWarning !== undefined && (
+                  <span className="env-selector__warning">{envWarning}</span>
+                )}
+              </label>
+            )}
             <label>
               <span className="field-label-row">
                 Платформы
@@ -807,9 +835,9 @@ export function DashboardSection({
                 parsedAccount?.role === "user" &&
                 !accountEnvMismatch && (
                   <span className="hint">
-                    Выбранные аккаунт и сессия передаются в запуск. Если pack
+                    Выбранные аккаунт и сессия передаются в запуск. Если источник
                     выполняет свой отдельный вход, это зафиксировано в его
-                    immutable тестах.
+                    исходных автотестах.
                   </span>
                 )}
             </label>
@@ -850,7 +878,7 @@ export function DashboardSection({
               type="submit"
               className="launch-btn"
               data-augmented-ui="br-clip border"
-              disabled={submitting}
+              disabled={submitting || needsTarget}
             >
               <span className="launch-btn__text">
                 {submitting
@@ -864,11 +892,17 @@ export function DashboardSection({
               )}
             </button>
             <span className="mission-form__target hint">
-              набор: <strong>{effectiveSuite}</strong> · env{" "}
-              <strong>{env}</strong> · цель{" "}
-              <strong>
-                {resolveTargetHost(activeProject, activeTarget, env)}
-              </strong>
+              {needsTarget ? (
+                <>сначала добавь цель сайта в проект</>
+              ) : (
+                <>
+                  набор: <strong>{effectiveSuite}</strong> · env{" "}
+                  <strong>{env}</strong> · цель{" "}
+                  <strong>
+                    {resolveTargetHost(activeProject, activeTarget, env)}
+                  </strong>
+                </>
+              )}
             </span>
           </div>
         </form>
