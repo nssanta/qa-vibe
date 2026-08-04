@@ -202,6 +202,16 @@ export function CatalogScenarioCard({
   const steps = scenario.steps ?? [];
   const hasPlatforms = scenario.platforms.length > 0;
   const hasRequires = scenario.requires.length > 0;
+  const sourceLabel = isCustom
+    ? "тест проекта"
+    : scenario.packId !== undefined && scenario.packId !== ""
+      ? `pack: ${scenario.packId}`
+      : "встроенный тест";
+  const sourceTitle = isCustom
+    ? "Свой тест текущего проекта: его можно изменить в мастере."
+    : scenario.packId !== undefined && scenario.packId !== ""
+      ? `Тест поставлен подключённым product-pack «${scenario.packId}».`
+      : "Встроенный тест проекта: для правки сначала создай свою копию.";
 
   return (
     <div
@@ -274,6 +284,9 @@ export function CatalogScenarioCard({
         </div>
         <div className="scenario-card__tags">
           <KindBadge kind={scenario.kind} />
+          <span className="tag" title={sourceTitle}>
+            {sourceLabel}
+          </span>
           {eff.quarantined === true && (
             <span className="tag tag--warn">карантин</span>
           )}
@@ -467,9 +480,12 @@ export function CatalogScenarioCard({
             ) : (
               <div className="scenario-card__edit">
                 <p className="scenario-card__code-note">
-                  🔒 Код-сценарий — шаги правятся в коде или пересоздаются как
-                  свой тест (➕ Новый тест, с ИИ). Управление ниже доступно для
-                  всех.
+                  🔒{" "}
+                  {scenario.packId !== undefined && scenario.packId !== ""
+                    ? `Тест подключённого pack «${scenario.packId}»`
+                    : "Встроенный тест"}
+                  {" — "}исходник не меняется из панели. Скопируй его как свой
+                  тест, чтобы адаптировать шаги под этот проект.
                 </p>
                 <button
                   type="button"

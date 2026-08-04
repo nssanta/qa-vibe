@@ -465,7 +465,9 @@
   --cat-tiers: #e66767; /* красный */
   --cat-my-folders: #8bbd2c; /* лаймовый — раздел «Мои папки» */
   --cat-my-sets: #a64dd1; /* орхидея — раздел «Мои наборы» */
-  --cat-fallback: var(--text-muted); /* suite/папка без выделенного hue — нейтрально */
+  --cat-fallback: var(
+    --text-muted
+  ); /* suite/папка без выделенного hue — нейтрально */
 }
 
 * {
@@ -511,7 +513,8 @@ body {
    в акцентной подложке. Работает во всех темах через токены. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--accent) 34%, var(--border)) transparent;
+  scrollbar-color: color-mix(in srgb, var(--accent) 34%, var(--border))
+    transparent;
 }
 
 ::-webkit-scrollbar {
@@ -1283,7 +1286,9 @@ h2::before {
 /* Все текстовые инпуты (не только type=text): password/email/datetime-local/
    number/… тоже затемняем — иначе браузер рисует их белыми. Исключаем
    переключатели/чекбоксы/range/color/file — у них своя стилизация. */
-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(
+    [type="color"]
+  ):not([type="file"]),
 select,
 textarea {
   background: var(--bg-elevated);
@@ -1305,7 +1310,9 @@ textarea {
   font-family: inherit;
 }
 
-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):focus,
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(
+    [type="color"]
+  ):not([type="file"]):focus,
 select:focus,
 textarea:focus {
   outline: none;
@@ -2052,6 +2059,17 @@ button:active:not(:disabled) {
 
 /* ── Каталог ─────────────────────────────────────────────────────────────── */
 
+.catalog__intro {
+  max-width: 900px;
+  margin: 2px 0 14px;
+  line-height: 1.55;
+}
+
+.catalog__intro-pack {
+  font-family: var(--font-mono);
+  color: var(--accent);
+}
+
 .suite-accordions {
   display: flex;
   flex-direction: column;
@@ -2067,13 +2085,21 @@ button:active:not(:disabled) {
      поэтому даже неизвестная suite (fallback) не выглядит ошибкой, а мягкий
      нейтральный акцент. */
   border-left: 3px solid
-    color-mix(in srgb, var(--suite-accent, var(--cat-fallback)) 60%, var(--border));
+    color-mix(
+      in srgb,
+      var(--suite-accent, var(--cat-fallback)) 60%,
+      var(--border)
+    );
   border-radius: 3px;
   overflow: hidden;
   /* Едва заметное "свечение группы" — inset-блюр от левого края, полностью
      гаснет к середине блока (-7px), поэтому не спорит с текстом/бейджами. */
   box-shadow: inset 3px 0 10px -7px
-    color-mix(in srgb, var(--suite-accent, var(--cat-fallback)) 50%, transparent);
+    color-mix(
+      in srgb,
+      var(--suite-accent, var(--cat-fallback)) 50%,
+      transparent
+    );
 }
 
 .suite-accordion__header {
@@ -3274,7 +3300,9 @@ body::after {
   .mission-form__controls label {
     width: 100%;
   }
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(
+      [type="color"]
+    ):not([type="file"]),
   select,
   textarea {
     min-width: 0;
@@ -3334,7 +3362,10 @@ body::after {
 :root[data-theme^="phosphor"] .panel-block:not([data-augmented-ui]),
 :root[data-theme^="phosphor"] .stat-card:not([data-augmented-ui]),
 :root[data-theme^="phosphor"] .run-progress:not([data-augmented-ui]),
-:root[data-theme^="phosphor"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+:root[data-theme^="phosphor"]
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(
+    [type="color"]
+  ):not([type="file"]),
 :root[data-theme^="phosphor"] select,
 :root[data-theme^="phosphor"] textarea,
 :root[data-theme^="phosphor"] button:not([data-augmented-ui]),
@@ -3434,7 +3465,9 @@ body::after {
 /* Марка бренда — тот же приём, что у aug-кнопок (drop-shadow вместо
    text-shadow: она уважает силуэт SVG, а не прямоугольный бокс). */
 :root[data-theme^="phosphor"] .hud-bar__mark {
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 45%, transparent));
+  filter: drop-shadow(
+    0 0 4px color-mix(in srgb, var(--accent) 45%, transparent)
+  );
 }
 
 /* ── Статусы с префиксами [ OK ] / [FAIL] / [STOP] / [ RUN] (как в эталоне) ─── */
@@ -3744,7 +3777,9 @@ body::after {
 }
 
 :root[data-theme^="phosphor"] .hitl-empty__icon {
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent) 45%, transparent));
+  filter: drop-shadow(
+    0 0 8px color-mix(in srgb, var(--accent) 45%, transparent)
+  );
 }
 
 /* ── Block-meter «▰▰▰▱▱» — индикатор неопределённой загрузки (scificn) ──────── */
@@ -4331,7 +4366,9 @@ body::after {
 }
 
 :root[data-theme^="phosphor"] .help-term__icon {
-  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 45%, transparent));
+  filter: drop-shadow(
+    0 0 5px color-mix(in srgb, var(--accent) 45%, transparent)
+  );
 }
 
 .help-term__k {
@@ -4422,7 +4459,9 @@ body::after {
 }
 
 :root[data-theme^="phosphor"] .help-art__svg {
-  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 22%, transparent));
+  filter: drop-shadow(
+    0 0 6px color-mix(in srgb, var(--accent) 22%, transparent)
+  );
 }
 
 .help-step__title {
@@ -4530,7 +4569,9 @@ body::after {
 }
 
 :root[data-theme^="phosphor"] .soon-card__icon {
-  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 40%, transparent));
+  filter: drop-shadow(
+    0 0 5px color-mix(in srgb, var(--accent) 40%, transparent)
+  );
 }
 
 /* Кратковременная подсветка блока при переходе к нему из навигации (напр.
@@ -4762,7 +4803,9 @@ body::after {
 }
 
 :root[data-theme^="phosphor"] .doc-card__icon {
-  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 42%, transparent));
+  filter: drop-shadow(
+    0 0 5px color-mix(in srgb, var(--accent) 42%, transparent)
+  );
 }
 
 .doc-card__title {

@@ -51,13 +51,13 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     route: { name: "gallery" },
-    label: "Галерея",
+    label: "Шаблоны тестов",
     icon: IconGallery,
     hotkey: "g g",
   },
   {
     route: { name: "catalog" },
-    label: "Каталог",
+    label: "Тесты проекта",
     icon: IconCatalog,
     hotkey: "g c",
   },
@@ -120,7 +120,11 @@ const NAV_GROUPS: { id: string; label: string; routeNames: Route["name"][] }[] =
       label: "Аналитика",
       routeNames: ["analytics", "trends"],
     },
-    { id: "automation", label: "Автоматизация", routeNames: ["schedules", "llm"] },
+    {
+      id: "automation",
+      label: "Автоматизация",
+      routeNames: ["schedules", "llm"],
+    },
     {
       id: "access",
       label: "Доступ",

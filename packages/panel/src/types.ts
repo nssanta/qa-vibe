@@ -253,6 +253,8 @@ export interface ScenarioMeta {
   hitl?: HitlSpec | null;
   llmChecks?: LlmCheck[];
   tags?: string[];
+  /** Pack, который поставил встроенный сценарий; у своих тестов отсутствует. */
+  packId?: string;
   sourceFile?: string;
   /** Шаги кастомного сценария (только для kind:"custom") — для предзаполнения редактора. */
   steps?: DraftStep[];

@@ -660,8 +660,13 @@ export function CatalogSection({
         data-augmented-ui="tl-clip br-clip border"
       >
         <div className="panel-block__header">
-          <h2>Каталог сценариев</h2>
+          <h2>Тесты проекта</h2>
           <div className="panel-block__header-actions">
+            {activeProjectFetch.data?.project.name !== undefined && (
+              <span className="hint">
+                проект «{activeProjectFetch.data.project.name}»
+              </span>
+            )}
             <span className="hint">
               {data !== null ? `${filtered.length} из ${scenarios.length}` : ""}
               {quarantinedCount > 0 ? ` · ${quarantinedCount} в карантине` : ""}
@@ -681,6 +686,15 @@ export function CatalogSection({
             </button>
           </div>
         </div>
+
+        <p className="catalog__intro hint">
+          Здесь лежат запускаемые проверки текущего проекта. Бейдж «свой» —
+          тест, созданный или скопированный QA и доступный для правки. Бейдж
+          <span className="catalog__intro-pack"> pack: …</span> — тест
+          подключённого product-pack, его можно запустить или скопировать как
+          свой. Новый проект начинает с пустого списка: возьми шаблон или создай
+          тест.
+        </p>
 
         <div className="filters">
           <label>
@@ -722,14 +736,33 @@ export function CatalogSection({
             <div className="empty-state">
               <div className="empty-state__title">
                 {scenarios.length === 0
-                  ? "▸ Каталог пуст"
+                  ? "▸ В этом проекте пока нет тестов"
                   : customOnly && customCount === 0
                     ? "▸ Своих тестов пока нет"
                     : "▸ Ничего не найдено"}
               </div>
               <div className="empty-state__hint">
                 {scenarios.length === 0 ? (
-                  "Control-plane не отдал ни одного сценария — проверь, что каталог собран (npm run catalog) и сервис его читает."
+                  <>
+                    Это нормально для нового проекта без подключённого test
+                    pack-а.{" "}
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => navigate({ name: "create" })}
+                    >
+                      Создать тест
+                    </button>
+                    {" или "}
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => navigate({ name: "gallery" })}
+                    >
+                      выбрать шаблон
+                    </button>
+                    .
+                  </>
                 ) : customOnly && customCount === 0 ? (
                   <>
                     Ты ещё не создал ни одного своего теста.{" "}

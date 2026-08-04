@@ -5,8 +5,16 @@ import {
   renameCatalogGroup,
   type CatalogGroup,
 } from "../api/catalogGroups";
-import { isKnownCatalogCategory, MY_FOLDERS_ACCENT_STYLE, suiteAccentStyle } from "../catalogAccent";
-import { setCatalogCreateFolderIntent, useCatalogDensity, type Route } from "../hooks";
+import {
+  isKnownCatalogCategory,
+  MY_FOLDERS_ACCENT_STYLE,
+  suiteAccentStyle,
+} from "../catalogAccent";
+import {
+  setCatalogCreateFolderIntent,
+  useCatalogDensity,
+  type Route,
+} from "../hooks";
 import type { ScenarioMeta } from "../types";
 import { ApiErrorBanner, Banner } from "./Banner";
 import { CatalogScenarioRow } from "./CatalogScenarioRow";
@@ -78,7 +86,10 @@ function readStoredOpenFolders(): Set<string> | null {
 
 function writeStoredOpenFolders(ids: Set<string>): void {
   try {
-    window.localStorage.setItem(FOLDER_OPEN_KEY, JSON.stringify(Array.from(ids)));
+    window.localStorage.setItem(
+      FOLDER_OPEN_KEY,
+      JSON.stringify(Array.from(ids)),
+    );
   } catch {
     /* localStorage может быть недоступен — просто не переживёт перезагрузку страницы */
   }
@@ -143,7 +154,10 @@ export function CatalogFolderBoard({
   onMoveToGroup: (scenario: ScenarioMeta, groupId: string | null) => void;
   navigate: (route: Route) => void;
 }): JSX.Element | null {
-  const customScenarios = useMemo(() => scenarios.filter((s) => s.kind === "custom"), [scenarios]);
+  const customScenarios = useMemo(
+    () => scenarios.filter((s) => s.kind === "custom"),
+    [scenarios],
+  );
 
   // ── Плотность строк (комфортный/компактный) — persist в localStorage ────────
   const [density, setDensity] = useCatalogDensity();
@@ -170,7 +184,10 @@ export function CatalogFolderBoard({
     if (name === "") return;
     setGroupBusy(true);
     try {
-      await createCatalogGroup({ name, note: newNote.trim() !== "" ? newNote.trim() : undefined });
+      await createCatalogGroup({
+        name,
+        note: newNote.trim() !== "" ? newNote.trim() : undefined,
+      });
       setNewName("");
       setNewNote("");
       setCreating(false);
@@ -188,7 +205,10 @@ export function CatalogFolderBoard({
     if (name === "" || group._id === undefined) return;
     setGroupBusy(true);
     try {
-      await renameCatalogGroup(group._id, { name, note: renameNote.trim() !== "" ? renameNote.trim() : undefined });
+      await renameCatalogGroup(group._id, {
+        name,
+        note: renameNote.trim() !== "" ? renameNote.trim() : undefined,
+      });
       setRenamingId(null);
       refreshGroups();
       pushSuccessToast(`Папка переименована в «${name}»`);
@@ -201,7 +221,9 @@ export function CatalogFolderBoard({
 
   const removeGroup = async (group: CatalogGroup): Promise<void> => {
     if (group._id === undefined) return;
-    const inside = customScenarios.filter((s) => folderIdOf(s, groups) === group._id).length;
+    const inside = customScenarios.filter(
+      (s) => folderIdOf(s, groups) === group._id,
+    ).length;
     const ok = await confirmDialog({
       title: `Удалить папку «${group.name}»?`,
       message:
@@ -242,23 +264,30 @@ export function CatalogFolderBoard({
   const containers = useMemo(
     () => [
       { id: NONE_ID, group: undefined as CatalogGroup | undefined },
-      ...groups.filter((g) => g._id !== undefined).map((g) => ({ id: g._id as string, group: g })),
+      ...groups
+        .filter((g) => g._id !== undefined)
+        .map((g) => ({ id: g._id as string, group: g })),
     ],
     [groups],
   );
 
   // ── Сворачивание секций — persist в localStorage (см. блок над компонентом) ─
-  const [openOverride, setOpenOverride] = useState<Set<string> | null>(() => readStoredOpenFolders());
+  const [openOverride, setOpenOverride] = useState<Set<string> | null>(() =>
+    readStoredOpenFolders(),
+  );
 
-  const defaultOpen = (id: string): boolean => id === NONE_ID || containers.length < FEW_FOLDERS_THRESHOLD;
+  const defaultOpen = (id: string): boolean =>
+    id === NONE_ID || containers.length < FEW_FOLDERS_THRESHOLD;
 
-  const isOpen = (id: string): boolean => (openOverride !== null ? openOverride.has(id) : defaultOpen(id));
+  const isOpen = (id: string): boolean =>
+    openOverride !== null ? openOverride.has(id) : defaultOpen(id);
 
   const toggleOpen = (id: string): void => {
     setOpenOverride((prev) => {
       // Первый тоггл — материализуем ПОЛНЫЙ дефолтный набор (не теряем визуальное
       // состояние остальных секций), дальше уже храним точный набор открытых.
-      const base = prev ?? new Set(containers.map((c) => c.id).filter(defaultOpen));
+      const base =
+        prev ?? new Set(containers.map((c) => c.id).filter(defaultOpen));
       const next = new Set(base);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -290,13 +319,15 @@ export function CatalogFolderBoard({
     e.dataTransfer.dropEffect = "move";
   };
 
-  const handleHeaderDragEnter = (containerId: string) => (e: React.DragEvent<HTMLElement>): void => {
-    if (draggingId === null) return;
-    e.preventDefault();
-    const n = (dragCounters.current.get(containerId) ?? 0) + 1;
-    dragCounters.current.set(containerId, n);
-    setDragOverId(containerId);
-  };
+  const handleHeaderDragEnter =
+    (containerId: string) =>
+    (e: React.DragEvent<HTMLElement>): void => {
+      if (draggingId === null) return;
+      e.preventDefault();
+      const n = (dragCounters.current.get(containerId) ?? 0) + 1;
+      dragCounters.current.set(containerId, n);
+      setDragOverId(containerId);
+    };
 
   const handleHeaderDragLeave = (containerId: string) => (): void => {
     const n = Math.max(0, (dragCounters.current.get(containerId) ?? 0) - 1);
@@ -304,19 +335,21 @@ export function CatalogFolderBoard({
     if (n === 0) setDragOverId((cur) => (cur === containerId ? null : cur));
   };
 
-  const handleHeaderDrop = (containerId: string) => (e: React.DragEvent<HTMLElement>): void => {
-    e.preventDefault();
-    dragCounters.current.set(containerId, 0);
-    setDragOverId(null);
-    const scenarioId = e.dataTransfer.getData("text/plain");
-    setDraggingId(null);
-    if (scenarioId === "") return;
-    const scenario = customScenarios.find((s) => s.id === scenarioId);
-    if (scenario === undefined) return;
-    const currentContainer = folderIdOf(scenario, groups);
-    if (currentContainer === containerId) return;
-    onMoveToGroup(scenario, containerId === NONE_ID ? null : containerId);
-  };
+  const handleHeaderDrop =
+    (containerId: string) =>
+    (e: React.DragEvent<HTMLElement>): void => {
+      e.preventDefault();
+      dragCounters.current.set(containerId, 0);
+      setDragOverId(null);
+      const scenarioId = e.dataTransfer.getData("text/plain");
+      setDraggingId(null);
+      if (scenarioId === "") return;
+      const scenario = customScenarios.find((s) => s.id === scenarioId);
+      if (scenario === undefined) return;
+      const currentContainer = folderIdOf(scenario, groups);
+      if (currentContainer === containerId) return;
+      onMoveToGroup(scenario, containerId === NONE_ID ? null : containerId);
+    };
 
   return (
     <section
@@ -325,14 +358,21 @@ export function CatalogFolderBoard({
       style={MY_FOLDERS_ACCENT_STYLE}
     >
       <div className="panel-block__header">
-        <h2>Мои папки</h2>
+        <h2>Папки моих тестов</h2>
         <div className="panel-block__header-actions">
-          <span className="hint">{customScenarios.length} свои тестов</span>
+          <span className="hint">{customScenarios.length} своих тестов</span>
           {!groupsNotReady && (
-            <div className="catalog-density-toggle" role="group" aria-label="Плотность списка">
+            <div
+              className="catalog-density-toggle"
+              role="group"
+              aria-label="Плотность списка"
+            >
               <button
                 type="button"
-                className={"catalog-density-toggle__btn" + (density === "comfortable" ? " is-active" : "")}
+                className={
+                  "catalog-density-toggle__btn" +
+                  (density === "comfortable" ? " is-active" : "")
+                }
                 onClick={() => setDensity("comfortable")}
                 title="Комфортный — строки повыше, удобнее целиться мышью"
               >
@@ -340,7 +380,10 @@ export function CatalogFolderBoard({
               </button>
               <button
                 type="button"
-                className={"catalog-density-toggle__btn" + (density === "compact" ? " is-active" : "")}
+                className={
+                  "catalog-density-toggle__btn" +
+                  (density === "compact" ? " is-active" : "")
+                }
                 onClick={() => setDensity("compact")}
                 title="Компактный — строки поуже, больше тестов на экране"
               >
@@ -361,15 +404,22 @@ export function CatalogFolderBoard({
         </div>
       </div>
 
+      <p className="catalog-folders__intro hint">
+        Только свои редактируемые тесты этого проекта. Шаблоны и тесты
+        подключённого pack-а сначала скопируй как свои.
+      </p>
+
       {groupsNotReady && (
         <Banner kind="info">
-          Папки каталога скоро появятся — модуль ещё не подключён на бэкенде. Остальной каталог (аккордеоны,
-          запуск, оверрайды) работает как обычно.
+          Папки каталога скоро появятся — модуль ещё не подключён на бэкенде.
+          Остальной каталог (аккордеоны, запуск, оверрайды) работает как обычно.
         </Banner>
       )}
-      {!groupsNotReady && groupsOtherError !== null && groupsOtherError !== undefined && (
-        <ApiErrorBanner error={groupsOtherError} />
-      )}
+      {!groupsNotReady &&
+        groupsOtherError !== null &&
+        groupsOtherError !== undefined && (
+          <ApiErrorBanner error={groupsOtherError} />
+        )}
 
       {!groupsNotReady && creating && (
         <div className="catalog-folder-create">
@@ -386,25 +436,38 @@ export function CatalogFolderBoard({
             value={newNote}
             onChange={(e) => setNewNote(e.target.value)}
           />
-          <button type="button" disabled={groupBusy || newName.trim() === ""} onClick={() => void submitCreate()}>
+          <button
+            type="button"
+            disabled={groupBusy || newName.trim() === ""}
+            onClick={() => void submitCreate()}
+          >
             {groupBusy ? "Создаю…" : "Создать"}
           </button>
         </div>
       )}
 
-      {!groupsNotReady && groupsLoading && groups.length === 0 && <p className="hint">Загружаю папки…</p>}
-
-      {!groupsNotReady && !groupsLoading && groups.length === 0 && customScenarios.length === 0 && (
-        <div className="empty-state">
-          <div className="empty-state__title">▸ Пока нечего раскладывать</div>
-          <div className="empty-state__hint">
-            Создай свой первый тест — потом заведёшь под него папки и будешь перетаскивать между ними.{" "}
-            <button className="link-button" onClick={() => navigate({ name: "create" })}>
-              ➕ Создать тест
-            </button>
-          </div>
-        </div>
+      {!groupsNotReady && groupsLoading && groups.length === 0 && (
+        <p className="hint">Загружаю папки…</p>
       )}
+
+      {!groupsNotReady &&
+        !groupsLoading &&
+        groups.length === 0 &&
+        customScenarios.length === 0 && (
+          <div className="empty-state">
+            <div className="empty-state__title">▸ Пока нечего раскладывать</div>
+            <div className="empty-state__hint">
+              Создай свой первый тест этого проекта — потом заведёшь под него
+              папки и будешь перетаскивать между ними.{" "}
+              <button
+                className="link-button"
+                onClick={() => navigate({ name: "create" })}
+              >
+                ➕ Создать тест
+              </button>
+            </div>
+          </div>
+        )}
 
       {!groupsNotReady && (groups.length > 0 || customScenarios.length > 0) && (
         <div className="catalog-folder-list">
@@ -424,7 +487,9 @@ export function CatalogFolderBoard({
                   "catalog-folder-section" +
                   (isNone ? " catalog-folder-section--none" : "") +
                   (open ? " catalog-folder-section--open" : "") +
-                  (dragOverId === id ? " catalog-folder-section--drop-over" : "") +
+                  (dragOverId === id
+                    ? " catalog-folder-section--drop-over"
+                    : "") +
                   (knownCat ? " catalog-folder-section--accent" : "")
                 }
                 key={id}
@@ -458,7 +523,11 @@ export function CatalogFolderBoard({
                       >
                         {groupBusy ? "Сохраняю…" : "Сохранить"}
                       </button>
-                      <button type="button" className="link-button" onClick={() => setRenamingId(null)}>
+                      <button
+                        type="button"
+                        className="link-button"
+                        onClick={() => setRenamingId(null)}
+                      >
                         отмена
                       </button>
                     </div>
@@ -473,20 +542,30 @@ export function CatalogFolderBoard({
                         title={open ? "Свернуть папку" : "Развернуть папку"}
                       >
                         <IconChevron open={open} />
-                        {knownCat && <span className="cat-accent-dot" aria-hidden="true" />}
+                        {knownCat && (
+                          <span className="cat-accent-dot" aria-hidden="true" />
+                        )}
                         <strong>{isNone ? "Без папки" : group.name}</strong>
                         <span className="hint">{list.length}</span>
                       </button>
-                      {!isNone && group.note !== undefined && group.note !== "" && (
-                        <p className="hint catalog-folder-section__note">{group.note}</p>
-                      )}
+                      {!isNone &&
+                        group.note !== undefined &&
+                        group.note !== "" && (
+                          <p className="hint catalog-folder-section__note">
+                            {group.note}
+                          </p>
+                        )}
                       <div className="catalog-folder-section__actions">
                         <button
                           type="button"
                           className="link-button"
                           title="Создать новый тест сразу в этой папке"
                           onClick={() => {
-                            if (!isNone && group._id !== undefined) setCatalogCreateFolderIntent(group._id, group.name);
+                            if (!isNone && group._id !== undefined)
+                              setCatalogCreateFolderIntent(
+                                group._id,
+                                group.name,
+                              );
                             navigate({ name: "create" });
                           }}
                         >
@@ -494,7 +573,10 @@ export function CatalogFolderBoard({
                         </button>
                         {!isNone && (
                           <>
-                            <button className="link-button" onClick={() => startRename(group)}>
+                            <button
+                              className="link-button"
+                              onClick={() => startRename(group)}
+                            >
                               ✎ переименовать
                             </button>
                             <button
@@ -511,7 +593,10 @@ export function CatalogFolderBoard({
                   )}
                 </div>
 
-                <div className="catalog-folder-section__body-wrap" id={`catalog-folder-body-${id}`}>
+                <div
+                  className="catalog-folder-section__body-wrap"
+                  id={`catalog-folder-body-${id}`}
+                >
                   <div className="catalog-folder-section__body-inner">
                     {list.length === 0 ? (
                       <div className="catalog-folder-section__empty">
@@ -520,7 +605,14 @@ export function CatalogFolderBoard({
                           : "Перетащи сюда тест за ⠿ или выбери эту папку в меню «переместить» на строке теста."}
                       </div>
                     ) : (
-                      <div className={"catalog-row-list" + (density === "compact" ? " catalog-row-list--compact" : "")}>
+                      <div
+                        className={
+                          "catalog-row-list" +
+                          (density === "compact"
+                            ? " catalog-row-list--compact"
+                            : "")
+                        }
+                      >
                         {list.map((s) => (
                           <CatalogScenarioRow
                             key={s.id}
@@ -538,11 +630,15 @@ export function CatalogFolderBoard({
                             onCopy={() => onCopy(s)}
                             copyProjectOptions={copyProjectOptions}
                             copyingToProject={copyingProjectIds.has(s.id)}
-                            onCopyToProject={(toProjectId) => onCopyToProject(s, toProjectId)}
+                            onCopyToProject={(toProjectId) =>
+                              onCopyToProject(s, toProjectId)
+                            }
                             moving={movingIds.has(s.id)}
                             groupOptions={groupOptions}
                             currentGroupValue={id === NONE_ID ? "" : id}
-                            onMoveToGroup={(groupId) => onMoveToGroup(s, groupId)}
+                            onMoveToGroup={(groupId) =>
+                              onMoveToGroup(s, groupId)
+                            }
                             dragging={draggingId === s.id}
                             onDragStart={handleRowDragStart(s)}
                             onDragEnd={handleRowDragEnd}
