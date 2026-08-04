@@ -111,6 +111,7 @@ async function main(): Promise<void> {
     testAssetsDir: config.testAssetsDir,
     retentionRuns: config.retentionRuns,
     catalogPath,
+    testPackRoot: resolve(config.e2eDir, "../.."),
     controlPort: config.port,
     internalSecret: config.internalSecret,
     hub: liveHub,

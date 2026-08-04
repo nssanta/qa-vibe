@@ -52,6 +52,12 @@ import {
   assetIdsFromSteps,
   testAssetExists,
 } from "../testAssets/library.js";
+import { readVerifiedTestPackInventory } from "../testPacks/inventory.js";
+import {
+  packSelectionStages,
+  parseImmutablePackRunSelection,
+  type ImmutablePackRunSelection,
+} from "./packSelection.js";
 
 /** Активный (исполняемый прямо сейчас) прогон в пуле раннера. */
 interface ActiveRun {
@@ -194,6 +200,8 @@ export class Runner {
       retentionRuns: number;
       /** Путь к catalog.json (для резолва именованных суит). */
       catalogPath?: string;
+      /** Repository root where trusted immutable pack inventories live. */
+      testPackRoot?: string;
       /** Порт control-plane (прокидывается тестам как QA_CONTROL_URL). */
       controlPort?: number;
       /** Внутренний секрет (прокидывается тестам как QA_INTERNAL_SECRET). */
@@ -282,6 +290,26 @@ export class Runner {
     };
   }
 
+  /** Rechecks the queued immutable selection against its checked-in inventory. */
+  private async resolveImmutablePackSelection(
+    selected: ImmutablePackRunSelection,
+  ): Promise<RunStage[]> {
+    if (selected.packId !== "maracuya") {
+      throw new Error(
+        `Точный запуск пока поддержан только для исполняемого pack maracuya, получен ${selected.packId}`,
+      );
+    }
+    const { inventory } = await readVerifiedTestPackInventory({
+      root: this.opts.testPackRoot ?? resolve(this.opts.e2eDir, "../.."),
+      id: selected.packId,
+      version: selected.packVersion,
+    });
+    return packSelectionStages(selected.selection, inventory).map((stage) => ({
+      ...stage,
+      runtime: "maracuya" as const,
+    }));
+  }
+
   /**
    * Resolves an explicitly anonymous browser state. A guest run must never
    * inherit `.auth/user.json`: doing so makes the identity shown in the panel
@@ -352,6 +380,8 @@ export class Runner {
     executionContext?: ExecutionContext;
     targetId?: string;
     safetyMode?: "safe" | "confirmed";
+    /** Exact immutable pack item, never a legacy suite name or grep. */
+    packSelection?: ImmutablePackRunSelection;
   }): Promise<RunDoc> {
     const scenarios = input.scenarios?.filter((s) => s.trim() !== "");
     const catalog = (await this.readCatalog()) as {
@@ -500,6 +530,25 @@ export class Runner {
       );
       if (!runtime.ok) throw new Error(runtime.detail);
     }
+    if (input.packSelection) {
+      if (scenarios?.length || input.suite) {
+        throw new Error(
+          "точный запуск pack нельзя смешивать с suite или scenarios",
+        );
+      }
+      if (
+        !executionContext?.packRefs.some(
+          (ref) =>
+            ref.id === input.packSelection!.packId &&
+            ref.version === input.packSelection!.packVersion,
+        )
+      ) {
+        throw new Error("выбранный immutable pack не включён в проект прогона");
+      }
+      // Validate before the item enters the queue and later once more before
+      // execution; the latter protects queued work after a bad DB write.
+      await this.resolveImmutablePackSelection(input.packSelection);
+    }
 
     // Именованный профиль браузера (задача #31) — профиль как БАЗА, явный
     // browserState этого вызова побеждает поле-в-поле (см. mergeBrowserState).
@@ -551,7 +600,7 @@ export class Runner {
       };
     });
 
-    const doc: RunDoc = {
+    const doc: RunDoc & { packSelection?: ImmutablePackRunSelection } = {
       seq: await this.store.nextRunSeq(),
       suite: input.suite ?? "",
       env: input.env,
@@ -569,6 +618,7 @@ export class Runner {
       ...(effectiveBrowserState ? { browserState: effectiveBrowserState } : {}),
       ...(input.browserProfile ? { browserProfile: input.browserProfile } : {}),
       ...(input.timeouts ? { timeouts: input.timeouts } : {}),
+      ...(input.packSelection ? { packSelection: input.packSelection } : {}),
       ...(executionContext ? { executionContext } : {}),
       snapshot: {
         capturedAt: new Date(),
@@ -585,6 +635,7 @@ export class Runner {
       suite: doc.suite,
       env: doc.env,
       scenarios: doc.scenarios?.length ?? 0,
+      packSelection: doc.packSelection?.selection.kind ?? null,
       live: doc.live === true,
     });
     return doc;
@@ -1104,7 +1155,34 @@ export class Runner {
       const catalog = await this.readCatalog();
       let stages: RunStage[];
       let unknownIds: string[] = [];
-      if (claimed.scenarios && claimed.scenarios.length > 0) {
+      const packSelection = parseImmutablePackRunSelection(
+        (claimed as RunDoc & { packSelection?: unknown }).packSelection,
+      );
+      if (
+        (claimed as RunDoc & { packSelection?: unknown }).packSelection !==
+          undefined &&
+        !packSelection
+      ) {
+        throw new Error("в очереди повреждён immutable выбор test pack");
+      }
+      if (packSelection) {
+        if (claimed.scenarios?.length || claimed.suite) {
+          throw new Error(
+            "immutable выбор test pack нельзя смешивать с suite или scenarios",
+          );
+        }
+        const ref = claimed.executionContext?.packRefs.find(
+          (candidate) =>
+            candidate.id === packSelection.packId &&
+            candidate.version === packSelection.packVersion,
+        );
+        if (!ref) {
+          throw new Error(
+            "immutable pack выбора больше не принадлежит проекту прогона",
+          );
+        }
+        stages = await this.resolveImmutablePackSelection(packSelection);
+      } else if (claimed.scenarios && claimed.scenarios.length > 0) {
         const resolved = scenarioStages(claimed.scenarios, catalog);
         stages = resolved.stages;
         unknownIds = resolved.unknownIds;
@@ -1639,14 +1717,10 @@ export function maracuyaSuiteStages(
     ];
   }
   // `daily` / `smoke` / `regression` are legacy catalog groups, not suites of
-  // the immutable v20 source. Executing their old source-file list in a newer
-  // pack can point at deleted or tests-local files. An explicit source path is
-  // still allowed for advanced QA use; named pack runs must be exact projects.
-  if (suite.startsWith("tests/")) {
-    return [{ args: [suite], workers: 1, runtime: "maracuya" }];
-  }
+  // immutable v20. File/test selection must go through the immutable inventory
+  // API so no raw source path or grep can accidentally select a different test.
   throw new Error(
-    `Набор «${suite}» не определён в подключённом Maracuya pack. Выбери «all» или один из Playwright-проектов.`,
+    `Набор «${suite}» не определён в подключённом Maracuya pack. Выбери «all», Playwright-проект или точный элемент immutable inventory.`,
   );
 }
 

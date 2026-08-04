@@ -1,0 +1,283 @@
+/**
+ * Immutable pack execution: project-scoped inventory and exact runner selection.
+ *
+ * These tests use the checked-in v20 inventory; no external target or
+ * Playwright process is touched.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import { ObjectId } from "mongodb";
+import { apiRouter } from "../http/api.js";
+import { Runner as RunnerClass } from "../runner/runner.js";
+import type { Store } from "../store/mongo.js";
+import type { Runner } from "../runner/runner.js";
+import type { HitlBroker } from "../hitl/broker.js";
+import type { Vault } from "../vault/vault.js";
+import { LiveHub } from "../live/hub.js";
+import { readVerifiedTestPackInventory } from "../testPacks/inventory.js";
+import { packSelectionStages } from "../runner/packSelection.js";
+import { FakeCollection } from "./fakeMongo.js";
+
+const REPO_ROOT = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../..",
+);
+const MARACUYA_V20 = "2026-08-03-full-v20";
+
+async function v20Inventory() {
+  return readVerifiedTestPackInventory({
+    root: REPO_ROOT,
+    id: "maracuya",
+    version: MARACUYA_V20,
+  });
+}
+
+test("packSelectionStages: all/project/file/test are resolved from inventory without grep", async () => {
+  const { inventory } = await v20Inventory();
+  assert.equal(inventory.totals.tests, 203);
+  assert.equal(inventory.totals.files, 82);
+  assert.equal(inventory.totals.projects, 9);
+
+  const all = packSelectionStages({ kind: "all" }, inventory);
+  assert.equal(all.length, 2);
+  const projects = all.flatMap((stage) =>
+    stage.args
+      .filter((arg) => arg.startsWith("--project="))
+      .map((arg) => arg.slice("--project=".length)),
+  );
+  assert.deepEqual(
+    projects.sort(),
+    inventory.projects.map((item) => item.id).sort(),
+  );
+  assert.ok(all.every((stage) => !stage.args.includes("--grep")));
+
+  const one = inventory.tests.find((item) => item.project === "web-guest")!;
+  const testStage = packSelectionStages(
+    { kind: "test", testId: one.id },
+    inventory,
+  );
+  assert.deepEqual(testStage, [
+    {
+      args: [
+        `${one.file}:${one.line}:${one.column}`,
+        `--project=${one.project}`,
+      ],
+      workers: 4,
+    },
+  ]);
+
+  const fileStage = packSelectionStages(
+    { kind: "file", file: one.file },
+    inventory,
+  );
+  assert.ok(fileStage.length >= 1);
+  assert.ok(fileStage.every((stage) => stage.args[0] === one.file));
+  assert.throws(
+    () => packSelectionStages({ kind: "project", project: "daily" }, inventory),
+    /отсутствует в immutable inventory/,
+  );
+});
+
+function makeStore(): Store {
+  const projects = new FakeCollection();
+  const settings = new FakeCollection();
+  const projectId = new ObjectId();
+  projects.docs.push({
+    _id: projectId,
+    name: "Current Maracuya",
+    isDefault: true,
+    createdAt: new Date(),
+    targets: [],
+    packRefs: [
+      { id: "generic-web", version: "1" },
+      { id: "maracuya", version: MARACUYA_V20 },
+    ],
+  });
+  settings.docs.push({ _id: "active", projectId: projectId.toHexString() });
+  return {
+    projects,
+    settings,
+    overrides: new FakeCollection(),
+  } as unknown as Store;
+}
+
+async function startApi(): Promise<{
+  url: string;
+  calls: Array<Record<string, unknown>>;
+  close: () => Promise<void>;
+}> {
+  const calls: Array<Record<string, unknown>> = [];
+  const runner = {
+    async enqueue(input: Record<string, unknown>) {
+      calls.push(input);
+      return { seq: 41, status: "queued" };
+    },
+  } as unknown as Runner;
+  const app = express();
+  app.use(
+    "/api/v1/qa",
+    apiRouter({
+      store: makeStore(),
+      runner,
+      catalogPath: "/nonexistent/catalog.json",
+      testPackRoot: REPO_ROOT,
+      hitl: {} as unknown as HitlBroker,
+      vault: {} as unknown as Vault,
+      live: new LiveHub(),
+    }),
+  );
+  const server = app.listen(0);
+  await new Promise<void>((done) => server.once("listening", done));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    calls,
+    close: () => new Promise<void>((done) => server.close(() => done())),
+  };
+}
+
+test("active-project pack API exposes only enabled inventory and queues exact test", async () => {
+  const { inventory } = await v20Inventory();
+  const api = await startApi();
+  try {
+    const view = await fetch(
+      `${api.url}/api/v1/qa/projects/active/test-packs/maracuya/inventory?version=${MARACUYA_V20}`,
+    );
+    assert.equal(view.status, 200);
+    const viewBody = (await view.json()) as {
+      projectId: string;
+      ref: { id: string; version: string };
+      inventory: { totals: { tests: number } };
+    };
+    assert.ok(viewBody.projectId);
+    assert.deepEqual(viewBody.ref, { id: "maracuya", version: MARACUYA_V20 });
+    assert.equal(viewBody.inventory.totals.tests, 203);
+
+    const selected = inventory.tests.find(
+      (item) => item.project === "web-guest",
+    )!;
+    const queued = await fetch(
+      `${api.url}/api/v1/qa/projects/active/test-packs/maracuya/runs`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          version: MARACUYA_V20,
+          env: "dev",
+          selection: { kind: "test", testId: selected.id },
+        }),
+      },
+    );
+    assert.equal(queued.status, 201);
+    assert.deepEqual(api.calls[0]?.packSelection, {
+      packId: "maracuya",
+      packVersion: MARACUYA_V20,
+      selection: { kind: "test", testId: selected.id },
+    });
+    assert.equal(api.calls[0]?.suite, undefined);
+    assert.equal(api.calls[0]?.scenarios, undefined);
+
+    const legacy = await fetch(
+      `${api.url}/api/v1/qa/projects/active/test-packs/maracuya/runs`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          version: MARACUYA_V20,
+          env: "dev",
+          suite: "daily",
+          selection: { kind: "all" },
+        }),
+      },
+    );
+    assert.equal(legacy.status, 400);
+
+    const legacyRunsRoute = await fetch(`${api.url}/api/v1/qa/runs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ suite: "daily", env: "dev" }),
+    });
+    assert.equal(legacyRunsRoute.status, 422);
+
+    const disabled = await fetch(
+      `${api.url}/api/v1/qa/projects/active/test-packs/not-enabled/inventory`,
+    );
+    assert.equal(disabled.status, 404);
+  } finally {
+    await api.close();
+  }
+});
+
+test("Runner.enqueue stores only a verified immutable selection, not a legacy suite", async () => {
+  const { inventory } = await v20Inventory();
+  const runs = new FakeCollection();
+  const runner = new RunnerClass(
+    {
+      runs,
+      nextRunSeq: async () => 77,
+    } as unknown as Store,
+    {
+      e2eDir: resolve(REPO_ROOT, "packages/e2e"),
+      artifactsDir: "/tmp/qa-pack-selection-test",
+      retentionRuns: 1,
+      testPackRoot: REPO_ROOT,
+    },
+  );
+  const selected = inventory.tests.find(
+    (item) => item.project === "web-guest",
+  )!;
+  const executionContext = {
+    projectId: "project-a",
+    targetId: "target-dev",
+    target: {
+      id: "target-dev",
+      name: "Development",
+      env: "dev",
+      webUrl: "https://example.test",
+      riskClass: "safe" as const,
+    },
+    packRefs: [
+      { id: "generic-web", version: "1" },
+      { id: "maracuya", version: MARACUYA_V20 },
+    ],
+    safetyMode: "safe" as const,
+  };
+  const run = await runner.enqueue({
+    env: "dev",
+    trigger: { type: "api" },
+    executionContext,
+    packSelection: {
+      packId: "maracuya",
+      packVersion: MARACUYA_V20,
+      selection: { kind: "test", testId: selected.id },
+    },
+  });
+  assert.equal(run.suite, "");
+  assert.deepEqual(
+    (run as typeof run & { packSelection?: unknown }).packSelection,
+    {
+      packId: "maracuya",
+      packVersion: MARACUYA_V20,
+      selection: { kind: "test", testId: selected.id },
+    },
+  );
+  await assert.rejects(
+    runner.enqueue({
+      env: "dev",
+      suite: "daily",
+      trigger: { type: "api" },
+      executionContext,
+      packSelection: {
+        packId: "maracuya",
+        packVersion: MARACUYA_V20,
+        selection: { kind: "all" },
+      },
+    }),
+    /нельзя смешивать с suite/,
+  );
+});

@@ -45,11 +45,17 @@ import { parseLiveFrame, parseLiveInput } from "../live/hub.js";
 import { log } from "../log.js";
 import {
   CustomScenarioInputSchema,
+  MARACUYA_PACK,
   StepsSchema,
   TestPackInventorySchema,
   listTestPacks,
   resolveTestPack,
 } from "@qa/catalog";
+import { readVerifiedTestPackInventory } from "../testPacks/inventory.js";
+import {
+  packSelectionStages,
+  parsePackSelection,
+} from "../runner/packSelection.js";
 import type { LlmClient } from "../llm/client.js";
 import { LlmError } from "../llm/client.js";
 import { DraftError, draftScenario, editScenario } from "../llm/draft.js";
@@ -229,6 +235,31 @@ export function apiRouter(deps: {
   fetchImpl?: typeof fetch;
 }): Router {
   const r = Router();
+  /**
+   * Resolves only a pack explicitly enabled by the active project.  The old
+   * unscoped inventory route remains read-only compatibility for existing
+   * run details; new execution routes must go through this gate.
+   */
+  const activePackInventory = async (id: string, version?: string) => {
+    if (!deps.testPackRoot) {
+      throw new Error("test pack inventory root не настроен");
+    }
+    const project = await getActiveProjectDoc(deps.store);
+    const ref = (project.packRefs ?? []).find(
+      (candidate) =>
+        candidate.id === id &&
+        (version === undefined || candidate.version === version),
+    );
+    if (!ref) {
+      throw new Error("этот test pack не подключён к активному проекту");
+    }
+    const loaded = await readVerifiedTestPackInventory({
+      root: deps.testPackRoot,
+      id: ref.id,
+      version: ref.version,
+    });
+    return { project, ref, ...loaded };
+  };
   const scopedRun = async (seq: number): Promise<RunDoc | null> => {
     const scope = await activeProjectListFilter(deps.store);
     return deps.store.runs.findOne({ seq, ...scope });
@@ -444,6 +475,135 @@ export function apiRouter(deps: {
       res.json(inventory);
     } catch (error) {
       res.status(404).json({ error: String(error) });
+    }
+  });
+
+  /**
+   * Active-project view of one enabled immutable pack.  New clients use this
+   * endpoint instead of treating any installed historical pack as runnable.
+   */
+  r.get("/projects/active/test-packs/:id/inventory", async (req, res) => {
+    try {
+      const { project, ref, pack, inventory } = await activePackInventory(
+        req.params.id,
+        typeof req.query.version === "string" ? req.query.version : undefined,
+      );
+      res.json({
+        projectId: String(project._id),
+        ref: { id: ref.id, version: ref.version },
+        pack: { id: pack.id, version: pack.version, title: pack.title },
+        inventory,
+      });
+    } catch (error) {
+      res.status(404).json({ error: String(error) });
+    }
+  });
+
+  /**
+   * Queues a selection resolved exclusively from immutable inventory.
+   *
+   * Unlike POST /runs this route intentionally accepts neither `suite` nor
+   * arbitrary Playwright args.  Exact item resolution is validated here and
+   * revalidated by Runner immediately before execution.
+   */
+  r.post("/projects/active/test-packs/:id/runs", async (req, res) => {
+    const body = req.body as {
+      version?: unknown;
+      selection?: unknown;
+      env?: unknown;
+      platforms?: unknown;
+      actor?: unknown;
+      live?: unknown;
+      accountId?: unknown;
+      role?: unknown;
+      sessionName?: unknown;
+      browserState?: RunBrowserState;
+      browserProfile?: unknown;
+      safetyMode?: unknown;
+      targetId?: unknown;
+      suite?: unknown;
+      scenarios?: unknown;
+    };
+    if (typeof body.env !== "string" || body.env.trim() === "") {
+      res.status(400).json({ error: "env обязателен" });
+      return;
+    }
+    if (body.suite !== undefined || body.scenarios !== undefined) {
+      res.status(400).json({
+        error: "точный запуск pack не принимает suite или scenarios",
+      });
+      return;
+    }
+    const selection = parsePackSelection(body.selection);
+    if (!selection) {
+      res.status(400).json({
+        error:
+          "selection обязателен: all, project, file или test из immutable inventory",
+      });
+      return;
+    }
+    if (
+      body.role !== undefined &&
+      (typeof body.role !== "string" ||
+        !VAULT_ROLES.includes(body.role as VaultRole))
+    ) {
+      res.status(400).json({ error: "role должен быть user или admin" });
+      return;
+    }
+    try {
+      const { ref, inventory } = await activePackInventory(
+        req.params.id,
+        typeof body.version === "string" ? body.version : undefined,
+      );
+      // Return a client error before queueing if the exact id/file/project is
+      // absent. Runner repeats this verification for queued data.
+      packSelectionStages(selection, inventory);
+      const run = await deps.runner.enqueue({
+        env: body.env.trim(),
+        ...(typeof body.platforms === "string"
+          ? { platforms: body.platforms }
+          : {}),
+        ...(typeof body.live === "boolean" ? { live: body.live } : {}),
+        ...(typeof body.accountId === "string" && body.accountId.trim()
+          ? { accountId: body.accountId.trim() }
+          : {}),
+        ...(typeof body.role === "string" &&
+        VAULT_ROLES.includes(body.role as VaultRole)
+          ? { accountRole: body.role as VaultRole }
+          : {}),
+        ...(typeof body.sessionName === "string"
+          ? { sessionName: body.sessionName }
+          : {}),
+        ...(body.browserState ? { browserState: body.browserState } : {}),
+        ...(typeof body.browserProfile === "string" &&
+        body.browserProfile.trim()
+          ? { browserProfile: body.browserProfile.trim() }
+          : {}),
+        ...(typeof body.targetId === "string" && body.targetId.trim()
+          ? { targetId: body.targetId.trim() }
+          : {}),
+        ...(body.safetyMode === "confirmed"
+          ? { safetyMode: "confirmed" as const }
+          : {}),
+        packSelection: {
+          packId: ref.id,
+          packVersion: ref.version,
+          selection,
+        },
+        trigger: {
+          type: "api",
+          ...(typeof body.actor === "string" && body.actor.trim()
+            ? { actor: body.actor.trim() }
+            : {}),
+        },
+      });
+      res.status(201).json({
+        seq: run.seq,
+        status: run.status,
+        selection: { packId: ref.id, packVersion: ref.version, ...selection },
+      });
+    } catch (error) {
+      res.status(422).json({ error: String(error) });
     }
   });
 
@@ -797,6 +957,31 @@ export function apiRouter(deps: {
         .status(400)
         .json({ error: "нужен suite или непустой список scenarios" });
       return;
+    }
+    // v20's authoritative scope is its immutable Playwright inventory.  Do
+    // not let the legacy catalog's daily/smoke/regression names queue a run
+    // that would later resolve against a different source tree. Existing run
+    // history remains untouched; only new active-v20 actions are gated.
+    if (
+      scenarioList.length === 0 &&
+      typeof suite === "string" &&
+      (deps.store as { projects?: unknown }).projects !== undefined &&
+      (deps.store as { settings?: unknown }).settings !== undefined
+    ) {
+      const activeProject = await getActiveProjectDoc(deps.store);
+      const v20Ref = activeProject.packRefs?.find(
+        (ref) => ref.id === "maracuya" && ref.version === MARACUYA_PACK.version,
+      );
+      if (v20Ref) {
+        const allowed = new Set(["all", ...MARACUYA_PACK.playwrightProjects]);
+        if (!allowed.has(suite)) {
+          res.status(422).json({
+            error:
+              "Для Maracuya v20 нельзя запускать legacy suite/path. Выбери all, Playwright-проект или точный элемент immutable inventory.",
+          });
+          return;
+        }
+      }
     }
     if (scenarioList.length > 0) {
       let catalog: { scenarios?: Array<{ id: string; kind?: string }> } = {};
