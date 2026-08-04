@@ -57,11 +57,7 @@ import "../styles/catalog-extra.css";
 import "../styles/catalog-search.css";
 import "../styles/scenario-groups.css";
 
-/**
- * Единая библиотека текущего проекта. Свои редактируемые тесты и подключённые
- * immutable e2e packs намеренно разделены: legacy-каталог не маскируется под
- * актуальный acceptance inventory.
- */
+/** Единая рабочая библиотека текущего проекта. */
 export function CatalogSection({
   navigate,
 }: {
@@ -75,7 +71,6 @@ export function CatalogSection({
   );
   // Начальный поиск может прийти из деталки прогона («Открыть в Каталоге →»).
   const [search, setSearch] = useState(() => takeCatalogSearchIntent());
-  const [libraryTab, setLibraryTab] = useState<"own" | "packs">("own");
   const [openSuites, setOpenSuites] = useState<Set<string>>(new Set());
   const [patch, setPatch] = useState<OverridesPatch>({});
   const [archivingIds, setArchivingIds] = useState<Set<string>>(new Set());
@@ -655,7 +650,7 @@ export function CatalogSection({
         data-augmented-ui="tl-clip br-clip border"
       >
         <div className="panel-block__header">
-          <h2>Библиотека тестов</h2>
+          <h2>Тесты проекта</h2>
           <div className="panel-block__header-actions">
             {activeProjectFetch.data?.project.name !== undefined && (
               <span className="hint">
@@ -663,12 +658,8 @@ export function CatalogSection({
               </span>
             )}
             <span className="hint">
-              {libraryTab === "own" && data !== null
-                ? `${filtered.length} из ${customCount} своих`
-                : libraryTab === "packs"
-                  ? `${activePackRefs.length} подключённых pack`
-                  : ""}
-              {libraryTab === "own" && quarantinedCount > 0
+              {data !== null ? `${filtered.length} из ${customCount} созданных` : ""}
+              {quarantinedCount > 0
                 ? ` · ${quarantinedCount} в карантине`
                 : ""}
             </span>
@@ -689,34 +680,40 @@ export function CatalogSection({
         </div>
 
         <p className="catalog__intro hint">
-          Сначала выбери, с чем работаешь: свои редактируемые тесты QA или
-          подключённый неизменяемый e2e-набор. Это разные источники, поэтому
-          они не смешиваются в одном списке.
+          Здесь собраны все проверки текущего проекта: автотесты из исходного
+          репозитория и тесты, созданные QA в панели. Выбери нужную проверку и
+          запусти её рядом с названием.
         </p>
 
-        <div className="section-tabs" role="tablist" aria-label="Источник тестов">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={libraryTab === "own"}
-            className={libraryTab === "own" ? "section-tabs__tab section-tabs__tab--active" : "section-tabs__tab"}
-            onClick={() => setLibraryTab("own")}
-          >
-            Мои тесты ({customCount})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={libraryTab === "packs"}
-            className={libraryTab === "packs" ? "section-tabs__tab section-tabs__tab--active" : "section-tabs__tab"}
-            onClick={() => setLibraryTab("packs")}
-          >
-            Подключённые packs ({activePackRefs.length})
-          </button>
+        {activePackRefs.length > 0 && (
+          <div className="catalog__source-tests">
+            {activePackRefs.map((packRef) => (
+              <ConnectedTestPackExplorer
+                key={`${packRef.id}@${packRef.version}`}
+                packRef={packRef}
+                env={globalEnv}
+                target={targetForEnv(globalEnv) ?? null}
+                accountKey={account}
+                sessionName={sessionName}
+                navigate={navigate}
+              />
+            ))}
+          </div>
+        )}
+
+        <div className="catalog__created-tests-heading">
+          <div>
+            <h3>Созданные тесты</h3>
+            <p className="hint">
+              Эти проверки можно редактировать, раскладывать по папкам и
+              объединять в наборы.
+            </p>
+          </div>
+          <span className="catalog-filter-chip catalog-filter-chip--active">
+            {customCount} создано QA
+          </span>
         </div>
 
-        {libraryTab === "own" && (
-          <>
         <div className="filters">
           <label>
             Поиск
@@ -731,9 +728,6 @@ export function CatalogSection({
             Запускать под
             <AccountPicker ariaLabel="Аккаунт запуска (точечный и массовый)" />
           </label>
-          <span className="catalog-filter-chip catalog-filter-chip--active" title="В этой вкладке видны только тесты, которые QA может править">
-            Мои редактируемые тесты ({customCount})
-          </span>
           <button className="link-button" onClick={refresh}>
             обновить
           </button>
@@ -748,14 +742,13 @@ export function CatalogSection({
             <div className="empty-state">
               <div className="empty-state__title">
                 {customCount === 0
-                  ? "▸ Своих тестов пока нет"
+                  ? "▸ Созданных тестов пока нет"
                   : "▸ Ничего не найдено"}
               </div>
               <div className="empty-state__hint">
                 {customCount === 0 ? (
                   <>
-                    Это нормально для нового проекта без подключённого test
-                    pack-а.{" "}
+                    Создай первую проверку в панели или возьми готовый шаблон.{" "}
                     <button
                       type="button"
                       className="link-button"
@@ -828,37 +821,8 @@ export function CatalogSection({
             })}
           </div>
         )}
-          </>
-        )}
-
-        {libraryTab === "packs" &&
-          (activePackRefs.length === 0 ? (
-            <div className="empty-state">
-              <div className="empty-state__title">▸ Подключённых test pack пока нет</div>
-              <div className="empty-state__hint">
-                Новый проект начинает с пустого списка: добавь собственные тесты
-                или подключи versioned e2e-pack в настройках проекта.
-              </div>
-            </div>
-          ) : (
-            <div className="test-pack-explorer-list">
-              {activePackRefs.map((packRef) => (
-                <ConnectedTestPackExplorer
-                  key={`${packRef.id}@${packRef.version}`}
-                  packRef={packRef}
-                  env={globalEnv}
-                  target={targetForEnv(globalEnv) ?? null}
-                  accountKey={account}
-                  sessionName={sessionName}
-                  navigate={navigate}
-                />
-              ))}
-            </div>
-          ))}
       </section>
 
-      {libraryTab === "own" && (
-        <>
       <CatalogFolderBoard
         scenarios={ownScenarios}
         groups={groups}
@@ -986,8 +950,6 @@ export function CatalogSection({
           onRun={() => void runBulk()}
           onClear={() => setSelectedIds(new Set())}
         />
-      )}
-        </>
       )}
     </div>
   );
