@@ -35,6 +35,18 @@ for (const required of [
 ]) {
   await access(path.join(source, required));
 }
+for (const gap of manifest.knownProductGaps ?? []) {
+  await access(path.join(source, gap.sourcePath));
+}
+for (const fixture of manifest.heavyFixtures ?? []) {
+  await access(path.join(source, fixture.sourcePath));
+  if (!Number.isSafeInteger(fixture.bytes) || fixture.bytes <= 0) {
+    throw new Error(`heavy fixture has invalid byte count: ${fixture.sourcePath}`);
+  }
+  if (typeof fixture.tempFilePrefix !== "string" || fixture.tempFilePrefix === "") {
+    throw new Error(`heavy fixture has invalid temp prefix: ${fixture.sourcePath}`);
+  }
+}
 for (const forbidden of [
   ".env",
   ".env.example",
@@ -113,6 +125,21 @@ const inventory = await buildPlaywrightInventory({
   projects: manifest.acceptanceProjects,
   sourceChecksum: payload.checksum,
 });
+for (const [label, entries] of [
+  ["known product gap", manifest.knownProductGaps ?? []],
+  ["heavy fixture", manifest.heavyFixtures ?? []],
+]) {
+  for (const entry of entries) {
+    const matching = inventory.tests.filter(
+      (test) => test.file === entry.sourcePath && test.line === entry.line,
+    );
+    if (matching.length !== 1) {
+      throw new Error(
+        `${label} must resolve to exactly one immutable inventory test: ${entry.sourcePath}:${entry.line}`,
+      );
+    }
+  }
+}
 if (
   inventory.totals.tests !== manifest.expected.acceptanceTests ||
   inventory.totals.files !== manifest.expected.acceptanceFiles ||

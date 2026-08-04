@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import { execFileSync } from "node:child_process";
 import {
   buildPlaywrightInventory,
   assertSourcePayloadShape,
@@ -32,6 +33,23 @@ const source = path.resolve(
 const target = path.resolve(repoRoot, manifest.runtime.sourceDir);
 const inventoryPath = path.resolve(repoRoot, manifest.runtime.inventoryPath);
 const write = process.argv.includes("--write");
+
+if (manifest.source.commit) {
+  const commit = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).trim();
+  if (commit !== manifest.source.commit) {
+    throw new Error(
+      `upstream Git revision differs: expected ${manifest.source.commit}, got ${commit}`,
+    );
+  }
+  const status = execFileSync("git", ["-C", source, "status", "--porcelain"], {
+    encoding: "utf8",
+  });
+  if (status !== "") {
+    throw new Error("upstream E2E checkout must be clean before immutable import");
+  }
+}
 
 function assertInsideRepo(targetPath, label) {
   const rel = path.relative(repoRoot, targetPath);

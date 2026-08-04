@@ -1,7 +1,7 @@
 /**
  * Immutable pack execution: project-scoped inventory and exact runner selection.
  *
- * These tests use the checked-in v20 inventory; no external target or
+ * These tests use the checked-in v21 inventory; no external target or
  * Playwright process is touched.
  */
 
@@ -27,20 +27,20 @@ const REPO_ROOT = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../../..",
 );
-const MARACUYA_V20 = "2026-08-03-full-v20";
+const MARACUYA_V21 = "2026-08-04-full-v21";
 
-async function v20Inventory() {
+async function v21Inventory() {
   return readVerifiedTestPackInventory({
     root: REPO_ROOT,
     id: "maracuya",
-    version: MARACUYA_V20,
+    version: MARACUYA_V21,
   });
 }
 
 test("packSelectionStages: all/project/file/test are resolved from inventory without grep", async () => {
-  const { inventory } = await v20Inventory();
-  assert.equal(inventory.totals.tests, 203);
-  assert.equal(inventory.totals.files, 82);
+  const { inventory } = await v21Inventory();
+  assert.equal(inventory.totals.tests, 229);
+  assert.equal(inventory.totals.files, 92);
   assert.equal(inventory.totals.projects, 9);
 
   const all = packSelectionStages({ kind: "all" }, inventory);
@@ -95,7 +95,7 @@ function makeStore(): Store {
     targets: [],
     packRefs: [
       { id: "generic-web", version: "1" },
-      { id: "maracuya", version: MARACUYA_V20 },
+      { id: "maracuya", version: MARACUYA_V21 },
     ],
   });
   // Test double stores Mongo ids as ObjectId by default; the real singleton
@@ -147,11 +147,11 @@ async function startApi(): Promise<{
 }
 
 test("active-project pack API exposes only enabled inventory and queues exact test", async () => {
-  const { inventory } = await v20Inventory();
+  const { inventory } = await v21Inventory();
   const api = await startApi();
   try {
     const view = await fetch(
-      `${api.url}/api/v1/qa/projects/active/test-packs/maracuya/inventory?version=${MARACUYA_V20}`,
+      `${api.url}/api/v1/qa/projects/active/test-packs/maracuya/inventory?version=${MARACUYA_V21}`,
     );
     assert.equal(view.status, 200);
     const viewBody = (await view.json()) as {
@@ -160,8 +160,8 @@ test("active-project pack API exposes only enabled inventory and queues exact te
       inventory: { totals: { tests: number } };
     };
     assert.ok(viewBody.projectId);
-    assert.deepEqual(viewBody.ref, { id: "maracuya", version: MARACUYA_V20 });
-    assert.equal(viewBody.inventory.totals.tests, 203);
+    assert.deepEqual(viewBody.ref, { id: "maracuya", version: MARACUYA_V21 });
+    assert.equal(viewBody.inventory.totals.tests, 229);
 
     const selected = inventory.tests.find(
       (item) => item.project === "web-guest",
@@ -172,7 +172,7 @@ test("active-project pack API exposes only enabled inventory and queues exact te
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          version: MARACUYA_V20,
+          version: MARACUYA_V21,
           env: "dev",
           selection: { kind: "test", testId: selected.id },
         }),
@@ -181,7 +181,7 @@ test("active-project pack API exposes only enabled inventory and queues exact te
     assert.equal(queued.status, 201);
     assert.deepEqual(api.calls[0]?.packSelection, {
       packId: "maracuya",
-      packVersion: MARACUYA_V20,
+      packVersion: MARACUYA_V21,
       selection: { kind: "test", testId: selected.id },
     });
     assert.equal(api.calls[0]?.suite, undefined);
@@ -193,7 +193,7 @@ test("active-project pack API exposes only enabled inventory and queues exact te
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          version: MARACUYA_V20,
+          version: MARACUYA_V21,
           env: "dev",
           suite: "daily",
           selection: { kind: "all" },
@@ -219,7 +219,7 @@ test("active-project pack API exposes only enabled inventory and queues exact te
 });
 
 test("Runner.enqueue stores only a verified immutable selection, not a legacy suite", async () => {
-  const { inventory } = await v20Inventory();
+  const { inventory } = await v21Inventory();
   const runs = new FakeCollection();
   const runner = new RunnerClass(
     {
@@ -248,7 +248,7 @@ test("Runner.enqueue stores only a verified immutable selection, not a legacy su
     },
     packRefs: [
       { id: "generic-web", version: "1" },
-      { id: "maracuya", version: MARACUYA_V20 },
+      { id: "maracuya", version: MARACUYA_V21 },
     ],
     safetyMode: "safe" as const,
   };
@@ -258,7 +258,7 @@ test("Runner.enqueue stores only a verified immutable selection, not a legacy su
     executionContext,
     packSelection: {
       packId: "maracuya",
-      packVersion: MARACUYA_V20,
+      packVersion: MARACUYA_V21,
       selection: { kind: "test", testId: selected.id },
     },
   });
@@ -267,7 +267,7 @@ test("Runner.enqueue stores only a verified immutable selection, not a legacy su
     (run as typeof run & { packSelection?: unknown }).packSelection,
     {
       packId: "maracuya",
-      packVersion: MARACUYA_V20,
+      packVersion: MARACUYA_V21,
       selection: { kind: "test", testId: selected.id },
     },
   );
@@ -279,7 +279,7 @@ test("Runner.enqueue stores only a verified immutable selection, not a legacy su
       executionContext,
       packSelection: {
         packId: "maracuya",
-        packVersion: MARACUYA_V20,
+        packVersion: MARACUYA_V21,
         selection: { kind: "all" },
       },
     }),

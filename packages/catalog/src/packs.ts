@@ -18,12 +18,33 @@ export interface TestPackManifest {
   source?: {
     suiteVersion: string;
     checksum: string;
+    /** Optional upstream Git revision captured at immutable import time. */
+    commit?: string;
     acceptanceTests: number;
     acceptanceFiles: number;
     setupTests: number;
     setupFiles: number;
     nonAcceptance: number;
   };
+  /** Explicit product gaps whose tests are deliberately retained as red signals. */
+  knownProductGaps?: Array<{
+    id: string;
+    /** Repository-relative source path in this immutable snapshot. */
+    sourcePath: string;
+    /** Exact Playwright spec line in the immutable inventory. */
+    line: number;
+    reason: string;
+  }>;
+  /** Temporary disk fixtures which need preflight/cleanup awareness at run time. */
+  heavyFixtures?: Array<{
+    /** Repository-relative source path in this immutable snapshot. */
+    sourcePath: string;
+    /** Exact Playwright spec line in the immutable inventory. */
+    line: number;
+    tempFilePrefix: string;
+    bytes: number;
+    reason: string;
+  }>;
 }
 
 const MARACUYA_STEP_TYPES = new Set([
@@ -122,11 +143,11 @@ export const MARACUYA_PACK_V9: TestPackManifest = {
   },
 };
 
-/** Current Maracuya runtime and inventory. */
-export const MARACUYA_PACK: TestPackManifest = {
+/** Historical runtime retained for runs created before the v21 import. */
+export const MARACUYA_PACK_V20: TestPackManifest = {
   ...MARACUYA_PACK_V9,
   version: "2026-08-03-full-v20",
-  title: "Maracuya acceptance",
+  title: "Maracuya acceptance (v20 historical)",
   runtime: {
     sourceDir: "packs/maracuya/source-v20",
     inventoryPath: "packs/maracuya/inventory-v20.json",
@@ -143,6 +164,65 @@ export const MARACUYA_PACK: TestPackManifest = {
   },
 };
 
+/** Current Maracuya runtime and inventory. */
+export const MARACUYA_PACK: TestPackManifest = {
+  ...MARACUYA_PACK_V20,
+  version: "2026-08-04-full-v21",
+  title: "Maracuya acceptance",
+  runtime: {
+    sourceDir: "packs/maracuya/source-v21",
+    inventoryPath: "packs/maracuya/inventory-v21.json",
+  },
+  source: {
+    suiteVersion: "2026-08-04-full-v21",
+    checksum:
+      "8f42e359c830b34c3a9d7231ebf50701d03e142d5ca1a09d811fb8d1efaaa7f5",
+    commit: "50beefa6a49bd333efdf7dc96b3b855d10f4cabd",
+    acceptanceTests: 229,
+    acceptanceFiles: 92,
+    setupTests: 1,
+    setupFiles: 1,
+    nonAcceptance: 16,
+  },
+  knownProductGaps: [
+    {
+      id: "edit-own-last-message",
+      sourcePath: "tests/web/auth/chat-ops/edit-own-message.spec.ts",
+      line: 73,
+      reason: "В продукте пока нельзя редактировать последнее сообщение пользователя.",
+    },
+    {
+      id: "regenerate-after-deleting-answer",
+      sourcePath: "tests/web/auth/chat-ops/regenerate-after-delete.spec.ts",
+      line: 74,
+      reason:
+        "После удаления ответа ассистента «Перегенерировать» недоступно by design.",
+    },
+    {
+      id: "next-chat-after-delete",
+      sourcePath: "tests/web/auth/chat-list/chat-delete.spec.ts",
+      line: 184,
+      reason:
+        "После удаления открытого чата продукт создаёт черновик нового чата вместо открытия следующего.",
+    },
+    {
+      id: "new-chat-autofocus",
+      sourcePath: "tests/web/auth/chat-ops/new-chat-focus.spec.ts",
+      line: 34,
+      reason: "Прод-бандл ещё не содержит autofocus нового чата.",
+    },
+  ],
+  heavyFixtures: [
+    {
+      sourcePath: "tests/web/auth/folders/folder-upload-limits.spec.ts",
+      line: 113,
+      tempFilePrefix: "e2e-nb-oversize-",
+      bytes: 101 * 1024 * 1024,
+      reason: "Тест создаёт временный файл 101 MiB и удаляет его в finally.",
+    },
+  ],
+};
+
 const currentRegistry = new Map(
   [GENERIC_WEB_PACK, MARACUYA_PACK].map((manifest) => [manifest.id, manifest]),
 );
@@ -151,6 +231,7 @@ const versionRegistry = new Map(
     GENERIC_WEB_PACK,
     MARACUYA_PACK_V8,
     MARACUYA_PACK_V9,
+    MARACUYA_PACK_V20,
     MARACUYA_PACK,
   ].map((manifest) => [
     `${manifest.id}@${manifest.version}`,
@@ -168,6 +249,20 @@ function cloneManifest(manifest: TestPackManifest): TestPackManifest {
     stepTypes: [...manifest.stepTypes],
     ...(manifest.runtime ? { runtime: { ...manifest.runtime } } : {}),
     ...(manifest.source ? { source: { ...manifest.source } } : {}),
+    ...(manifest.knownProductGaps
+      ? {
+          knownProductGaps: manifest.knownProductGaps.map((gap) => ({
+            ...gap,
+          })),
+        }
+      : {}),
+    ...(manifest.heavyFixtures
+      ? {
+          heavyFixtures: manifest.heavyFixtures.map((fixture) => ({
+            ...fixture,
+          })),
+        }
+      : {}),
   };
 }
 

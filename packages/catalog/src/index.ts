@@ -40,6 +40,7 @@ export {
   MARACUYA_PACK,
   MARACUYA_PACK_V8,
   MARACUYA_PACK_V9,
+  MARACUYA_PACK_V20,
   listTestPacks,
   resolveTestPack,
   resolveTestPacks,
