@@ -174,6 +174,195 @@
   justify-content: end;
 }
 
+/* ── Перед стартом браузерного агента ─────────────────────────────────────── */
+.agent-preflight {
+  margin: 14px 0 0;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+.agent-preflight__title {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+  margin-bottom: 5px;
+}
+
+.agent-preflight .account-picker {
+  margin: 10px 0;
+}
+
+.agent-preflight__fixture-mode {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 0 4px;
+}
+
+/* ── Живое рабочее место браузерного агента ─────────────────────────────── */
+.agent-workspace {
+  margin: 16px 0 0;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 54%, var(--border));
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg-elevated));
+}
+
+.agent-workspace__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.agent-workspace__head h3,
+.agent-workspace__head p {
+  margin: 3px 0 0;
+}
+
+.agent-workspace__eyebrow,
+.agent-workspace__screen-title,
+.agent-workspace__activity-title,
+.agent-workspace__files-title {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.agent-workspace__status {
+  flex: 0 0 auto;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.agent-workspace__status--running,
+.agent-workspace__status--done,
+.agent-workspace__status--manual {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.agent-workspace__status--approval_required,
+.agent-workspace__status--error,
+.agent-workspace__status--stopped {
+  border-color: var(--c-err);
+  color: var(--c-err);
+}
+
+.agent-workspace__grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 1.25fr) minmax(220px, 0.75fr);
+  gap: 12px;
+  margin-top: 13px;
+}
+
+.agent-workspace__screen,
+.agent-workspace__activity {
+  min-height: 180px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.agent-workspace__screen {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.agent-workspace__screen img {
+  display: block;
+  width: 100%;
+  max-height: 390px;
+  object-fit: contain;
+}
+
+.agent-workspace__screen--manual {
+  outline: 1px dashed var(--accent);
+  outline-offset: -5px;
+}
+
+.agent-workspace__screen--manual img {
+  cursor: crosshair;
+}
+
+.agent-workspace__screen .hint {
+  padding: 15px;
+  text-align: center;
+}
+
+.agent-workspace__activity {
+  overflow: auto;
+  padding: 9px;
+}
+
+.agent-workspace__events {
+  display: grid;
+  gap: 7px;
+  margin: 9px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-workspace__event {
+  display: grid;
+  grid-template-columns: 58px 1fr;
+  gap: 7px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.agent-workspace__event--fixture_generated,
+.agent-workspace__event--done {
+  color: var(--accent);
+}
+
+.agent-workspace__event time {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-workspace__files,
+.agent-workspace__request {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.agent-workspace__files {
+  display: grid;
+  gap: 6px;
+}
+
+.agent-workspace__file {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) auto auto;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 11px;
+}
+
+.agent-workspace__file span {
+  color: var(--text-muted);
+}
+
+.agent-workspace__request p {
+  margin: 6px 0;
+}
+
+.agent-workspace__request input {
+  width: min(100%, 530px);
+  box-sizing: border-box;
+  margin: 3px 0 9px;
+}
+
+.agent-workspace__actions {
+  margin-top: 12px;
+}
+
 .test-assets-picker__temporary {
   display: block;
   margin: 9px 0;
@@ -288,6 +477,16 @@
   .test-assets-picker__creator-actions {
     align-items: start;
     flex-direction: column;
+  }
+
+  .agent-workspace__head,
+  .agent-workspace__file {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .agent-workspace__grid {
+    grid-template-columns: 1fr;
   }
 }
 
