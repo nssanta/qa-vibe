@@ -54,6 +54,7 @@ import { readVerifiedTestPackInventory } from "../testPacks/inventory.js";
 import {
   packSelectionStages,
   parseImmutablePackRunSelection,
+  recommendedExcludedTestIds,
 } from "./packSelection.js";
 
 /** Активный (исполняемый прямо сейчас) прогон в пуле раннера. */
@@ -301,7 +302,20 @@ export class Runner {
       id: selected.packId,
       version: selected.packVersion,
     });
-    return packSelectionStages(selected.selection, inventory).map((stage) => ({
+    const manifest = resolveTestPack({
+      id: selected.packId,
+      version: selected.packVersion,
+    });
+    const recommended =
+      selected.selection.kind === "recommended"
+        ? {
+            excludeTestIds: recommendedExcludedTestIds(inventory, [
+              ...(manifest.knownProductGaps ?? []),
+              ...(manifest.heavyFixtures ?? []),
+            ]),
+          }
+        : undefined;
+    return packSelectionStages(selected.selection, inventory, recommended).map((stage) => ({
       ...stage,
       runtime: "maracuya" as const,
     }));

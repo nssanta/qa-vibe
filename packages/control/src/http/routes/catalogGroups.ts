@@ -1,10 +1,7 @@
 import { Router } from "express";
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import { ObjectId } from "mongodb";
 import type { Store } from "../../store/mongo.js";
 import type { CatalogGroupDoc, CustomScenarioDoc } from "../../store/types.js";
-import { StepsSchema } from "@qa/catalog";
 import { uniqueCustomId } from "../api.js";
 import {
   activeProjectListFilter,
@@ -22,7 +19,8 @@ const DEFAULT_GROUP = "custom";
  * задаёт сценарию ровно одну группу (заменяет `suites`); `null` — возврат в
  * дефолтную папку `custom`.
  *
- * @param deps store + путь к catalog.json (для copy-builtin).
+ * @param deps store + путь к historical catalog.json (для совместимости DI;
+ * активные операции его не используют).
  * @returns Router с ручками /catalog-groups*.
  */
 export function catalogGroupsRouter(deps: {
@@ -212,52 +210,10 @@ export function catalogGroupsRouter(deps: {
 
   // ── Копия built-in сценария «как custom» ──────────────────────────────────
   r.post("/catalog-groups/copy-builtin", async (req, res) => {
-    const { scenarioId } = req.body as { scenarioId?: string };
-    if (!scenarioId) {
-      res.status(400).json({ error: "scenarioId обязателен" });
-      return;
-    }
-    let catalog: {
-      scenarios?: { id: string; title?: string; steps?: unknown }[];
-    };
-    try {
-      catalog = JSON.parse(await readFile(resolve(deps.catalogPath), "utf8"));
-    } catch (err) {
-      res.status(500).json({ error: `catalog read failed: ${String(err)}` });
-      return;
-    }
-    const src = (catalog.scenarios ?? []).find((s) => s.id === scenarioId);
-    if (!src) {
-      res.status(404).json({ error: "built-in сценарий не найден" });
-      return;
-    }
-    // Встроенные (кодовые) сценарии описаны декларативно (checks), без
-    // исполняемых шагов — скопировать «как custom» нельзя (нечего исполнять).
-    const parsedSteps = StepsSchema.safeParse(src.steps);
-    if (!parsedSteps.success) {
-      res.status(400).json({
-        error:
-          "built-in сценарий не содержит исполняемых steps — копирование как custom невозможно",
-      });
-      return;
-    }
-    const title = `${src.title ?? scenarioId} (копия)`;
-    const id = await uniqueCustomId(deps.store, title);
-    const now = new Date();
-    const doc: CustomScenarioDoc = {
-      id,
-      title,
-      steps: parsedSteps.data,
-      suites: [DEFAULT_GROUP],
-      envPolicy: { dev: "full", prod: "safe" },
-      archived: false,
-      version: 1,
-      createdAt: now,
-      updatedAt: now,
-      ...(await activeProjectStamp(deps.store)),
-    };
-    await deps.store.customScenarios.insertOne(doc);
-    res.status(201).json({ scenario: doc });
+    res.status(422).json({
+      error:
+        "Старый встроенный каталог снят с активной работы. Создай свой тест или возьми универсальный шаблон; подключённые pack-тесты остаются неизменяемыми.",
+    });
   });
 
   return r;

@@ -8,6 +8,7 @@ import type { TestPackInventory } from "@qa/catalog";
  * when the pack version was imported.
  */
 export type PackSelection =
+  | { kind: "recommended" }
   | { kind: "all" }
   | { kind: "project"; project: string }
   | { kind: "file"; file: string }
@@ -22,6 +23,36 @@ export interface ImmutablePackRunSelection {
 export interface PackSelectionStage {
   args: string[];
   workers: number;
+}
+
+/** Exact immutable test locations which the product marks as opt-out from a
+ * routine signal run.  The server derives this list from the checked-in pack
+ * manifest; callers never send it. */
+export interface RecommendedSelectionOptions {
+  excludeTestIds: readonly string[];
+}
+
+/** Resolves the pack manifest's source coordinates to immutable inventory ids.
+ * Missing or ambiguous coordinates are a hard error: a routine run must not
+ * silently omit the wrong test after an upstream import. */
+export function recommendedExcludedTestIds(
+  inventory: TestPackInventory,
+  coordinates: readonly { sourcePath: string; line: number }[],
+): string[] {
+  const ids = new Set<string>();
+  for (const coordinate of coordinates) {
+    const matches = inventory.tests.filter(
+      (test) =>
+        test.file === coordinate.sourcePath && test.line === coordinate.line,
+    );
+    if (matches.length !== 1) {
+      throw new Error(
+        `исключение обычного запуска не найдено однозначно: ${coordinate.sourcePath}:${coordinate.line}`,
+      );
+    }
+    ids.add(matches[0]!.id);
+  }
+  return [...ids].sort();
 }
 
 const AUTH_SERIAL_PROJECT_RE = /^web-(auth|free|air|plus|pro)$/;
@@ -44,11 +75,40 @@ function stageForProject(project: string): PackSelectionStage {
 export function packSelectionStages(
   selection: PackSelection,
   inventory: TestPackInventory,
+  recommended?: RecommendedSelectionOptions,
 ): PackSelectionStage[] {
   const knownProjects = new Set(
     inventory.projects.map((project) => project.id),
   );
   switch (selection.kind) {
+    case "recommended": {
+      if (!recommended) {
+        throw new Error("для обычного запуска не заданы исключения pack");
+      }
+      const excluded = new Set(recommended.excludeTestIds);
+      const selected = inventory.tests.filter((test) => !excluded.has(test.id));
+      if (selected.length === 0) {
+        throw new Error("обычный запуск не содержит тестов после исключений");
+      }
+      // One stage per Playwright project, but every location is explicit. This
+      // avoids a mutable grep/legacy suite and still keeps a routine run at a
+      // sensible process count instead of spawning one process per test.
+      const byProject = new Map<string, TestPackInventory["tests"]>();
+      for (const test of selected) {
+        const tests = byProject.get(test.project) ?? [];
+        tests.push(test);
+        byProject.set(test.project, tests);
+      }
+      return [...byProject.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([project, tests]) => ({
+          args: [
+            ...tests.map((test) => `${test.file}:${test.line}:${test.column}`),
+            `--project=${project}`,
+          ],
+          workers: workersForProject(project),
+        }));
+    }
     case "all": {
       const parallel = inventory.projects
         .map((project) => project.id)
@@ -124,6 +184,7 @@ export function packSelectionStages(
 export function parsePackSelection(value: unknown): PackSelection | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
+  if (record.kind === "recommended") return { kind: "recommended" };
   if (record.kind === "all") return { kind: "all" };
   if (
     record.kind === "project" &&

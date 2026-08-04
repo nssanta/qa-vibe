@@ -20,7 +20,10 @@ import type { HitlBroker } from "../hitl/broker.js";
 import type { Vault } from "../vault/vault.js";
 import { LiveHub } from "../live/hub.js";
 import { readVerifiedTestPackInventory } from "../testPacks/inventory.js";
-import { packSelectionStages } from "../runner/packSelection.js";
+import {
+  packSelectionStages,
+  recommendedExcludedTestIds,
+} from "../runner/packSelection.js";
 import { FakeCollection } from "./fakeMongo.js";
 
 const REPO_ROOT = resolve(
@@ -81,6 +84,33 @@ test("packSelectionStages: all/project/file/test are resolved from inventory wit
     () => packSelectionStages({ kind: "project", project: "daily" }, inventory),
     /отсутствует в immutable inventory/,
   );
+});
+
+test("packSelectionStages: recommended is exactly 224 tests, excluding tracked gaps and 101 MiB fixture", async () => {
+  const { inventory } = await v21Inventory();
+  const excluded = recommendedExcludedTestIds(inventory, [
+    { sourcePath: "tests/web/auth/chat-ops/edit-own-message.spec.ts", line: 73 },
+    { sourcePath: "tests/web/auth/chat-ops/regenerate-after-delete.spec.ts", line: 74 },
+    { sourcePath: "tests/web/auth/chat-list/chat-delete.spec.ts", line: 184 },
+    { sourcePath: "tests/web/auth/chat-ops/new-chat-focus.spec.ts", line: 34 },
+    { sourcePath: "tests/web/auth/folders/folder-upload-limits.spec.ts", line: 113 },
+  ]);
+  assert.equal(excluded.length, 5);
+  const stages = packSelectionStages(
+    { kind: "recommended" },
+    inventory,
+    { excludeTestIds: excluded },
+  );
+  const selectedLocations = stages.flatMap((stage) =>
+    stage.args.filter((arg) => !arg.startsWith("--project=")),
+  );
+  assert.equal(selectedLocations.length, 224);
+  for (const id of excluded) {
+    const test = inventory.tests.find((item) => item.id === id)!;
+    assert.ok(
+      !selectedLocations.includes(`${test.file}:${test.line}:${test.column}`),
+    );
+  }
 });
 
 function makeStore(): Store {
@@ -157,11 +187,17 @@ test("active-project pack API exposes only enabled inventory and queues exact te
     const viewBody = (await view.json()) as {
       projectId: string;
       ref: { id: string; version: string };
+      pack: {
+        knownProductGaps: Array<{ sourcePath: string; line: number }>;
+        heavyFixtures: Array<{ sourcePath: string; line: number }>;
+      };
       inventory: { totals: { tests: number } };
     };
     assert.ok(viewBody.projectId);
     assert.deepEqual(viewBody.ref, { id: "maracuya", version: MARACUYA_V21 });
     assert.equal(viewBody.inventory.totals.tests, 229);
+    assert.deepEqual(viewBody.pack.knownProductGaps.map((gap) => gap.line), [73, 74, 184, 34]);
+    assert.deepEqual(viewBody.pack.heavyFixtures.map((fixture) => fixture.line), [113]);
 
     const selected = inventory.tests.find(
       (item) => item.project === "web-guest",
@@ -187,6 +223,25 @@ test("active-project pack API exposes only enabled inventory and queues exact te
     assert.equal(api.calls[0]?.suite, undefined);
     assert.equal(api.calls[0]?.scenarios, undefined);
 
+    const recommended = await fetch(
+      `${api.url}/api/v1/qa/projects/active/test-packs/maracuya/runs`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          version: MARACUYA_V21,
+          env: "dev",
+          selection: { kind: "recommended" },
+        }),
+      },
+    );
+    assert.equal(recommended.status, 201);
+    assert.deepEqual(api.calls[1]?.packSelection, {
+      packId: "maracuya",
+      packVersion: MARACUYA_V21,
+      selection: { kind: "recommended" },
+    });
+
     const legacy = await fetch(
       `${api.url}/api/v1/qa/projects/active/test-packs/maracuya/runs`,
       {
@@ -208,6 +263,13 @@ test("active-project pack API exposes only enabled inventory and queues exact te
       body: JSON.stringify({ suite: "daily", env: "dev" }),
     });
     assert.equal(legacyRunsRoute.status, 422);
+
+    const legacyAllRoute = await fetch(`${api.url}/api/v1/qa/runs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ suite: "all", env: "dev" }),
+    });
+    assert.equal(legacyAllRoute.status, 422);
 
     const disabled = await fetch(
       `${api.url}/api/v1/qa/projects/active/test-packs/not-enabled/inventory`,

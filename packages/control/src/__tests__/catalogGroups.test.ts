@@ -441,7 +441,7 @@ test("catalog-groups/copy: создаёт копию с новым id", async ()
   }
 });
 
-test("catalog-groups/copy-builtin: со steps → 201, без steps → 400", async () => {
+test("catalog-groups/copy-builtin: legacy catalog снят с активной работы", async () => {
   const { store } = makeStore();
   const dir = await mkdtemp(join(tmpdir(), "qa-catalog-"));
   const catalogPath = join(dir, "catalog.json");
@@ -461,27 +461,13 @@ test("catalog-groups/copy-builtin: со steps → 201, без steps → 400", as
   );
   const api = await startApi(store, catalogPath);
   try {
-    const ok = await req(
+    const blocked = await req(
       `${api.url}/api/v1/qa/catalog-groups/copy-builtin`,
       "POST",
       { scenarioId: "builtin.with-steps" },
     );
-    assert.equal(ok.status, 201);
-    assert.match((ok.json.scenario as { id: string }).id, /^custom\./);
-
-    const bad = await req(
-      `${api.url}/api/v1/qa/catalog-groups/copy-builtin`,
-      "POST",
-      { scenarioId: "builtin.no-steps" },
-    );
-    assert.equal(bad.status, 400);
-
-    const missing = await req(
-      `${api.url}/api/v1/qa/catalog-groups/copy-builtin`,
-      "POST",
-      { scenarioId: "builtin.nope" },
-    );
-    assert.equal(missing.status, 404);
+    assert.equal(blocked.status, 422);
+    assert.match(String(blocked.json.error), /снят с активной работы/);
   } finally {
     await api.close();
   }

@@ -174,6 +174,7 @@ export type ImmutablePackRunSelection = {
   packId: string;
   packVersion: string;
   selection:
+    | { kind: "recommended" }
     | { kind: "all" }
     | { kind: "project"; project: string }
     | { kind: "file"; file: string }

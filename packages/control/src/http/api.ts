@@ -55,6 +55,7 @@ import { readVerifiedTestPackInventory } from "../testPacks/inventory.js";
 import {
   packSelectionStages,
   parsePackSelection,
+  recommendedExcludedTestIds,
 } from "../runner/packSelection.js";
 import type { LlmClient } from "../llm/client.js";
 import { LlmError } from "../llm/client.js";
@@ -491,7 +492,13 @@ export function apiRouter(deps: {
       res.json({
         projectId: String(project._id),
         ref: { id: ref.id, version: ref.version },
-        pack: { id: pack.id, version: pack.version, title: pack.title },
+        pack: {
+          id: pack.id,
+          version: pack.version,
+          title: pack.title,
+          knownProductGaps: pack.knownProductGaps ?? [],
+          heavyFixtures: pack.heavyFixtures ?? [],
+        },
         inventory,
       });
     } catch (error) {
@@ -538,7 +545,7 @@ export function apiRouter(deps: {
     if (!selection) {
       res.status(400).json({
         error:
-          "selection обязателен: all, project, file или test из immutable inventory",
+          "selection обязателен: recommended, all, project, file или test из immutable inventory",
       });
       return;
     }
@@ -551,13 +558,22 @@ export function apiRouter(deps: {
       return;
     }
     try {
-      const { ref, inventory } = await activePackInventory(
+      const { ref, pack, inventory } = await activePackInventory(
         req.params.id,
         typeof body.version === "string" ? body.version : undefined,
       );
       // Return a client error before queueing if the exact id/file/project is
       // absent. Runner repeats this verification for queued data.
-      packSelectionStages(selection, inventory);
+      const recommended =
+        selection.kind === "recommended"
+          ? {
+              excludeTestIds: recommendedExcludedTestIds(inventory, [
+                ...(pack.knownProductGaps ?? []),
+                ...(pack.heavyFixtures ?? []),
+              ]),
+            }
+          : undefined;
+      packSelectionStages(selection, inventory, recommended);
       const run = await deps.runner.enqueue({
         env: body.env.trim(),
         ...(typeof body.platforms === "string"
@@ -610,38 +626,10 @@ export function apiRouter(deps: {
   // ── Каталог ────────────────────────────────────────────────────────────────
   r.get("/catalog", async (_req, res) => {
     try {
-      const raw = JSON.parse(
-        await readFile(resolve(deps.catalogPath), "utf8"),
-      ) as {
-        scenarios?: { id: string }[];
-      };
       const scopeFilter = await activeProjectListFilter(deps.store);
-      const activeProject =
-        deps.store.projects && deps.store.settings
-          ? await getActiveProjectDoc(deps.store)
-          : null;
-      const maracuyaEnabled =
-        activeProject?.packRefs?.some((ref) => ref.id === "maracuya") ??
-        activeProject === null;
-      const overrides = await deps.store.overrides.find(scopeFilter).toArray();
-      const byId = new Map(overrides.map((o) => [o.scenarioId, o]));
-      const scenarios = (maracuyaEnabled ? (raw.scenarios ?? []) : []).map(
-        (s) => ({
-          ...s,
-          packId: "maracuya",
-          override: byId.get(s.id)
-            ? {
-                enabled: byId.get(s.id)?.enabled,
-                quarantined: byId.get(s.id)?.quarantined,
-                note: byId.get(s.id)?.note,
-              }
-            : null,
-        }),
-      );
-      // Подмешиваем кастомные сценарии из Mongo (kind:"custom"), чтобы панель
-      // видела их в общем каталоге без отдельного эндпоинта. Архивные — скрыты.
-      // Скоуп по активному проекту (доки без projectId — старые данные — видны
-      // под ДЕФОЛТНЫМ проектом, см. store/projects.ts).
+      // Рабочая библиотека содержит только редактируемые тесты QA. Старый
+      // Maracuya catalog.json — отдельная legacy-витрина, не immutable pack;
+      // его нельзя смешивать с подключённым pack и выдавать за тесты проекта.
       const custom = await deps.store.customScenarios
         .find({ archived: false, ...scopeFilter })
         .toArray();
@@ -662,7 +650,7 @@ export function apiRouter(deps: {
         version: c.version,
         override: null,
       }));
-      res.json({ ...raw, scenarios: [...scenarios, ...customScenarios] });
+      res.json({ scenarios: customScenarios });
     } catch (err) {
       res.status(500).json({ error: `catalog read failed: ${String(err)}` });
     }
@@ -670,6 +658,13 @@ export function apiRouter(deps: {
 
   r.put("/catalog/:scenarioId/override", async (req, res) => {
     const { scenarioId } = req.params;
+    if (!scenarioId.startsWith("custom.")) {
+      res.status(422).json({
+        error:
+          "Настройки запуска применяются только к своим тестам. Тест подключённого pack запускается через его immutable inventory.",
+      });
+      return;
+    }
     const { enabled, quarantined, note, updatedBy } = req.body as {
       enabled?: boolean;
       quarantined?: boolean;
@@ -958,10 +953,9 @@ export function apiRouter(deps: {
         .json({ error: "нужен suite или непустой список scenarios" });
       return;
     }
-    // v20's authoritative scope is its immutable Playwright inventory.  Do
-    // not let the legacy catalog's daily/smoke/regression names queue a run
-    // that would later resolve against a different source tree. Existing run
-    // history remains untouched; only new active-v20 actions are gated.
+    // An enabled immutable pack is the authoritative scope. Do not let direct
+    // /runs queue a legacy suite against a different source tree. Existing run
+    // history remains untouched; only new actions are gated.
     if (
       scenarioList.length === 0 &&
       typeof suite === "string" &&
@@ -969,43 +963,23 @@ export function apiRouter(deps: {
       (deps.store as { settings?: unknown }).settings !== undefined
     ) {
       const activeProject = await getActiveProjectDoc(deps.store);
-      const v20Ref = activeProject.packRefs?.find(
+      const enabledImmutablePack = activeProject.packRefs?.find(
         (ref) => ref.id === "maracuya" && ref.version === MARACUYA_PACK.version,
       );
-      if (v20Ref) {
-        const allowed = new Set(["all", ...MARACUYA_PACK.playwrightProjects]);
-        if (!allowed.has(suite)) {
-          res.status(422).json({
-            error:
-              "Для Maracuya v20 нельзя запускать legacy suite/path. Выбери all, Playwright-проект или точный элемент immutable inventory.",
-          });
-          return;
-        }
-      }
-    }
-    if (scenarioList.length > 0) {
-      let catalog: { scenarios?: Array<{ id: string; kind?: string }> } = {};
-      try {
-        catalog = JSON.parse(
-          await readFile(resolve(deps.catalogPath), "utf8"),
-        ) as typeof catalog;
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== "ENOENT") throw error;
-      }
-      const manualIds = new Set(
-        (catalog.scenarios ?? [])
-          .filter((scenario) => scenario.kind === "manual")
-          .map((scenario) => scenario.id),
-      );
-      const requestedManual = scenarioList.filter((id) => manualIds.has(id));
-      if (requestedManual.length > 0) {
+      if (enabledImmutablePack) {
         res.status(422).json({
-          error: "ручные проверки нельзя поставить в автоматическую очередь",
-          manualScenarioIds: requestedManual,
+          error:
+            "Набор test pack запускается из «Тесты проекта»: выбери обычный набор, всю группу, файл или один тест. Прямой legacy suite отключён.",
         });
         return;
       }
+    }
+    if (scenarioList.some((id) => !id.startsWith("custom."))) {
+      res.status(422).json({
+        error:
+          "Сценарии подключённого pack нельзя запускать по legacy id. Открой «Подключённые packs» и выбери точный тест, файл или группу.",
+      });
+      return;
     }
     const run = await deps.runner.enqueue({
       ...(suite ? { suite } : {}),
