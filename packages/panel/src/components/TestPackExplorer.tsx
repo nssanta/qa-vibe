@@ -1,16 +1,19 @@
 import { useMemo, useState } from "react";
-import { parseAccountKeyForRun } from "../api";
+import { ApiError, parseAccountKeyForRun } from "../api";
 import {
+  getActiveProjectTestPackInventory,
   runActiveProjectTestPack,
   type ActiveProjectTestPackInventoryResponse,
   type TestPackSelection,
 } from "../api/testPacks";
 import type { TargetProfile } from "../api/projects";
 import { ApiErrorBanner } from "./Banner";
+import { AccountPicker } from "./AccountPicker";
 import { confirmDialog } from "./ConfirmModal";
 import { SkeletonRows } from "./Skeleton";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
 import type { Route } from "../hooks";
+import { useFetch } from "../hooks";
 import "../styles/test-pack-explorer.css";
 
 type InventoryTest = ActiveProjectTestPackInventoryResponse["inventory"]["tests"][number];
@@ -21,10 +24,78 @@ type ProjectBranch = {
   tests: number;
 };
 
+type ConnectedPackRef = { id: string; version: string };
+
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MiB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KiB`;
   return `${bytes} B`;
+}
+
+/**
+ * Loads one explicitly connected pack in its own component so React can safely
+ * render every active-project ref. A pack may legitimately provide templates
+ * only (for example generic-web) and therefore have no runnable immutable
+ * inventory yet; it is still visible rather than silently disappearing.
+ */
+export function ConnectedTestPackExplorer({
+  packRef,
+  env,
+  target,
+  accountKey,
+  sessionName,
+  navigate,
+}: {
+  packRef: ConnectedPackRef;
+  env: string;
+  target: TargetProfile | null;
+  accountKey: string;
+  sessionName: string;
+  navigate: (route: Route) => void;
+}): JSX.Element {
+  const inventoryFetch = useFetch(
+    (signal) =>
+      getActiveProjectTestPackInventory(packRef.id, packRef.version, signal),
+    { intervalMs: 30000, deps: [packRef.id, packRef.version] },
+  );
+
+  if (
+    inventoryFetch.data === null &&
+    inventoryFetch.error instanceof ApiError &&
+    inventoryFetch.error.status === 404
+  ) {
+    return (
+      <section className="test-pack-explorer" aria-label={`Test pack ${packRef.id}`}>
+        <div className="test-pack-explorer__summary">
+          <div>
+            <span className="test-pack-explorer__eyebrow">Подключённый test pack</span>
+            <h3>{packRef.id}</h3>
+            <p className="hint">
+              Версия <code>{packRef.version}</code> · без runnable immutable inventory
+            </p>
+          </div>
+        </div>
+        <div className="test-pack-explorer__notice">
+          Этот pack подключён к проекту и определяет доступные шаблоны/шаги,
+          но пока не содержит versioned исполняемого e2e-inventory. Создай тест
+          из «Шаблонов тестов» или подключи версию pack с runtime inventory.
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <TestPackExplorer
+      data={inventoryFetch.data}
+      loading={inventoryFetch.loading}
+      error={inventoryFetch.error}
+      env={env}
+      target={target}
+      accountKey={accountKey}
+      sessionName={sessionName}
+      navigate={navigate}
+    />
+  );
 }
 
 /**
@@ -147,7 +218,7 @@ export function TestPackExplorer({
         : selection.kind === "project"
           ? `project:${selection.project}`
           : selection.kind === "file"
-            ? `file:${selection.file}`
+            ? `file:${selection.project ?? "legacy"}:${selection.file}`
             : `test:${selection.testId}`;
     setRunning(key);
     const account = parseAccountKeyForRun(accountKey);
@@ -240,6 +311,18 @@ export function TestPackExplorer({
         pack. Для узкой проверки выбери Playwright-проект, файл или тест ниже.
       </div>
 
+      <div className="test-pack-explorer__account">
+        <div>
+          <strong>Под каким аккаунтом запускать</strong>
+          <p className="hint">
+            Этот выбор и выбранная сессия будут переданы в точный запуск pack.
+            Если сам upstream-набор выполняет отдельный вход, это описано в его
+            тестах.
+          </p>
+        </div>
+        <AccountPicker ariaLabel="Аккаунт и сессия для запуска test pack" />
+      </div>
+
       {data.pack.knownProductGaps !== undefined &&
         data.pack.knownProductGaps.length > 0 && (
           <details className="test-pack-explorer__notice test-pack-explorer__notice--gap">
@@ -322,7 +405,7 @@ export function TestPackExplorer({
                   <div className="test-pack-branch__files">
                     {branch.files.map(({ file, tests }) => {
                       const fileKey = `${branch.id}:${file}`;
-                      const runningKey = `file:${file}`;
+                      const runningKey = `file:${branch.id}:${file}`;
                       const fileOpen = openFiles.has(fileKey) || normalizedQuery !== "";
                       return (
                         <div className="test-pack-file" key={fileKey}>
@@ -341,7 +424,12 @@ export function TestPackExplorer({
                               type="button"
                               className="link-button"
                               disabled={running !== null}
-                              onClick={() => void run({ kind: "file", file }, `файл ${file}`)}
+                              onClick={() =>
+                                void run(
+                                  { kind: "file", file, project: branch.id },
+                                  `файл ${file} в проекте ${branch.id}`,
+                                )
+                              }
                             >
                               {running === runningKey ? "Запускаю…" : "▶ файл"}
                             </button>

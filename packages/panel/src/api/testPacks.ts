@@ -30,7 +30,8 @@ export type TestPackSelection =
   /** Обычный scope pack-а: исключает явно описанные known gaps и тяжёлые fixtures. */
   | { kind: "recommended" }
   | { kind: "project"; project: string }
-  | { kind: "file"; file: string }
+  /** A file belongs to the displayed Playwright-project branch. */
+  | { kind: "file"; file: string; project?: string }
   | { kind: "test"; testId: string };
 
 /** Честно отмеченная известная продуктовая причина падения из manifest pack-а. */

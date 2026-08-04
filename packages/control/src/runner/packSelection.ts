@@ -11,7 +11,10 @@ export type PackSelection =
   | { kind: "recommended" }
   | { kind: "all" }
   | { kind: "project"; project: string }
-  | { kind: "file"; file: string }
+  /** `project` makes a file launch match the project branch shown in the UI.
+   * It is optional only for backwards compatibility with runs queued before
+   * the project-aware picker existed. */
+  | { kind: "file"; file: string; project?: string }
   | { kind: "test"; testId: string };
 
 export interface ImmutablePackRunSelection {
@@ -143,6 +146,31 @@ export function packSelectionStages(
       }
       return [stageForProject(selection.project)];
     case "file": {
+      if (selection.project !== undefined) {
+        if (!knownProjects.has(selection.project)) {
+          throw new Error(
+            `Playwright-проект «${selection.project}» отсутствует в immutable inventory`,
+          );
+        }
+        const existsInProject = inventory.tests.some(
+          (test) =>
+            test.file === selection.file && test.project === selection.project,
+        );
+        if (!existsInProject) {
+          throw new Error(
+            `Файл «${selection.file}» отсутствует в Playwright-проекте «${selection.project}» immutable inventory`,
+          );
+        }
+        return [
+          {
+            args: [selection.file, `--project=${selection.project}`],
+            workers: workersForProject(selection.project),
+          },
+        ];
+      }
+      // Legacy queued runs did not persist the project. Keep their historical
+      // semantics (launch in every inventory project containing the file), but
+      // new panel requests always include `project` above.
       const projects = [
         ...new Set(
           inventory.tests
@@ -198,7 +226,15 @@ export function parsePackSelection(value: unknown): PackSelection | null {
     typeof record.file === "string" &&
     record.file.trim()
   ) {
-    return { kind: "file", file: record.file.trim() };
+    const project =
+      typeof record.project === "string" && record.project.trim()
+        ? record.project.trim()
+        : undefined;
+    return {
+      kind: "file",
+      file: record.file.trim(),
+      ...(project !== undefined ? { project } : {}),
+    };
   }
   if (
     record.kind === "test" &&
