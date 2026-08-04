@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AUTH_METHOD_OPTIONS,
   OAUTH_PROVIDER_OPTIONS,
   ROLE_OPTIONS,
   accountKey,
+  cancelBrowserSessionCapture,
   createSession,
   listAccounts,
   type VaultAccount,
@@ -724,12 +725,35 @@ export function AddSessionWizard({
 }): JSX.Element {
   const [target, setTarget] = useState<WizardAccount | null>(account ?? null);
   const [method, setMethod] = useState<WizardPath | null>(null);
+  // Нужен именно ref: Escape/клик по фону должны освободить удалённый
+  // headless Chromium до размонтирования модалки.
+  const activeCaptureId = useRef<string | null>(null);
   const standalone = account === undefined;
+
+  const releaseActiveCapture = (): void => {
+    const captureId = activeCaptureId.current;
+    activeCaptureId.current = null;
+    if (captureId !== null) {
+      // Не ждём сеть при закрытии UI. DELETE безопасен для уже отменённой или
+      // сохранённой capture, а модалка не должна зависнуть из-за сети.
+      void cancelBrowserSessionCapture(captureId).catch(() => {});
+    }
+  };
+
+  const closeWizard = (): void => {
+    releaseActiveCapture();
+    onClose();
+  };
+
+  const backToMethodChoice = (): void => {
+    if (method === "browser") releaseActiveCapture();
+    setMethod(null);
+  };
 
   // Escape закрывает мастер целиком (в дополнение к клику по подложке) — на
   // любом шаге. Открытая выпадашка Select внутри гасит свой Escape в фазе
   // capture, поэтому её закрытие не долетает сюда и мастер не схлопывается.
-  useEscapeToClose(true, onClose);
+  useEscapeToClose(true, closeWizard);
 
   const methodLabel =
     method === null
@@ -750,7 +774,7 @@ export function AddSessionWizard({
       <div
         className="modal-scrim"
         onMouseDown={(e) => {
-          if (e.target === e.currentTarget) onClose();
+          if (e.target === e.currentTarget) closeWizard();
         }}
       >
         <div
@@ -760,7 +784,7 @@ export function AddSessionWizard({
           data-augmented-ui="tl-clip br-clip border"
         >
           <div className="modal__title">Добавить сессию — выбор аккаунта</div>
-          <AccountPickStage onPick={setTarget} onClose={onClose} />
+          <AccountPickStage onPick={setTarget} onClose={closeWizard} />
         </div>
       </div>
     );
@@ -770,7 +794,7 @@ export function AddSessionWizard({
     <div
       className="modal-scrim"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) closeWizard();
       }}
     >
       <div
@@ -869,7 +893,7 @@ export function AddSessionWizard({
             <button
               type="button"
               className="link-button acc-wizard-back"
-              onClick={() => setMethod(null)}
+              onClick={backToMethodChoice}
             >
               ← назад к выбору способа
             </button>
@@ -878,14 +902,17 @@ export function AddSessionWizard({
               <BrowserSessionCaptureWorkspace
                 account={target}
                 onCreated={onCreated}
-                onClose={onClose}
+                onClose={closeWizard}
+                onCaptureActiveChange={(id) => {
+                  activeCaptureId.current = id;
+                }}
               />
             )}
             {method === "import" && (
               <TokenCaptureForm
                 account={target}
                 method="paste-token"
-                onClose={onClose}
+                onClose={closeWizard}
                 onCreated={onCreated}
               />
             )}
@@ -893,7 +920,7 @@ export function AddSessionWizard({
               <TokenCaptureForm
                 account={target}
                 method="paste-token"
-                onClose={onClose}
+                onClose={closeWizard}
                 onCreated={onCreated}
               />
             )}
@@ -901,11 +928,11 @@ export function AddSessionWizard({
               <TokenCaptureForm
                 account={target}
                 method="admin-token"
-                onClose={onClose}
+                onClose={closeWizard}
                 onCreated={onCreated}
               />
             )}
-            {method === "guest" && <GuestInstruction onClose={onClose} />}
+            {method === "guest" && <GuestInstruction onClose={closeWizard} />}
             {method === "auto" && <PasswordInstruction account={target} />}
             {method === "password" && <PasswordInstruction account={target} />}
             {method === "otp" && <OtpInstruction account={target} />}
@@ -919,7 +946,7 @@ export function AddSessionWizard({
             <button
               type="button"
               className="modal__btn-ghost"
-              onClick={onClose}
+              onClick={closeWizard}
             >
               Отмена
             </button>
@@ -930,7 +957,7 @@ export function AddSessionWizard({
             <button
               type="button"
               className="modal__btn-ghost"
-              onClick={onClose}
+              onClick={closeWizard}
             >
               Закрыть
             </button>
