@@ -7,8 +7,8 @@ import type { ProjectDoc, TargetProfile } from "./types.js";
  * Фундамент мульти-проектности: проект держит НЕСКОЛЬКО {@link TargetProfile}
  * (адреса стенда), одна из которых активна; активный ПРОЕКТ — синглтон-
  * настройка (qa_db.settings, `_id:"active"`). Модуль даёт:
- *  - сид дефолтного проекта «maracuya» при первом обращении (то, что раньше
- *    было хардкодом BUILTIN в vault/gatewayTarget.ts, теперь данные);
+ *  - сид нейтрального дефолтного проекта при первом обращении;
+ *  - одноразовую миграцию прежнего дефолта Maracuya в обычный проект;
  *  - резолв активного проекта/цели;
  *  - скоуп LIST-эндпоинтов по активному проекту (доки без projectId — старые
  *    данные — трактуются как принадлежащие ДЕФОЛТНОМУ проекту).
@@ -25,13 +25,22 @@ import type { ProjectDoc, TargetProfile } from "./types.js";
  * вызывающему.
  */
 
-/** Имя дефолтного проекта, сеемого автоматически при первом обращении. */
-export const DEFAULT_PROJECT_NAME = "maracuya";
+/** Имя нейтрального проекта, сеемого автоматически при первом обращении. */
+export const DEFAULT_PROJECT_NAME = "Мой первый проект";
+
+/** Имя прежнего встроенного проекта. После миграции это обычный QA-проект. */
+export const LEGACY_MARACUYA_PROJECT_NAME = "maracuya";
 
 /**
- * Хардкод дефолтных стендов платформы (перенесено из vault/gatewayTarget.ts
- * BUILTIN — это была задача «де-хардкода»: теперь это ДАННЫЕ, которыми
- * сеется дефолтный проект, а не константа в коде).
+ * Непубличный маркер нейтрального системного проекта. Он нужен только для
+ * восстановления после остановки между снятием старого `isDefault` и
+ * назначением нового. Не используется для логики UI или запуска тестов.
+ */
+export const NEUTRAL_DEFAULT_PROJECT_SEED = "neutral-default-v1";
+
+/**
+ * Исторические пресеты цели Maracuya. Они сохраняются для уже существующего
+ * проекта Maracuya и env-фолбэков gateway, но НЕ добавляются в новый проект.
  */
 export const BUILTIN_GATEWAY_TARGETS: Record<
   string,
@@ -61,9 +70,6 @@ export const BUILTIN_GATEWAY_TARGETS: Record<
     sessionCookieDomain: "localhost",
   },
 };
-
-/** Порядок сида целей дефолтного проекта (dev — активна по умолчанию). */
-const BUILTIN_ENV_ORDER = ["dev", "prod", "local"] as const;
 
 /** Генерирует стабильный id цели в рамках проекта (не Mongo _id документа). */
 export function newTargetId(): string {
@@ -107,9 +113,10 @@ function hasProjectSupport(store: Store): boolean {
 }
 
 /**
- * Гарантирует наличие РОВНО ОДНОГО дефолтного проекта («maracuya», сеется с
- * целями из {@link BUILTIN_GATEWAY_TARGETS}, активная — dev). Идемпотентно:
- * повторные вызовы просто возвращают уже посеянный проект.
+ * Гарантирует наличие РОВНО ОДНОГО нейтрального дефолтного проекта. На чистой
+ * БД он пустой: без цели, аккаунтов и продуктовых e2e-наборов. Предыдущий
+ * дефолт Maracuya одноразово превращается в обычный проект без смены его
+ * ObjectId или активного выбора пользователя.
  *
  * @param store Store.
  * @returns Дефолтный проект (созданный либо уже существующий).
@@ -117,91 +124,34 @@ function hasProjectSupport(store: Store): boolean {
 export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
   const existingDefault = await store.projects.findOne({ isDefault: true });
   if (existingDefault) {
-    // Backfill (#47): у ранее посеянных целей могло не быть sessionCookieName/
-    // Domain (поля добавлены позже). Досеиваем из BUILTIN_GATEWAY_TARGETS —
-    // ТОЛЬКО пустое поле у цели builtin-окружения (dev/prod/local),
-    // идемпотентно — чтобы менеджер сессий/probe брали куку из ЦЕЛИ, а не из
-    // нейтрального дефолта. Кастомные цели/окружения не трогаем.
-    const proj = existingDefault as ProjectDoc;
-    let changed = false;
-    const patched = (proj.targets ?? []).map((t) => {
-      const b = BUILTIN_GATEWAY_TARGETS[t.env];
-      if (
-        t.riskClass === undefined ||
-        (b && t.sessionCookieName === undefined)
-      ) {
-        changed = true;
-        return {
-          ...t,
-          riskClass: t.riskClass ?? (t.env === "prod" ? "live" : "safe"),
-          ...(b
-            ? {
-                sessionCookieName: t.sessionCookieName ?? b.sessionCookieName,
-                sessionCookieDomain:
-                  t.sessionCookieDomain ?? b.sessionCookieDomain,
-              }
-            : {}),
-        };
-      }
-      return t;
-    });
-    const packRefs =
-      proj.packRefs && proj.packRefs.length > 0
-        ? proj.packRefs
-        : [
-            { id: "generic-web", version: "1" },
-            { id: "maracuya", version: MARACUYA_PACK.version },
-          ];
-    // Existing Maracuya projects follow the current acceptance pack. Historical
-    // versions remain resolvable only through immutable Run snapshots/repeats.
-    const currentPackRefs = packRefs.map((ref) =>
-      ref.id === "maracuya" && ref.version !== MARACUYA_PACK.version
-        ? { ...ref, version: MARACUYA_PACK.version }
-        : ref,
-    );
-    if (
-      !proj.packRefs ||
-      proj.packRefs.length === 0 ||
-      currentPackRefs.some((ref, index) => ref !== packRefs[index])
-    ) {
-      changed = true;
+    const project = existingDefault as ProjectDoc;
+    if (isLegacyMaracuyaDefault(project)) {
+      await migrateLegacyMaracuyaDefaultProject(store, project);
+      const neutral = await findNeutralDefaultProject(store);
+      if (neutral) return neutral;
+      // `migrateLegacyMaracuyaDefaultProject` either creates the neutral
+      // project or throws. This guard makes an unexpected partial/mock store
+      // failure explicit instead of silently returning Maracuya as default.
+      throw new Error("neutral default project was not created");
     }
-    if (changed) {
-      await store.projects.updateOne(
-        { _id: proj._id },
-        { $set: { targets: patched, packRefs: currentPackRefs } },
-      );
-      return { ...proj, targets: patched, packRefs: currentPackRefs };
-    }
-    return proj;
+    return project;
   }
 
-  // Проектов вообще нет ни одного — сеем дефолтный.
+  // A previous process may have stopped after preparing the neutral project
+  // and clearing the old default flag. Finish that safe, idempotent handoff.
+  const preparedNeutral = await findNeutralDefaultProject(store);
+  if (preparedNeutral) {
+    await store.projects.updateOne(
+      { _id: preparedNeutral._id },
+      { $set: { isDefault: true } },
+    );
+    return { ...preparedNeutral, isDefault: true };
+  }
+
+  // Проектов вообще нет ни одного — сеем нейтральный дефолт.
   const anyProject = await store.projects.findOne({});
   if (!anyProject) {
-    const targets: TargetProfile[] = BUILTIN_ENV_ORDER.map((env) => ({
-      id: newTargetId(),
-      name: env,
-      env,
-      riskClass: env === "prod" ? "live" : "safe",
-      webUrl: BUILTIN_GATEWAY_TARGETS[env]!.webUrl,
-      apiUrl: BUILTIN_GATEWAY_TARGETS[env]!.apiUrl,
-      // Имя/домен сессионной куки цели — чтобы менеджер сессий (paste/headed)
-      // и probe брали их из ЦЕЛИ, а не из хардкода/нейтрального дефолта (#47).
-      sessionCookieName: BUILTIN_GATEWAY_TARGETS[env]!.sessionCookieName,
-      sessionCookieDomain: BUILTIN_GATEWAY_TARGETS[env]!.sessionCookieDomain,
-    }));
-    const doc: ProjectDoc = {
-      name: DEFAULT_PROJECT_NAME,
-      createdAt: new Date(),
-      targets,
-      packRefs: [
-        { id: "generic-web", version: "1" },
-        { id: "maracuya", version: MARACUYA_PACK.version },
-      ],
-      activeTargetId: targets[0]!.id, // dev
-      isDefault: true,
-    };
+    const doc = newNeutralDefaultProject(true);
     try {
       const res = await store.projects.insertOne(doc);
       doc._id = res.insertedId;
@@ -233,6 +183,210 @@ export async function ensureDefaultProject(store: Store): Promise<ProjectDoc> {
     { $set: { isDefault: true } },
   );
   return { ...anyProject, isDefault: true } as ProjectDoc;
+}
+
+/** Creates a blank generic project; product targets and packs are never seeded. */
+function newNeutralDefaultProject(isDefault: boolean): ProjectDoc {
+  return {
+    name: DEFAULT_PROJECT_NAME,
+    createdAt: new Date(),
+    targets: [],
+    packRefs: [{ id: "generic-web", version: "1" }],
+    bootstrap: NEUTRAL_DEFAULT_PROJECT_SEED,
+    ...(isDefault ? { isDefault: true } : {}),
+  };
+}
+
+async function findNeutralDefaultProject(
+  store: Store,
+): Promise<ProjectDoc | null> {
+  const project = await store.projects.findOne({
+    bootstrap: NEUTRAL_DEFAULT_PROJECT_SEED,
+  });
+  return project as ProjectDoc | null;
+}
+
+function isLegacyMaracuyaDefault(project: ProjectDoc): boolean {
+  if (project.name.trim().toLowerCase() !== LEGACY_MARACUYA_PROJECT_NAME) {
+    return false;
+  }
+  return (
+    project.packRefs?.some((ref) => ref.id === "maracuya") === true ||
+    (project.targets ?? []).some((target) =>
+      isMaracuyaTargetUrl(target.webUrl),
+    )
+  );
+}
+
+function isMaracuyaTargetUrl(rawUrl: string): boolean {
+  try {
+    return /(^|\.)maracuya\.(ru|dev)$/i.test(new URL(rawUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Converts the old hard-coded default project to a normal project. Every
+ * legacy document receives the old project id BEFORE the neutral default is
+ * promoted, so the data never becomes visible under the new empty project.
+ *
+ * The active-project setting is deliberately untouched: a QA who was working
+ * in Maracuya continues to work in exactly that project after restart.
+ */
+export async function migrateLegacyMaracuyaDefaultProject(
+  store: Store,
+  candidate?: ProjectDoc,
+): Promise<number> {
+  if (!hasProjectSupport(store)) return 0;
+  const legacy =
+    candidate ??
+    ((await store.projects.findOne({ isDefault: true })) as ProjectDoc | null);
+  if (!legacy || !isLegacyMaracuyaDefault(legacy)) return 0;
+  if (!legacy._id) {
+    throw new Error("legacy Maracuya project has no ObjectId");
+  }
+
+  const normalizedLegacy = await normalizeLegacyMaracuyaProject(store, legacy);
+  const legacyProjectId = String(normalizedLegacy._id);
+  const migrated = await stampLegacyProjectScopedDocuments(
+    store,
+    legacyProjectId,
+  );
+
+  let neutral = await findNeutralDefaultProject(store);
+  if (!neutral) {
+    const doc = newNeutralDefaultProject(false);
+    const result = await store.projects.insertOne(doc);
+    neutral = { ...doc, _id: result.insertedId };
+  }
+
+  // This order is crash-safe: the prepared neutral record persists before the
+  // old default is cleared, and ensureDefaultProject can promote it on retry.
+  await store.projects.updateOne(
+    { _id: normalizedLegacy._id },
+    { $unset: { isDefault: "" } },
+  );
+  await store.projects.updateOne(
+    { _id: neutral._id },
+    { $set: { isDefault: true } },
+  );
+  return migrated;
+}
+
+/**
+ * Backfills all top-level project-owned legacy documents. Collections whose
+ * ownership is derived from a run/session (run_events, diagnoses, agent
+ * events) intentionally have no projectId and are not modified here.
+ */
+async function stampLegacyProjectScopedDocuments(
+  store: Store,
+  projectId: string,
+): Promise<number> {
+  type ProjectScopedCollection = {
+    updateMany: (
+      filter: Record<string, unknown>,
+      update: { $set: Record<string, unknown> },
+    ) => Promise<{ modifiedCount: number }>;
+  };
+  const collections = store as unknown as Record<
+    string,
+    ProjectScopedCollection | undefined
+  >;
+  const names = [
+    "runs",
+    "overrides",
+    "vaultAccounts",
+    "vaultSessions",
+    "knownIssues",
+    "customScenarios",
+    "testAssets",
+    "schedules",
+    "visualBaselines",
+    "catalogGroups",
+    "scenarioGroups",
+    "browserProfiles",
+    "aiAgentSessions",
+  ];
+  let migrated = 0;
+  for (const name of names) {
+    const collection = collections[name];
+    if (!collection) continue;
+    const result = await collection.updateMany(
+      { projectId: { $exists: false } },
+      { $set: { projectId } },
+    );
+    migrated += result.modifiedCount;
+  }
+
+  // Platform-wide LLM connections/policies must remain global; only legacy
+  // project-scope records are claimed by the former Maracuya project.
+  for (const name of ["llmConnections", "llmPolicies"]) {
+    const collection = collections[name];
+    if (!collection) continue;
+    const result = await collection.updateMany(
+      { scope: "project", projectId: { $exists: false } },
+      { $set: { projectId } },
+    );
+    migrated += result.modifiedCount;
+  }
+  return migrated;
+}
+
+/** Keeps the old project usable after it is no longer the platform default. */
+async function normalizeLegacyMaracuyaProject(
+  store: Store,
+  project: ProjectDoc,
+): Promise<ProjectDoc> {
+  let changed = false;
+  const targets = (project.targets ?? []).map((target) => {
+    const builtin = BUILTIN_GATEWAY_TARGETS[target.env];
+    if (
+      target.riskClass !== undefined &&
+      (!builtin || target.sessionCookieName !== undefined)
+    ) {
+      return target;
+    }
+    changed = true;
+    return {
+      ...target,
+      riskClass: target.riskClass ?? (target.env === "prod" ? "live" : "safe"),
+      ...(builtin
+        ? {
+            sessionCookieName:
+              target.sessionCookieName ?? builtin.sessionCookieName,
+            sessionCookieDomain:
+              target.sessionCookieDomain ?? builtin.sessionCookieDomain,
+          }
+        : {}),
+    };
+  });
+  const sourceRefs =
+    project.packRefs && project.packRefs.length > 0
+      ? project.packRefs
+      : [
+          { id: "generic-web", version: "1" },
+          { id: "maracuya", version: MARACUYA_PACK.version },
+        ];
+  // This migration must preserve the exact imported version: runs and reports
+  // may rely on that immutable source. Only old projects that predate the
+  // product-pack field receive a missing Maracuya reference.
+  const packRefs = sourceRefs.some((ref) => ref.id === "maracuya")
+    ? sourceRefs
+    : [...sourceRefs, { id: "maracuya", version: MARACUYA_PACK.version }];
+  if (
+    !project.packRefs ||
+    project.packRefs.length === 0 ||
+    packRefs.length !== sourceRefs.length
+  ) {
+    changed = true;
+  }
+  if (!changed) return project;
+  await store.projects.updateOne(
+    { _id: project._id },
+    { $set: { targets, packRefs } },
+  );
+  return { ...project, targets, packRefs };
 }
 
 /**

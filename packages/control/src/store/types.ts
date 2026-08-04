@@ -1159,10 +1159,12 @@ export interface ProjectDoc {
   targets: TargetProfile[];
   /** Enabled compile-time packs. generic-web is implicit and always enabled. */
   packRefs?: Array<{ id: string; version: string }>;
+  /** Internal bootstrap marker for the neutral, first-run project. */
+  bootstrap?: "neutral-default-v1";
   /** Id активной цели проекта (см. TargetProfile.id); пусто = целей ещё нет. */
   activeTargetId?: string;
   /**
-   * Дефолтный проект («maracuya»), сеемый автоматически при первом обращении
+   * Нейтральный дефолтный проект, сеемый автоматически при первом обращении
    * (см. ensureDefaultProject) — ровно один такой проект. Нельзя удалить
    * (см. DELETE /projects/:id).
    */

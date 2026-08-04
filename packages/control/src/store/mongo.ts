@@ -36,6 +36,7 @@ import type {
 import { log } from "../log.js";
 import {
   dedupeDefaultProjects,
+  migrateLegacyMaracuyaDefaultProject,
   migrateLegacyCatalogGroupsToDefaultProject,
 } from "./projects.js";
 
@@ -197,6 +198,16 @@ export class Store {
     // sessionId), события сессии — постраничная выборка по (sessionId, seq).
     await this.aiAgentSessions.createIndex({ sessionId: 1 }, { unique: true });
     await this.aiAgentEvents.createIndex({ sessionId: 1, seq: 1 });
+    // Сначала переносим прежний дефолт Maracuya в обычный проект. Внутри
+    // миграции legacy-документы получают его projectId ДО появления нового
+    // нейтрального default, поэтому они не оказываются в пустом проекте.
+    const migratedLegacyMaracuya =
+      await migrateLegacyMaracuyaDefaultProject(this);
+    if (migratedLegacyMaracuya > 0) {
+      log.info("projects: legacy Maracuya data assigned to project", {
+        migrated: migratedLegacyMaracuya,
+      });
+    }
     // Проекты (см. код-ревью FIX1, HIGH): ДЕДУП дублей isDefault:true —
     // СНАЧАЛА, до создания уникального индекса (иначе создание индекса на
     // уже дублирующихся данных упадёт с E11000). Дедуп схлопывает старые

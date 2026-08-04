@@ -25,6 +25,7 @@ import { LiveHub } from "../live/hub.js";
 import { FakeCollection, type Doc } from "./fakeMongo.js";
 import {
   DEFAULT_PROJECT_NAME,
+  LEGACY_MARACUYA_PROJECT_NAME,
   activeProjectStamp,
   dedupeDefaultProjects,
   ensureDefaultProject,
@@ -159,21 +160,16 @@ async function req(
   };
 }
 
-// ── Сид дефолтного проекта ──────────────────────────────────────────────────
+// ── Сид нейтрального дефолтного проекта ─────────────────────────────────────
 
-test("ensureDefaultProject: сеет «maracuya» с целями dev/prod/local, активная — dev, идемпотентно", async () => {
+test("ensureDefaultProject: на чистой БД сеет нейтральный проект без цели и product pack, идемпотентно", async () => {
   const { store, projects, settings } = makeStore();
   const project = await ensureDefaultProject(store);
   assert.equal(project.name, DEFAULT_PROJECT_NAME);
   assert.equal(project.isDefault, true);
-  assert.equal(project.targets.length, 3);
-  assert.deepEqual(project.targets.map((t) => t.env).sort(), [
-    "dev",
-    "local",
-    "prod",
-  ]);
-  const devTarget = project.targets.find((t) => t.env === "dev")!;
-  assert.equal(project.activeTargetId, devTarget.id);
+  assert.deepEqual(project.targets, []);
+  assert.equal(project.activeTargetId, undefined);
+  assert.deepEqual(project.packRefs, [{ id: "generic-web", version: "1" }]);
   assert.equal(projects.docs.length, 1);
 
   const again = await ensureDefaultProject(store);
@@ -182,6 +178,100 @@ test("ensureDefaultProject: сеет «maracuya» с целями dev/prod/local
 
   const active = await settings.findOne({ _id: "active" });
   assert.equal(active?.projectId, String(project._id));
+});
+
+test("ensureDefaultProject: старый default Maracuya становится обычным, а legacy-данные закрепляются за ним", async () => {
+  const projects = new FakeCollection();
+  const settings = new FakeCollection();
+  const scoped = Object.fromEntries(
+    [
+      "runs",
+      "overrides",
+      "vaultAccounts",
+      "vaultSessions",
+      "knownIssues",
+      "customScenarios",
+      "testAssets",
+      "schedules",
+      "visualBaselines",
+      "catalogGroups",
+      "scenarioGroups",
+      "browserProfiles",
+      "aiAgentSessions",
+      "llmConnections",
+      "llmPolicies",
+    ].map((name) => [name, new FakeCollection()]),
+  ) as Record<string, FakeCollection>;
+  const store = { projects, settings, ...scoped } as unknown as Store;
+  const legacyId = new ObjectId();
+  projects.docs.push({
+    _id: legacyId,
+    name: LEGACY_MARACUYA_PROJECT_NAME,
+    createdAt: new Date("2026-01-01"),
+    targets: [
+      {
+        id: "dev-target",
+        name: "dev",
+        env: "dev",
+        webUrl: "https://chat.maracuya.dev",
+        apiUrl: "https://api.maracuya.dev/gateway/api/v1",
+      },
+    ],
+    activeTargetId: "dev-target",
+    packRefs: [{ id: "maracuya", version: "old-pack" }],
+    isDefault: true,
+  });
+  settings.docs.push({
+    _id: "active" as never,
+    projectId: String(legacyId),
+  });
+  for (const [name, collection] of Object.entries(scoped)) {
+    if (name === "llmConnections" || name === "llmPolicies") {
+      collection.docs.push({ _id: new ObjectId(), scope: "project" });
+      collection.docs.push({ _id: new ObjectId(), scope: "platform" });
+    } else {
+      collection.docs.push({ _id: new ObjectId(), marker: name });
+    }
+  }
+
+  const neutral = await ensureDefaultProject(store);
+  assert.equal(neutral.name, DEFAULT_PROJECT_NAME);
+  assert.equal(neutral.isDefault, true);
+  assert.deepEqual(neutral.targets, []);
+  assert.deepEqual(neutral.packRefs, [{ id: "generic-web", version: "1" }]);
+
+  const migratedLegacy = projects.docs.find(
+    (doc) => String(doc._id) === String(legacyId),
+  )!;
+  assert.equal(migratedLegacy.isDefault, undefined);
+  assert.equal(migratedLegacy.activeTargetId, "dev-target");
+  assert.equal((migratedLegacy.targets as Array<{ id: string }>)[0]?.id, "dev-target");
+  assert.ok(
+    (migratedLegacy.packRefs as Array<{ id: string }>).some(
+      (ref) => ref.id === "maracuya",
+    ),
+  );
+  assert.equal(
+    (migratedLegacy.packRefs as Array<{ id: string; version: string }>).find(
+      (ref) => ref.id === "maracuya",
+    )?.version,
+    "old-pack",
+  );
+  assert.equal(settings.docs[0]?.projectId, String(legacyId));
+
+  for (const [name, collection] of Object.entries(scoped)) {
+    const docs = collection.docs;
+    if (name === "llmConnections" || name === "llmPolicies") {
+      assert.equal(docs[0]?.projectId, String(legacyId), name);
+      assert.equal(docs[1]?.projectId, undefined, name);
+    } else {
+      assert.equal(docs[0]?.projectId, String(legacyId), name);
+    }
+  }
+
+  const again = await ensureDefaultProject(store);
+  assert.equal(String(again._id), String(neutral._id));
+  assert.equal(projects.docs.length, 2);
 });
 
 test("GET /projects: сеет дефолтный проект при первом обращении, если проектов ещё нет", async () => {
