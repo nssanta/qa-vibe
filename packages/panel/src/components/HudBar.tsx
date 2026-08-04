@@ -2,8 +2,10 @@ import {
   isPhosphorTheme,
   useSecondsSince,
   useSelectedEnv,
+  useFetch,
   type Theme,
 } from "../hooks";
+import { getActiveProject } from "../api/projects";
 import type { RunsHealth } from "../runStats";
 import { IconLogoMark } from "./icons";
 import { ProjectSwitcher } from "./ProjectSwitcher";
@@ -65,6 +67,10 @@ export function HudBar({
   health: RunsHealth | null;
 }): JSX.Element {
   const [env] = useSelectedEnv();
+  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), {
+    intervalMs: 30000,
+  });
+  const target = activeProjectQuery.data?.target ?? null;
   const secondsAgo = useSecondsSince(updatedAt);
   const phosphor = isPhosphorTheme(theme);
 
@@ -86,7 +92,9 @@ export function HudBar({
         <ProjectSwitcher />
         <span className="hud-bar__item">
           <span className="hud-bar__k">TARGET</span>
-          <span className={`hud-bar__env hud-bar__env--${env}`}>{env}</span>
+          <span className={`hud-bar__env hud-bar__env--${target?.riskClass === "live" ? env : "safe"}`}>
+            {target?.name ?? "—"}
+          </span>
         </span>
         <span className="hud-bar__item">
           <span className="hud-bar__k">SYNC</span>
