@@ -1,6 +1,4 @@
 import { Router } from "express";
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import type { Store } from "../../store/mongo.js";
 import type { Runner } from "../../runner/runner.js";
 import type {
@@ -57,38 +55,8 @@ const TIMEOUT_KEYS = [
   "download",
 ] as const;
 
-/**
- * Читает id сценариев из catalog.json (тот же файл, что читает GET /catalog) —
- * для валидации `scenarioIds` при создании/правке набора. Ошибку чтения не
- * бросаем наверх (пустой каталог означает, что валидными останутся только
- * `custom.*` id — не блокируем CRUD набора из-за временной недоступности файла).
- *
- * @param catalogPath Путь к catalog.json.
- * @returns Множество id встроенных сценариев.
- */
-async function readCatalogIds(catalogPath: string): Promise<Set<string>> {
-  try {
-    const raw = JSON.parse(await readFile(resolve(catalogPath), "utf8")) as {
-      scenarios?: { id: string }[];
-    };
-    return new Set((raw.scenarios ?? []).map((s) => s.id));
-  } catch {
-    return new Set();
-  }
-}
-
-/**
- * Валидирует `scenarioIds` тела запроса: непустой массив строк, каждая —
- * либо кастомный сценарий (`custom.*`), либо существующий id из catalog.json.
- *
- * @param ids Сырое значение поля `scenarioIds` из тела запроса.
- * @param catalogIds Множество id встроенных сценариев (см. {@link readCatalogIds}).
- * @returns Текст ошибки или null, если валидно.
- */
-function validateScenarioIds(
-  ids: unknown,
-  catalogIds: ReadonlySet<string>,
-): string | null {
+/** Набор QA состоит только из редактируемых тестов проекта. */
+function validateScenarioIds(ids: unknown): string | null {
   if (!Array.isArray(ids) || ids.length === 0) {
     return "scenarioIds должен быть непустым массивом";
   }
@@ -96,8 +64,8 @@ function validateScenarioIds(
     if (typeof id !== "string" || id.trim() === "") {
       return "scenarioIds должен содержать только непустые строки";
     }
-    if (!id.startsWith("custom.") && !catalogIds.has(id)) {
-      return `сценарий "${id}" не найден в каталоге`;
+    if (!id.startsWith("custom.")) {
+      return `сценарий "${id}" не является своим тестом проекта`;
     }
   }
   return null;
@@ -420,8 +388,7 @@ export function scenarioGroupsRouter(deps: {
       res.status(400).json({ error: "title обязателен" });
       return;
     }
-    const catalogIds = await readCatalogIds(deps.catalogPath);
-    const idsError = validateScenarioIds(scenarioIds, catalogIds);
+    const idsError = validateScenarioIds(scenarioIds);
     if (idsError) {
       res.status(400).json({ error: idsError });
       return;
@@ -470,8 +437,7 @@ export function scenarioGroupsRouter(deps: {
       res.status(400).json({ error: "title обязателен" });
       return;
     }
-    const catalogIds = await readCatalogIds(deps.catalogPath);
-    const idsError = validateScenarioIds(scenarioIds, catalogIds);
+    const idsError = validateScenarioIds(scenarioIds);
     if (idsError) {
       res.status(400).json({ error: idsError });
       return;
