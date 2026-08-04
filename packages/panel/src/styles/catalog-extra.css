@@ -4,6 +4,11 @@
    ТОЛЬКО переменные тем (var(--...)), без хардкода цветов. */
 
 /* ── Блок «Мои папки» — отступ от секции с аккордеонами по suite ─────────── */
+
+.catalog-folders__intro {
+  margin: 2px 0 14px;
+  line-height: 1.55;
+}
 .catalog-folders {
   margin-top: 16px;
 }
@@ -39,12 +44,16 @@
   width: 3px;
   border-radius: 0 2px 2px 0;
   background: color-mix(in srgb, var(--suite-accent) 65%, transparent);
-  box-shadow: 2px 0 8px -4px color-mix(in srgb, var(--suite-accent) 45%, transparent);
+  box-shadow: 2px 0 8px -4px
+    color-mix(in srgb, var(--suite-accent) 45%, transparent);
   pointer-events: none;
 }
 
 .catalog-folders .panel-block__header h2::before {
-  background: linear-gradient(var(--suite-accent), color-mix(in srgb, var(--suite-accent) 45%, transparent));
+  background: linear-gradient(
+    var(--suite-accent),
+    color-mix(in srgb, var(--suite-accent) 45%, transparent)
+  );
   box-shadow: 0 0 8px color-mix(in srgb, var(--suite-accent) 45%, transparent);
 }
 
@@ -119,8 +128,10 @@
    .suite-accordion в styles.css: полоска слева + едва заметное свечение,
    --suite-accent приходит инлайн-стилем от родителя. */
 .catalog-folder-section--accent {
-  border-left: 3px solid color-mix(in srgb, var(--suite-accent) 60%, var(--border));
-  box-shadow: inset 3px 0 10px -7px color-mix(in srgb, var(--suite-accent) 50%, transparent);
+  border-left: 3px solid
+    color-mix(in srgb, var(--suite-accent) 60%, var(--border));
+  box-shadow: inset 3px 0 10px -7px
+    color-mix(in srgb, var(--suite-accent) 50%, transparent);
 }
 
 /* Пока тащат строку над категоризированной папкой — сигнал "сюда можно

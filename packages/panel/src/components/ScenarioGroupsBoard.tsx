@@ -90,7 +90,7 @@ export function ScenarioGroupsBoard({
         style={MY_SETS_ACCENT_STYLE}
       >
         <div className="panel-block__header">
-          <h2>Мои наборы</h2>
+          <h2>Наборы запуска</h2>
         </div>
         <Banner kind="info">
           Именованные наборы сценариев скоро появятся — модуль ещё не подключён
@@ -131,7 +131,7 @@ export function ScenarioGroupsBoard({
       style={MY_SETS_ACCENT_STYLE}
     >
       <div className="panel-block__header">
-        <h2>Мои наборы</h2>
+        <h2>Наборы запуска</h2>
         <div className="panel-block__header-actions">
           <span className="hint">{groups.length} набор(ов)</span>
           {editingGroup !== null && (
@@ -175,9 +175,9 @@ export function ScenarioGroupsBoard({
         <div className="empty-state">
           <div className="empty-state__title">▸ Наборов пока нет</div>
           <div className="empty-state__hint">
-            Отметь чекбоксами нужные сценарии в каталоге выше и жми «Сохранить
-            как набор» — потом он запускается одной кнопкой из «Моих наборов» на
-            дашборде.
+            Отметь чекбоксами нужные тесты проекта выше и нажми «Сохранить как
+            набор». Это только список для быстрого запуска: сами тесты не
+            копируются и не меняются.
           </div>
         </div>
       )}

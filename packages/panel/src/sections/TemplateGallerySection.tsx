@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { ApiError, getScenarioTemplates, takeScenarioTemplate } from "../api";
+import { getActiveProject } from "../api/projects";
 import { ApiErrorBanner } from "../components/Banner";
 import { SkeletonRows } from "../components/Skeleton";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
@@ -23,11 +24,15 @@ export function TemplateGallerySection({
   const { data, error, loading } = useFetch((signal) =>
     getScenarioTemplates(signal),
   );
+  const activeProjectQuery = useFetch((signal) => getActiveProject(signal), {
+    intervalMs: 30000,
+  });
   const [query, setQuery] = useState("");
   // id заготовки, которую сейчас «берём» — чтобы заблокировать её кнопку.
   const [taking, setTaking] = useState<string | null>(null);
 
   const templates = data?.templates ?? [];
+  const activeProjectName = activeProjectQuery.data?.project.name;
 
   // Фильтр по названию/описанию/категории (регистронезависимо).
   const filtered = useMemo(() => {
@@ -56,7 +61,9 @@ export function TemplateGallerySection({
     setTaking(tpl.id);
     try {
       const res = await takeScenarioTemplate(tpl.id);
-      pushSuccessToast("Заготовка добавлена в «Мои тесты» — открываю редактор");
+      pushSuccessToast(
+        "Шаблон скопирован в «Тесты проекта» — открываю редактор",
+      );
       navigate({ name: "create", editId: res.scenario.id });
     } catch (err) {
       const msg =
@@ -78,11 +85,20 @@ export function TemplateGallerySection({
         data-augmented-ui="tl-clip br-clip border"
       >
         <div className="panel-block__header">
-          <h2>Галерея заготовок</h2>
+          <h2>Шаблоны тестов</h2>
           <span className="hint">
-            универсальные — для любого сайта; domain-шаблоны — только для своего pack
+            {activeProjectName === undefined
+              ? "стартовые сценарии для любого сайта или подключённого pack"
+              : `стартовые сценарии для проекта «${activeProjectName}»`}
           </span>
         </div>
+
+        <p className="gallery__intro hint">
+          Это не готовые запуски. «Создать свой тест» сделает отдельную
+          редактируемую копию в текущем проекте. Универсальные шаблоны подходят
+          любому сайту; шаблоны pack-а — только продукту, для которого этот pack
+          подключён.
+        </p>
 
         <input
           type="text"
@@ -98,9 +114,27 @@ export function TemplateGallerySection({
 
         {!loading && error === null && grouped.length === 0 && (
           <div className="empty-state">
-            <div className="empty-state__title">▸ Ничего не найдено</div>
+            <div className="empty-state__title">
+              ▸{" "}
+              {query.trim() === "" ? "Шаблонов пока нет" : "Ничего не найдено"}
+            </div>
             <div className="empty-state__hint">
-              Измени запрос или очисти поиск.
+              {query.trim() === "" ? (
+                <>
+                  Можно сразу собрать свой тест для текущего проекта.
+                  Подключённый test pack добавит свои специализированные
+                  шаблоны.{" "}
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => navigate({ name: "create" })}
+                  >
+                    Создать тест
+                  </button>
+                </>
+              ) : (
+                "Измени запрос или очисти поиск."
+              )}
             </div>
           </div>
         )}
@@ -122,12 +156,12 @@ export function TemplateGallerySection({
                       title={
                         tpl.packId === "generic-web"
                           ? "Стартовая заготовка для любого web-проекта"
-                          : `Шаблон подключённого pack: ${tpl.packId}`
+                          : `Шаблон подключённого test pack-а: ${tpl.packId}`
                       }
                     >
                       {tpl.packId === "generic-web"
-                        ? "◌ универсальный"
-                        : `⌁ ${tpl.packId}`}
+                        ? "универсальный"
+                        : `pack: ${tpl.packId}`}
                     </span>
                     {tpl.requiresAuth && (
                       <span
@@ -139,15 +173,22 @@ export function TemplateGallerySection({
                     )}
                   </div>
                   <p className="gallery-card__desc">{tpl.description}</p>
+                  <p className="gallery-card__source hint">
+                    {tpl.packId === "generic-web"
+                      ? "Источник: универсальная библиотека"
+                      : `Источник: подключённый pack «${tpl.packId}»`}
+                  </p>
                   {tpl.needsCustomization && (
                     <p className="gallery-card__notice">
-                      Сначала открой как свой и замени пример пути, текста или
-                      селектора под этот сайт.
+                      Перед запуском создай свою копию и замени пример URL,
+                      текста или селектора под свой сайт.
                     </p>
                   )}
                   <div
                     className="gallery-card__steps"
-                    title={tpl.steps.map((s) => stepTypeLabel(s.type)).join(" → ")}
+                    title={tpl.steps
+                      .map((s) => stepTypeLabel(s.type))
+                      .join(" → ")}
                   >
                     {tpl.steps.map((s, i) => (
                       <span
@@ -168,7 +209,9 @@ export function TemplateGallerySection({
                       onClick={() => void take(tpl)}
                       disabled={taking !== null}
                     >
-                      {taking === tpl.id ? "Беру…" : "Взять как свой →"}
+                      {taking === tpl.id
+                        ? "Создаю копию…"
+                        : "Создать свой тест →"}
                     </button>
                   </div>
                 </article>
