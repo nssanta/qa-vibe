@@ -52,11 +52,13 @@ function ManagedCaptureWorkspace({
   account,
   onCreated,
   onClose,
+  onCaptureActiveChange,
 }: {
   initial: BrowserSessionCapture;
   account: CaptureAccount;
   onCreated: () => void;
   onClose: () => void;
+  onCaptureActiveChange: (id: string | null) => void;
 }): JSX.Element {
   const [capture, setCapture] = useState(initial);
   const [revision, setRevision] = useState(1);
@@ -159,6 +161,7 @@ function ManagedCaptureWorkspace({
         ...(account.service ? { service: account.service } : {}),
         ...(account.authMethod ? { authMethod: account.authMethod } : {}),
       });
+      onCaptureActiveChange(null);
       pushSuccessToast(`Сессия для «${account.email}» сохранена в Vault`);
       onCreated();
       onClose();
@@ -168,6 +171,7 @@ function ManagedCaptureWorkspace({
   const cancel = (): void => {
     void act("cancel", async () => {
       await cancelBrowserSessionCapture(capture.id);
+      onCaptureActiveChange(null);
       onClose();
     });
   };
@@ -237,10 +241,13 @@ export function BrowserSessionCaptureWorkspace({
   account,
   onCreated,
   onClose,
+  onCaptureActiveChange,
 }: {
   account: CaptureAccount;
   onCreated: () => void;
   onClose: () => void;
+  /** Parent uses this id to cancel on Escape, overlay close or back navigation. */
+  onCaptureActiveChange: (id: string | null) => void;
 }): JSX.Element {
   const active = useFetch((signal) => getActiveProject(signal));
   const targets = (active.data?.project.targets ?? []).filter((target) => target.env === account.env);
@@ -256,7 +263,7 @@ export function BrowserSessionCaptureWorkspace({
   }, [account.env, active.data?.target, targetId, targets]);
 
   if (capture) {
-    return <ManagedCaptureWorkspace initial={capture} account={account} onCreated={onCreated} onClose={onClose} />;
+    return <ManagedCaptureWorkspace initial={capture} account={account} onCreated={onCreated} onClose={onClose} onCaptureActiveChange={onCaptureActiveChange} />;
   }
 
   const open = async (): Promise<void> => {
@@ -271,6 +278,7 @@ export function BrowserSessionCaptureWorkspace({
         targetId,
       });
       setCapture(started.capture);
+      onCaptureActiveChange(started.capture.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
