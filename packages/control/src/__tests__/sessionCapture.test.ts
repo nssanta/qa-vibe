@@ -184,3 +184,34 @@ test("managed capture rejects a target outside the selected account environment"
     await api.close();
   }
 });
+
+test("cancelled managed capture drops its frame and process-local record without Vault write", async () => {
+  const api = makeApi();
+  try {
+    const start = await json(`${api.url}/api/v1/qa/vault/session-captures`, "POST", {
+      env: "dev",
+      role: "user",
+      email: "qa@example.test",
+      targetId: "target-dev",
+    });
+    assert.equal(start.status, 201);
+    const id = (start.json.capture as { id: string }).id;
+    assert.ok(id);
+
+    const cancelled = await json(
+      `${api.url}/api/v1/qa/vault/session-captures/${id}`,
+      "DELETE",
+    );
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.json.ok, true);
+    assert.equal(api.runtime.closed, true);
+    assert.equal(api.sessions.docs.length, 0);
+
+    const state = await fetch(`${api.url}/api/v1/qa/vault/session-captures/${id}`);
+    assert.equal(state.status, 404);
+    const frame = await fetch(`${api.url}/api/v1/qa/vault/session-captures/${id}/frame`);
+    assert.equal(frame.status, 404);
+  } finally {
+    await api.close();
+  }
+});

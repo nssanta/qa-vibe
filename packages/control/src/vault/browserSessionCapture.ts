@@ -234,7 +234,12 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
     record.snapshot.status = "saved";
     record.snapshot.sessionId = sessionId;
     await this.closeRuntime(record);
-    return this.copy(record.snapshot);
+    const snapshot = this.copy(record.snapshot);
+    // The response above is the only need for a terminal capture snapshot.
+    // Keeping it in this process-local map would retain opaque session metadata
+    // indefinitely despite the browser and encrypted Vault write being done.
+    this.captures.delete(id);
+    return snapshot;
   }
 
   async cancel(id: string): Promise<boolean> {
@@ -245,6 +250,7 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
     }
     record.snapshot.status = "cancelled";
     await this.closeRuntime(record);
+    this.captures.delete(id);
     return true;
   }
 
@@ -253,6 +259,7 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
     if (!record || record.snapshot.status !== "waiting_for_login") return;
     record.snapshot.status = "expired";
     await this.closeRuntime(record);
+    this.captures.delete(id);
   }
 
   private requireActive(id: string): CaptureRecord {
