@@ -9,12 +9,12 @@ import {
   putCatalogOverride,
 } from "../api";
 import {
-  copyBuiltinScenario,
   copyCustomScenario,
   listCatalogGroups,
   moveScenario,
 } from "../api/catalogGroups";
 import { getActiveProject, listProjects } from "../api/projects";
+import { getActiveProjectTestPackInventory } from "../api/testPacks";
 import { suiteAccentStyle } from "../catalogAccent";
 import { listScenarioGroups, type ScenarioGroup } from "../api/scenarioGroups";
 import { AccountPicker } from "../components/AccountPicker";
@@ -37,6 +37,7 @@ import { ScenarioGroupsBoard } from "../components/ScenarioGroupsBoard";
 import { Select, type SelectOption } from "../components/Select";
 import { SelectionBar } from "../components/SelectionBar";
 import { SkeletonRows } from "../components/Skeleton";
+import { TestPackExplorer } from "../components/TestPackExplorer";
 import { IconChevron } from "../components/icons";
 import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import {
@@ -58,8 +59,9 @@ import "../styles/catalog-search.css";
 import "../styles/scenario-groups.css";
 
 /**
- * Страница каталога: аккордеоны по suite, чипы, счётчики, инлайн-override,
- * запуск + «Мои папки» (свои папки кастомных сценариев, drag&drop, копирование).
+ * Единая библиотека текущего проекта. Свои редактируемые тесты и подключённые
+ * immutable e2e packs намеренно разделены: legacy-каталог не маскируется под
+ * актуальный acceptance inventory.
  */
 export function CatalogSection({
   navigate,
@@ -74,7 +76,7 @@ export function CatalogSection({
   );
   // Начальный поиск может прийти из деталки прогона («Открыть в Каталоге →»).
   const [search, setSearch] = useState(() => takeCatalogSearchIntent());
-  const [customOnly, setCustomOnly] = useState(false);
+  const [libraryTab, setLibraryTab] = useState<"own" | "packs">("own");
   const [openSuites, setOpenSuites] = useState<Set<string>>(new Set());
   const [patch, setPatch] = useState<OverridesPatch>({});
   const [archivingIds, setArchivingIds] = useState<Set<string>>(new Set());
@@ -121,6 +123,22 @@ export function CatalogSection({
     intervalMs: 30000,
   });
   const activeProjectId = activeProjectFetch.data?.project?._id ?? "";
+  const activeProject = activeProjectFetch.data?.project;
+  const activePackRef = activeProject?.packRefs?.find(
+    (ref) => ref.id === "maracuya" && ref.version !== "",
+  );
+  const activePackVersion = activePackRef?.version ?? "";
+  const activePackInventoryFetch = useFetch(
+    (signal) =>
+      activePackRef
+        ? getActiveProjectTestPackInventory(
+            activePackRef.id,
+            activePackRef.version,
+            signal,
+          )
+        : Promise.resolve(null),
+    { intervalMs: 30000, deps: [activePackVersion] },
+  );
   const targetForEnv = (env: string) =>
     activeProjectFetch.data?.project.targets.find(
       (target) => target.env === env,
@@ -184,11 +202,14 @@ export function CatalogSection({
     scenarioGroups.find((g) => g.name === editingGroupName) ?? null;
 
   const scenarios = data?.scenarios ?? [];
-
-  const customCount = useMemo(
-    () => scenarios.filter((s) => s.kind === "custom").length,
+  /** Только редактируемые тесты QA. Встроенные legacy-сценарии остаются в
+   * исторических прогонах, но не смешиваются с immutable pack inventory. */
+  const ownScenarios = useMemo(
+    () => scenarios.filter((scenario) => scenario.kind === "custom"),
     [scenarios],
   );
+
+  const customCount = ownScenarios.length;
 
   const groupOptions: SelectOption[] = useMemo(
     () => [
@@ -208,11 +229,7 @@ export function CatalogSection({
 
   const searchQuery = search.trim();
 
-  const baseScenarios = useMemo(
-    () =>
-      customOnly ? scenarios.filter((s) => s.kind === "custom") : scenarios,
-    [scenarios, customOnly],
-  );
+  const baseScenarios = ownScenarios;
 
   // Умный поиск: непустой запрос — ранжированные fuzzy-совпадения по нескольким
   // полям с подсветкой (см. ../search). Пустой запрос — ведём себя как раньше,
@@ -249,22 +266,20 @@ export function CatalogSection({
   }, [filtered]);
 
   /**
-   * Похожие тесты (лексически) для карточки — сравниваем с ПОЛНЫМ каталогом
-   * (не с отфильтрованным), чтобы «похожее» не пряталось из-за поиска/фильтра
-   * «только свои». Сама функция — чистый search.ts, здесь только замыкание.
+   * Похожие тесты (лексически) сравниваем только между своими сценариями —
+   * pack и legacy-наследие не должны подмешиваться в редактор QA.
    */
   const getSimilarFor = (s: ScenarioMeta) =>
-    findSimilarScenarios(s, scenarios, 5);
+    findSimilarScenarios(s, ownScenarios, 5);
 
-  /** Клик по «похожему» — переводим поиск на его id; снимаем «только свои», если он спрятал бы результат. */
+  /** Клик по похожему тесту переводит поиск на его id. */
   const selectSimilar = (id: string): void => {
-    const target = scenarios.find((s) => s.id === id);
+    const target = ownScenarios.find((s) => s.id === id);
     if (target === undefined) return;
-    if (customOnly && target.kind !== "custom") setCustomOnly(false);
     setSearch(target.id);
   };
 
-  const quarantinedCount = scenarios.filter(
+  const quarantinedCount = ownScenarios.filter(
     (s) => effectiveOverride(s, patch).quarantined === true,
   ).length;
 
@@ -398,17 +413,11 @@ export function CatalogSection({
     }
   };
 
-  /**
-   * Копировать сценарий: свой (custom.*) → новая копия рядом в той же папке;
-   * встроенный (код-сценарий) → копия «как свой» в дефолтной папке `custom`.
-   */
+  /** Копировать свой сценарий в новую редактируемую копию рядом. */
   const copyScenario = async (scenario: ScenarioMeta): Promise<void> => {
     setCopyingIds((prev) => new Set(prev).add(scenario.id));
     try {
-      const res =
-        scenario.kind === "custom"
-          ? await copyCustomScenario(scenario.id)
-          : await copyBuiltinScenario(scenario.id);
+      const res = await copyCustomScenario(scenario.id);
       pushSuccessToast(`Копия «${res.scenario.title}» создана`, () =>
         setSearch(res.scenario.title),
       );
@@ -490,7 +499,7 @@ export function CatalogSection({
   /** Массово переместить выбранные (чекбоксами) свои тесты в папку bulkMoveTarget. */
   const runBulkMove = async (): Promise<void> => {
     const ids = Array.from(selectedIds).filter(
-      (id) => scenarios.find((s) => s.id === id)?.kind === "custom",
+      (id) => ownScenarios.some((s) => s.id === id),
     );
     if (ids.length === 0) return;
     setBulkMoving(true);
@@ -517,7 +526,7 @@ export function CatalogSection({
   /** Массово скопировать выбранные (чекбоксами) свои тесты — по одному через copyCustomScenario. */
   const runBulkCopy = async (): Promise<void> => {
     const ids = Array.from(selectedIds).filter(
-      (id) => scenarios.find((s) => s.id === id)?.kind === "custom",
+      (id) => ownScenarios.some((s) => s.id === id),
     );
     if (ids.length === 0) return;
     setBulkCopying(true);
@@ -539,7 +548,7 @@ export function CatalogSection({
   /** Массово архивировать (мягко удалить) выбранные свои тесты — с одним подтверждением на всю пачку. */
   const runBulkDelete = async (): Promise<void> => {
     const ids = Array.from(selectedIds).filter(
-      (id) => scenarios.find((s) => s.id === id)?.kind === "custom",
+      (id) => ownScenarios.some((s) => s.id === id),
     );
     if (ids.length === 0) return;
     const ok = await confirmDialog({
@@ -647,10 +656,9 @@ export function CatalogSection({
 
   const selectedCustomCount = useMemo(
     () =>
-      Array.from(selectedIds).filter(
-        (id) => scenarios.find((s) => s.id === id)?.kind === "custom",
-      ).length,
-    [selectedIds, scenarios],
+      Array.from(selectedIds).filter((id) => ownScenarios.some((s) => s.id === id))
+        .length,
+    [selectedIds, ownScenarios],
   );
 
   return (
@@ -660,7 +668,7 @@ export function CatalogSection({
         data-augmented-ui="tl-clip br-clip border"
       >
         <div className="panel-block__header">
-          <h2>Тесты проекта</h2>
+          <h2>Библиотека тестов</h2>
           <div className="panel-block__header-actions">
             {activeProjectFetch.data?.project.name !== undefined && (
               <span className="hint">
@@ -668,8 +676,14 @@ export function CatalogSection({
               </span>
             )}
             <span className="hint">
-              {data !== null ? `${filtered.length} из ${scenarios.length}` : ""}
-              {quarantinedCount > 0 ? ` · ${quarantinedCount} в карантине` : ""}
+              {libraryTab === "own" && data !== null
+                ? `${filtered.length} из ${customCount} своих`
+                : activePackInventoryFetch.data !== null
+                  ? `${activePackInventoryFetch.data.inventory.totals.tests} в pack`
+                  : ""}
+              {libraryTab === "own" && quarantinedCount > 0
+                ? ` · ${quarantinedCount} в карантине`
+                : ""}
             </span>
             <LiveDot
               updatedAt={updatedAt}
@@ -688,14 +702,34 @@ export function CatalogSection({
         </div>
 
         <p className="catalog__intro hint">
-          Здесь лежат запускаемые проверки текущего проекта. Бейдж «свой» —
-          тест, созданный или скопированный QA и доступный для правки. Бейдж
-          <span className="catalog__intro-pack"> pack: …</span> — тест
-          подключённого product-pack, его можно запустить или скопировать как
-          свой. Новый проект начинает с пустого списка: возьми шаблон или создай
-          тест.
+          Сначала выбери, с чем работаешь: свои редактируемые тесты QA или
+          подключённый неизменяемый e2e-набор. Это разные источники, поэтому
+          они не смешиваются в одном списке.
         </p>
 
+        <div className="section-tabs" role="tablist" aria-label="Источник тестов">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={libraryTab === "own"}
+            className={libraryTab === "own" ? "section-tabs__tab section-tabs__tab--active" : "section-tabs__tab"}
+            onClick={() => setLibraryTab("own")}
+          >
+            Мои тесты ({customCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={libraryTab === "packs"}
+            className={libraryTab === "packs" ? "section-tabs__tab section-tabs__tab--active" : "section-tabs__tab"}
+            onClick={() => setLibraryTab("packs")}
+          >
+            Подключённые packs{activePackInventoryFetch.data !== null ? ` (${activePackInventoryFetch.data.inventory.totals.tests})` : ""}
+          </button>
+        </div>
+
+        {libraryTab === "own" && (
+          <>
         <div className="filters">
           <label>
             Поиск
@@ -710,18 +744,9 @@ export function CatalogSection({
             Запускать под
             <AccountPicker ariaLabel="Аккаунт запуска (точечный и массовый)" />
           </label>
-          <button
-            type="button"
-            className={
-              "catalog-filter-chip" +
-              (customOnly ? " catalog-filter-chip--active" : "")
-            }
-            onClick={() => setCustomOnly((v) => !v)}
-            title="Показать только свои тесты (созданные в мастере)"
-          >
-            {customOnly ? "✓ " : ""}Только свои
-            {customCount > 0 ? ` (${customCount})` : ""}
-          </button>
+          <span className="catalog-filter-chip catalog-filter-chip--active" title="В этой вкладке видны только тесты, которые QA может править">
+            Мои редактируемые тесты ({customCount})
+          </span>
           <button className="link-button" onClick={refresh}>
             обновить
           </button>
@@ -735,14 +760,12 @@ export function CatalogSection({
             : bySuite.length === 0) && (
             <div className="empty-state">
               <div className="empty-state__title">
-                {scenarios.length === 0
-                  ? "▸ В этом проекте пока нет тестов"
-                  : customOnly && customCount === 0
-                    ? "▸ Своих тестов пока нет"
-                    : "▸ Ничего не найдено"}
+                {customCount === 0
+                  ? "▸ Своих тестов пока нет"
+                  : "▸ Ничего не найдено"}
               </div>
               <div className="empty-state__hint">
-                {scenarios.length === 0 ? (
+                {customCount === 0 ? (
                   <>
                     Это нормально для нового проекта без подключённого test
                     pack-а.{" "}
@@ -762,16 +785,6 @@ export function CatalogSection({
                       выбрать шаблон
                     </button>
                     .
-                  </>
-                ) : customOnly && customCount === 0 ? (
-                  <>
-                    Ты ещё не создал ни одного своего теста.{" "}
-                    <button
-                      className="link-button"
-                      onClick={() => navigate({ name: "create" })}
-                    >
-                      ➕ Создать первый
-                    </button>
                   </>
                 ) : (
                   `По запросу «${searchQuery}» совпадений нет (даже с учётом опечаток) — попробуй короче или по-другому. Очисти поиск, чтобы увидеть все наборы.`
@@ -828,10 +841,27 @@ export function CatalogSection({
             })}
           </div>
         )}
+          </>
+        )}
+
+        {libraryTab === "packs" && (
+          <TestPackExplorer
+            data={activePackInventoryFetch.data}
+            loading={activePackInventoryFetch.loading}
+            error={activePackInventoryFetch.error}
+            env={globalEnv}
+            target={targetForEnv(globalEnv) ?? null}
+            accountKey={account}
+            sessionName={sessionName}
+            navigate={navigate}
+          />
+        )}
       </section>
 
+      {libraryTab === "own" && (
+        <>
       <CatalogFolderBoard
-        scenarios={scenarios}
+        scenarios={ownScenarios}
         groups={groups}
         groupsLoading={groupsFetch.loading}
         groupsNotReady={groupsNotReady}
@@ -880,7 +910,7 @@ export function CatalogSection({
           );
         }}
         onCancelEdit={() => setEditingGroupName(null)}
-        scenarios={scenarios}
+        scenarios={ownScenarios}
         env={globalEnv}
         accountId={parsedAccount?.accountId}
         role={parsedAccount?.role}
@@ -957,6 +987,8 @@ export function CatalogSection({
           onRun={() => void runBulk()}
           onClear={() => setSelectedIds(new Set())}
         />
+      )}
+        </>
       )}
     </div>
   );

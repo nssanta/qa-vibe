@@ -10,7 +10,10 @@ import {
 import { getBrowserProfiles } from "../api/browserProfiles";
 import { listScenarioGroups } from "../api/scenarioGroups";
 import { getActiveProject } from "../api/projects";
-import { getTestPackInventory } from "../api/testPacks";
+import {
+  getActiveProjectTestPackInventory,
+  runActiveProjectTestPack,
+} from "../api/testPacks";
 import { AccountPicker } from "../components/AccountPicker";
 import { ApiErrorBanner } from "../components/Banner";
 import { StackedBar } from "../components/Bars";
@@ -116,17 +119,21 @@ export function DashboardSection({
     (ref) => ref.id === "maracuya" && ref.version !== "",
   );
   const maracuyaPackVersion = maracuyaPackRef?.version ?? "";
-  // Inventory берём только для реально подключённой версии pack. Сервер
-  // сверяет inventory с его manifest, поэтому карточки показывают импортированный
-  // Playwright-scope, а не старую витрину каталога.
+  // Inventory берём только для версии, подключённой к АКТИВНОМУ проекту.
+  // Это не глобальный старый pack: сервер проверяет project ref и manifest.
   const maracuyaInventoryQuery = useFetch(
     (signal) =>
       maracuyaPackRef
-        ? getTestPackInventory("maracuya", maracuyaPackRef.version, signal)
+        ? getActiveProjectTestPackInventory(
+            "maracuya",
+            maracuyaPackRef.version,
+            signal,
+          )
         : Promise.resolve(null),
     { intervalMs: 30000, deps: [maracuyaPackVersion] },
   );
-  const maracuyaInventory = maracuyaInventoryQuery.data;
+  const maracuyaInventory = maracuyaInventoryQuery.data?.inventory ?? null;
+  const maracuyaPackMetadata = maracuyaInventoryQuery.data?.pack ?? null;
 
   const [suiteSelect, setSuiteSelect] = useState(KNOWN_SUITES[0] ?? "daily");
   const [suiteCustom, setSuiteCustom] = useState("");
@@ -254,6 +261,35 @@ export function DashboardSection({
 
   const onSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
+    // Подключённый Maracuya pack запускаем только через строгий project-scoped
+    // маршрут. Никакого старого POST /runs с suite/grep: карточки ниже всегда
+    // соответствуют проверенному immutable inventory.
+    if (maracuyaPackRef && suiteCustom.trim() !== "") {
+      const message =
+        "Отдельный файл или тест из подключённого pack выбирается в «Библиотеке тестов» — там виден точный состав и запуск не потеряет scope.";
+      setSubmitError(message);
+      pushErrorToast(message);
+      return;
+    }
+    if (maracuyaPackRef && maracuyaInventory === null) {
+      const message = "Состав подключённого pack ещё загружается. Подожди секунду и повтори запуск.";
+      setSubmitError(message);
+      pushErrorToast(message);
+      return;
+    }
+    if (
+      maracuyaPackRef &&
+      maracuyaInventory !== null &&
+      suiteSelect !== "all" &&
+      suiteSelect !== "recommended" &&
+      !maracuyaInventory.projects.some((project) => project.id === suiteSelect)
+    ) {
+      const message =
+        "Выбранный набор уже не входит в подключённый pack. Выбери «Обычный запуск», «Все» или Playwright-проект.";
+      setSubmitError(message);
+      pushErrorToast(message);
+      return;
+    }
     // Боевой прод работает в полном режиме (деструктив/трата разрешены) — один
     // явный клик подтверждения, чтобы не запустить по проду случайно.
     if (isLiveTarget) {
@@ -276,8 +312,7 @@ export function DashboardSection({
       const hasBrowserState = Object.values(browserState).some(
         (v) => v !== undefined && v !== "" && v !== false,
       );
-      const res = await createRun({
-        suite: effectiveSuite,
+      const commonRunInput = {
         env,
         ...(selectedTarget ? { targetId: selectedTarget.id } : {}),
         ...(isLiveTarget ? { safetyMode: "confirmed" as const } : {}),
@@ -296,7 +331,19 @@ export function DashboardSection({
         ...(browserProfileName !== ""
           ? { browserProfile: browserProfileName }
           : {}),
-      });
+      };
+      const res = maracuyaPackRef
+        ? await runActiveProjectTestPack(maracuyaPackRef.id, {
+            ...commonRunInput,
+            version: maracuyaPackRef.version,
+            selection:
+              suiteSelect === "recommended"
+                ? { kind: "recommended" as const }
+                : suiteSelect === "all"
+                  ? { kind: "all" as const }
+                  : { kind: "project" as const, project: suiteSelect },
+          })
+        : await createRun({ ...commonRunInput, suite: effectiveSuite });
       pushSuccessToast(
         `Прогон #${res.seq} поставлен в очередь — открыть →`,
         () => navigate({ name: "run-detail", seq: res.seq }),
@@ -340,7 +387,12 @@ export function DashboardSection({
   );
   const suitePresets: SuitePreset[] = maracuyaPackRef
     ? [
-        // daily/smoke/regression — legacy-группы старого каталога: v20 не
+        {
+          id: "recommended",
+          title: "Обычный запуск",
+          desc: "без известных product-gap и тяжёлых временных файлов",
+        },
+        // daily/smoke/regression — legacy-группы старого каталога: pack не
         // объявляет их immutable suite, поэтому не обещаем QA несуществующий
         // состав. All и проекты ниже — точные Playwright target'ы pack.
         ...SUITE_PRESETS.filter(
@@ -351,6 +403,14 @@ export function DashboardSection({
     : SUITE_PRESETS;
   const inventorySuiteCount = (suiteId: string): number | null => {
     if (!maracuyaInventory) return null;
+    if (suiteId === "recommended") {
+      return Math.max(
+        0,
+        maracuyaInventory.totals.tests -
+          (maracuyaPackMetadata?.knownProductGaps?.length ?? 0) -
+          (maracuyaPackMetadata?.heavyFixtures?.length ?? 0),
+      );
+    }
     if (suiteId === "all") return maracuyaInventory.totals.tests;
     return (
       maracuyaInventory.projects.find((project) => project.id === suiteId)
@@ -366,7 +426,7 @@ export function DashboardSection({
       suiteCustom.trim() === "" &&
       !suitePresets.some((preset) => preset.id === suiteSelect)
     ) {
-      setSuiteSelect(maracuyaPackRef ? "web-guest" : "daily");
+      setSuiteSelect(maracuyaPackRef ? "recommended" : "daily");
     }
   }, [maracuyaPackRef, suiteCustom, suiteSelect, suitePresets]);
 
@@ -594,18 +654,34 @@ export function DashboardSection({
           )}
 
           <div className="mission-form__controls">
-            <label>
-              <span className="field-label-row">
-                Точный набор или путь
-                <InfoTip text="Переопределяет выбор выше. Используй, если точно знаешь Playwright project, suite или путь к spec-файлу; обычно достаточно карточек выше." />
-              </span>
-              <input
-                type="text"
-                placeholder="например, web.chat-guest.smoke"
-                value={suiteCustom}
-                onChange={(e) => setSuiteCustom(e.target.value)}
-              />
-            </label>
+            {maracuyaPackRef ? (
+              <div>
+                <span className="field-label-row">
+                  Нужен один файл или тест?
+                  <InfoTip text="Карточки выше запускают весь pack или Playwright-проект. Для одного файла или теста открой библиотеку: там виден точный immutable состав и кнопка запуска рядом с элементом." />
+                </span>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => navigate({ name: "catalog" })}
+                >
+                  Открыть библиотеку test pack →
+                </button>
+              </div>
+            ) : (
+              <label>
+                <span className="field-label-row">
+                  Точный набор или путь
+                  <InfoTip text="Переопределяет выбор выше. Используй, если точно знаешь suite или путь к spec-файлу; обычно достаточно карточек выше." />
+                </span>
+                <input
+                  type="text"
+                  placeholder="например, web.chat-guest.smoke"
+                  value={suiteCustom}
+                  onChange={(e) => setSuiteCustom(e.target.value)}
+                />
+              </label>
+            )}
             <label data-tour="env">
               <span className="field-label-row">
                 Цель
