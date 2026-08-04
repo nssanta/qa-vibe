@@ -255,6 +255,29 @@ test("collapseToLiveStage: сохраняет env стадий (напр. QA_CUS
   assert.deepEqual(collapsed.env, { QA_CUSTOM_SCENARIOS_FILE: "/tmp/x.json" });
 });
 
+test("collapseToLiveStage: сохраняет точный source импортированного test pack", () => {
+  const stages: RunStage[] = [
+    {
+      args: ["tests/web/g1.spec.ts"],
+      workers: 4,
+      runtime: "source",
+      source: { id: "example-product", version: "2026-08-04" },
+    },
+    {
+      args: ["tests/web/g2.spec.ts"],
+      workers: 4,
+      runtime: "source",
+      source: { id: "example-product", version: "2026-08-04" },
+    },
+  ];
+  const collapsed = collapseToLiveStage(stages);
+  assert.equal(collapsed.runtime, "source");
+  assert.deepEqual(collapsed.source, {
+    id: "example-product",
+    version: "2026-08-04",
+  });
+});
+
 // ── Runner.enqueue: персист RunDoc.live ─────────────────────────────────────
 
 test("Runner.enqueue: live=true сохраняется в RunDoc", async () => {

@@ -45,7 +45,6 @@ import { parseLiveFrame, parseLiveInput } from "../live/hub.js";
 import { log } from "../log.js";
 import {
   CustomScenarioInputSchema,
-  MARACUYA_PACK,
   StepsSchema,
   TestPackInventorySchema,
   listTestPacks,
@@ -986,9 +985,15 @@ export function apiRouter(deps: {
       (deps.store as { settings?: unknown }).settings !== undefined
     ) {
       const activeProject = await getActiveProjectDoc(deps.store);
-      const enabledImmutablePack = activeProject.packRefs?.find(
-        (ref) => ref.id === "maracuya" && ref.version === MARACUYA_PACK.version,
-      );
+      const enabledImmutablePack = activeProject.packRefs?.some((ref) => {
+        try {
+          return resolveTestPack(ref).runtime?.inventoryPath !== undefined;
+        } catch {
+          // Project migration/repair will surface an unknown ref elsewhere;
+          // it must not make the legacy launch guard itself throw a 500.
+          return false;
+        }
+      });
       if (enabledImmutablePack) {
         res.status(422).json({
           error:

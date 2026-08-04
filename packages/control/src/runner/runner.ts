@@ -262,21 +262,26 @@ export class Runner {
     } catch (error) {
       return {
         ok: false,
-        detail: `maracuya runtime incomplete: ${String(error)}`,
+        detail: `${pack.id}@${pack.version} runtime incomplete: ${String(error)}`,
       };
     }
   }
 
-  private async materializeMaracuyaRuntime(version: string): Promise<{
+  /** Materializes one trusted immutable source tree for an exact pack run. */
+  private async materializeSourceRuntime(
+    id: string,
+    version: string,
+  ): Promise<{
     dir: string;
     cleanup: () => Promise<void>;
   }> {
-    const pack = resolveTestPack({ id: "maracuya", version });
+    const pack = resolveTestPack({ id, version });
     if (!pack.runtime?.sourceDir) {
-      throw new Error(`maracuya@${version} has no executable runtime`);
+      throw new Error(`${id}@${version} has no executable runtime`);
     }
     const source = resolve(this.opts.e2eDir, "../../", pack.runtime.sourceDir);
-    const dir = await mkdtemp(join(tmpdir(), "qa-maracuya-pack-"));
+    const safeId = id.replace(/[^a-z0-9_-]+/gi, "-");
+    const dir = await mkdtemp(join(tmpdir(), `qa-test-pack-${safeId}-`));
     await cp(source, dir, { recursive: true });
     await symlink(
       resolve(this.opts.e2eDir, "../../node_modules"),
@@ -292,17 +297,17 @@ export class Runner {
   private async resolveImmutablePackSelection(
     selected: ImmutablePackRunSelection,
   ): Promise<RunStage[]> {
-    if (selected.packId !== "maracuya") {
+    const manifest = resolveTestPack({
+      id: selected.packId,
+      version: selected.packVersion,
+    });
+    if (!manifest.runtime?.sourceDir || !manifest.runtime.inventoryPath) {
       throw new Error(
-        `Точный запуск пока поддержан только для исполняемого pack maracuya, получен ${selected.packId}`,
+        `Точный запуск требует исполняемый test pack с inventory: ${selected.packId}@${selected.packVersion}`,
       );
     }
     const { inventory } = await readVerifiedTestPackInventory({
       root: this.opts.testPackRoot ?? resolve(this.opts.e2eDir, "../.."),
-      id: selected.packId,
-      version: selected.packVersion,
-    });
-    const manifest = resolveTestPack({
       id: selected.packId,
       version: selected.packVersion,
     });
@@ -317,7 +322,8 @@ export class Runner {
         : undefined;
     return packSelectionStages(selected.selection, inventory, recommended).map((stage) => ({
       ...stage,
-      runtime: "maracuya" as const,
+      runtime: "source" as const,
+      source: { id: selected.packId, version: selected.packVersion },
     }));
   }
 
@@ -1149,7 +1155,7 @@ export class Runner {
     const artifacts = resolve(this.opts.artifactsDir, `run-${seq}`);
     let cleanupSession: (() => Promise<void>) | null = null;
     let cleanupPackRuntime: (() => Promise<void>) | null = null;
-    let maracuyaRuntimeDir: string | null = null;
+    let sourceRuntimeDir: string | null = null;
     try {
       await mkdir(artifacts, { recursive: true });
 
@@ -1320,22 +1326,12 @@ export class Runner {
           return; // finally почистит сессию/пул и вызовет finishRun
         }
       } else {
-        const hasMaracuya = claimed.executionContext?.packRefs.some(
+        const legacyMaracuyaRef = claimed.executionContext?.packRefs.find(
           (ref) => ref.id === "maracuya",
         );
-        stages = hasMaracuya
+        stages = legacyMaracuyaRef
           ? maracuyaSuiteStages(claimed.suite, catalog)
           : suiteStages(claimed.suite, catalog);
-      }
-
-      const maracuyaRef = claimed.executionContext?.packRefs.find(
-        (ref) => ref.id === "maracuya",
-      );
-      const hasMaracuya = maracuyaRef !== undefined;
-      if (hasMaracuya) {
-        stages = stages.map((stage) =>
-          stage.runtime ? stage : { ...stage, runtime: "maracuya" as const },
-        );
       }
 
       // Live-прогон (CDP screencast, вариант A): одна наблюдаемая сессия —
@@ -1346,17 +1342,37 @@ export class Runner {
         stages = [collapseToLiveStage(stages)];
       }
 
-      if (stages.some((stage) => stage.runtime === "maracuya")) {
-        const runtime = await this.materializeMaracuyaRuntime(
-          maracuyaRef?.version ?? resolveTestPack({ id: "maracuya" }).version,
+      const stageSource = stages.find(
+        (stage) => stage.runtime === "source",
+      )?.source;
+      if (stages.some((stage) => stage.runtime === "source") && !stageSource) {
+        throw new Error("стадия точного test pack не содержит source runtime");
+      }
+      const legacyMaracuyaRef =
+        stageSource === undefined && stages.some((stage) => stage.runtime === "maracuya")
+          ? claimed.executionContext?.packRefs.find((ref) => ref.id === "maracuya")
+          : undefined;
+      const runtimeSource = stageSource ?? legacyMaracuyaRef;
+      if (runtimeSource) {
+        const runtime = await this.materializeSourceRuntime(
+          runtimeSource.id,
+          runtimeSource.version,
         );
-        maracuyaRuntimeDir = runtime.dir;
+        sourceRuntimeDir = runtime.dir;
         cleanupPackRuntime = runtime.cleanup;
       }
-      const maracuyaOtpEnv = hasMaracuya
+      // OTP and account environment adapters belong only to the Maracuya
+      // source itself. A generic/custom run in a project that merely also has
+      // a Maracuya pack must not inherit these product-specific variables.
+      const usesMaracuyaSource = runtimeSource?.id === "maracuya";
+      const maracuyaOtpEnv = usesMaracuyaSource
         ? await this.maracuyaOtpEnv(claimed)
         : {};
-      if (hasMaracuya && claimed.accountRole === "admin" && claimed.accountId) {
+      if (
+        usesMaracuyaSource &&
+        claimed.accountRole === "admin" &&
+        claimed.accountId
+      ) {
         throw new Error(
           "Maracuya pack пока не умеет применять Vault-сессию администратора: upstream требует отдельные admin credentials. Выбери user-аккаунт или гостевой запуск.",
         );
@@ -1405,7 +1421,7 @@ export class Runner {
           ? { QA_AUTH_STORAGE_STATE: session.authStoragePath }
           : {}),
         ...maracuyaOtpEnv,
-        ...(hasMaracuya ? maracuyaAccountEnv(claimed, session) : {}),
+        ...(usesMaracuyaSource ? maracuyaAccountEnv(claimed, session) : {}),
       };
 
       let tail = "";
@@ -1442,7 +1458,7 @@ export class Runner {
           `--output=${outputDir}`,
           // controlReporter шлёт live-события прогресса в control-plane
           // (fire-and-forget; активен только при непустом QA_CONTROL_URL).
-          stage.runtime === "maracuya"
+          stage.runtime === "source" || stage.runtime === "maracuya"
             ? `--reporter=json,html,${resolve(
                 this.opts.e2eDir,
                 "src/reporters/controlReporter.ts",
@@ -1467,7 +1483,7 @@ export class Runner {
           PLAYWRIGHT_HTML_REPORT: htmlDir,
           PLAYWRIGHT_HTML_OPEN: "never",
           PW_TEST_REPORTER: "",
-          ...(stage.runtime === "maracuya" ? { QA_RUNNER: "1" } : {}),
+          ...(usesMaracuyaSource ? { QA_RUNNER: "1" } : {}),
           // Признак live-режима для теста/фикстур (см. QA-контракт): включает
           // отправку кадров CDP screencast в control-plane.
           ...(claimed.live === true ? { QA_LIVE: "1" } : {}),
@@ -1480,8 +1496,9 @@ export class Runner {
         });
         const child = spawn("npx", args, {
           cwd:
-            stage.runtime === "maracuya" && maracuyaRuntimeDir
-              ? maracuyaRuntimeDir
+            (stage.runtime === "source" || stage.runtime === "maracuya") &&
+            sourceRuntimeDir
+              ? sourceRuntimeDir
               : resolve(this.opts.e2eDir),
           env,
           stdio: ["ignore", "pipe", "pipe"],
@@ -1678,7 +1695,9 @@ export interface RunStage {
   /** Доп. env для этой стадии (напр. QA_CUSTOM_SCENARIOS_FILE). */
   env?: Record<string, string>;
   /** Trusted runtime backing this stage. */
-  runtime?: "core" | "maracuya";
+  runtime?: "core" | "maracuya" | "source";
+  /** Exact immutable source for a generic imported-pack runtime. */
+  source?: { id: string; version: string };
 }
 
 /** Full Maracuya acceptance runtime: nine projects, never provisioning setup. */
@@ -1888,7 +1907,15 @@ export function collapseToLiveStage(stages: RunStage[]): RunStage {
     ? merged.filter((a) => !a.startsWith("--project="))
     : merged;
   const runtime = stages[0]?.runtime;
-  if (stages.some((stage) => stage.runtime !== runtime)) {
+  const source = stages[0]?.source;
+  if (
+    stages.some(
+      (stage) =>
+        stage.runtime !== runtime ||
+        stage.source?.id !== source?.id ||
+        stage.source?.version !== source?.version,
+    )
+  ) {
     throw new Error("live run cannot mix test-pack runtimes");
   }
   return {
@@ -1896,6 +1923,7 @@ export function collapseToLiveStage(stages: RunStage[]): RunStage {
     workers: 1,
     ...(Object.keys(env).length > 0 ? { env } : {}),
     ...(runtime ? { runtime } : {}),
+    ...(source ? { source } : {}),
   };
 }
 

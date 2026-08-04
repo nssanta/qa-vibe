@@ -140,6 +140,39 @@ test("packSelectionStages: recommended is exactly 224 tests, excluding tracked g
   }
 });
 
+test("Runner exact pack selection uses a generic source runtime", async () => {
+  const { inventory } = await v21Inventory();
+  const selected = inventory.tests.find(
+    (item) => item.project === "web-guest",
+  )!;
+  const runner = new RunnerClass({} as Store, {
+    e2eDir: resolve(REPO_ROOT, "packages/e2e"),
+    artifactsDir: "/tmp/qa-pack-selection-test",
+    retentionRuns: 1,
+    testPackRoot: REPO_ROOT,
+  });
+  const stages = await (
+    runner as unknown as {
+      resolveImmutablePackSelection(input: {
+        packId: string;
+        packVersion: string;
+        selection: { kind: "test"; testId: string };
+      }): Promise<Array<{ runtime?: string; source?: unknown }>>;
+    }
+  ).resolveImmutablePackSelection({
+    packId: "maracuya",
+    packVersion: MARACUYA_V21,
+    selection: { kind: "test", testId: selected.id },
+  });
+
+  assert.equal(stages.length, 1);
+  assert.equal(stages[0]?.runtime, "source");
+  assert.deepEqual(stages[0]?.source, {
+    id: "maracuya",
+    version: MARACUYA_V21,
+  });
+});
+
 function makeStore(): Store {
   const projects = new FakeCollection();
   const settings = new FakeCollection();
