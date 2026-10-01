@@ -56,7 +56,7 @@ Proxy mode defaults to listening on all interfaces inside its environment, so it
 
 ## Configuration
 
-- No working secrets are included. Supply your own test accounts and optional provider credentials using private deployment configuration
+- Provide test credentials through local configuration; never commit them. Supply your own test accounts and optional provider credentials using private deployment configuration
 - `env.example` documents the control-plane variables. `packages/e2e/.env.example` documents target-test settings; do not treat a sample file as authorization to test a live product
 - Use Docker Compose **2.24 or newer** for the local topology: its `packages/e2e/.env` file is optional (`required: false`). The separate environment-specific Compose file still requires `env.dev` and an existing external Docker network
 - Set and preserve a valid `QA_VAULT_KEY` before storing real secrets. Keep a recoverable key backup separately from MongoDB
