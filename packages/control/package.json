@@ -2,6 +2,7 @@
   "name": "@qa/control",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Control-plane QA-платформы: очередь прогонов, run store (Mongo), REST API для панели/бота, планировщик, HITL-брокер, vault.",
   "scripts": {

@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-10-01T09:25:37.543Z",
+  "target": {
+    "name": "Public practice · The Internet",
+    "env": "demo",
+    "riskClass": "safe",
+    "webUrl": "https://the-internet.herokuapp.com",
+    "testedPage": "https://the-internet.herokuapp.com/dynamic_controls"
+  },
+  "upstreamPurpose": "Public automation-practice application; https://github.com/saucelabs/the-internet",
+  "execution": {
+    "engine": "QA Vibe control-plane API → real Playwright custom scenario runner",
+    "seq": 1,
+    "status": "failed",
+    "stats": {
+      "passed": 0,
+      "failed": 1,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "scenarioTitle": "The Internet · asynchronous control lifecycle",
+    "scenarioStepCount": 32,
+    "namedStepEvents": 64,
+    "totalStepEndEvents": 82,
+    "testAttempts": 2,
+    "retryCount": 1,
+    "configuredMaxRetries": 1,
+    "durationMs": 16761,
+    "browserProject": "custom-auth",
+    "htmlReportAvailable": true,
+    "savedHtmlReport": "artifacts/run-1/html-report/index.html",
+    "chromiumVersion": "151.0.7922.173",
+    "attachmentKinds": ["screenshot", "video", "trace"],
+    "exactTargetSnapshotVerified": true,
+    "scenarioSnapshotVerified": true,
+    "syntheticHistory": false
+  },
+  "screenshots": [
+    {
+      "file": "../screenshots/external-strict-run-detail.png",
+      "provenance": "Actual QA Vibe run-detail page showing original strict-health failure",
+      "sha256": "78a1faa86b3e1bfd72c462540a1fc27809ec377cc235b00a649ebe255931b58f"
+    },
+    {
+      "file": "../screenshots/external-strict-target.png",
+      "provenance": "Actual Playwright failure screenshot attached to original strict-health run, after reload reset and console-health assertion",
+      "sha256": "a029a90fd5cc550b162e50ef920374b284a0650880aedc93f867a24fc7664a2f"
+    }
+  ],
+  "scope": "Async checkbox remove/restore, check/uncheck, input enable/fill/disable, reload reset, single window and browser error checks. Synthetic text stays in the isolated page; no form submission, authentication, uploads, payments or shared-data mutations.",
+  "mode": "strict-browser-health",
+  "runtimeArtifactsIncludedInRepository": false,
+  "evidenceNote": "Real failed strict 32-step run, retained unchanged. Functional follow-up is a separately named 31-step scenario; no platform error filtering was changed.",
+  "finding": {
+    "failedStep": "expect_no_errors",
+    "errorCategory": "Third-party Optimizely XMLHttpRequest CORS errors",
+    "thirdPartyOrigin": "https://298279967.log.optimizely.com",
+    "precedingStepsPassedPerAttempt": 31,
+    "failedNamedSteps": 2,
+    "observedAttempts": 2,
+    "functionalAssertionsFailed": 0
+  }
+}

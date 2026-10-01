@@ -1,0 +1,168 @@
+{
+  "title": "The Internet · functional control lifecycle",
+  "description": "Opt-in functional-only public practice test. Exercises client-side controls in an isolated guest browser. Global console health is intentionally a separate strict scenario, because third-party Optimizely CORS errors were observed. No accounts, uploads, messages, payments or shared application data.",
+  "suites": ["custom"],
+  "envPolicy": {
+    "local": "full",
+    "dev": "skip",
+    "prod": "skip"
+  },
+  "steps": [
+    {
+      "type": "open_page",
+      "path": "/dynamic_controls"
+    },
+    {
+      "type": "expect_url",
+      "contains": "https://the-internet.herokuapp.com/dynamic_controls"
+    },
+    {
+      "type": "expect_text",
+      "selector": ".example h4",
+      "contains": "Dynamic Controls"
+    },
+    {
+      "type": "element_visible",
+      "selector": "#checkbox-example input[type=checkbox]",
+      "name": "Initial demo checkbox is visible"
+    },
+    {
+      "type": "expect_attribute",
+      "selector": "#input-example input",
+      "attribute": "disabled",
+      "name": "Input starts disabled"
+    },
+    {
+      "type": "click",
+      "selector": "#checkbox-example button",
+      "name": "Remove the client-side demo checkbox"
+    },
+    {
+      "type": "expect_text",
+      "selector": "#checkbox-example #message",
+      "contains": "It's gone!",
+      "timeoutMs": 10000
+    },
+    {
+      "type": "expect_hidden",
+      "selector": "#checkbox-example input[type=checkbox]",
+      "name": "Removed checkbox is hidden"
+    },
+    {
+      "type": "expect_count",
+      "selector": "#checkbox-example input[type=checkbox]",
+      "count": 0
+    },
+    {
+      "type": "click",
+      "selector": "#checkbox-example button",
+      "name": "Restore the client-side demo checkbox"
+    },
+    {
+      "type": "expect_text",
+      "selector": "#checkbox-example #message",
+      "contains": "It's back!",
+      "timeoutMs": 10000
+    },
+    {
+      "type": "element_visible",
+      "selector": "#checkbox-example input[type=checkbox]",
+      "name": "Restored checkbox is visible"
+    },
+    {
+      "type": "expect_count",
+      "selector": "#checkbox-example input[type=checkbox]",
+      "count": 1
+    },
+    {
+      "type": "click",
+      "selector": "#checkbox-example input[type=checkbox]",
+      "name": "Check the restored checkbox"
+    },
+    {
+      "type": "expect_count",
+      "selector": "#checkbox-example input:checked",
+      "count": 1
+    },
+    {
+      "type": "click",
+      "selector": "#checkbox-example input[type=checkbox]",
+      "name": "Uncheck the restored checkbox"
+    },
+    {
+      "type": "expect_count",
+      "selector": "#checkbox-example input:checked",
+      "count": 0
+    },
+    {
+      "type": "click",
+      "selector": "#input-example button",
+      "name": "Enable the client-side demo input"
+    },
+    {
+      "type": "expect_text",
+      "selector": "#input-example #message",
+      "contains": "It's enabled!",
+      "timeoutMs": 10000
+    },
+    {
+      "type": "expect_count",
+      "selector": "#input-example input:enabled",
+      "count": 1
+    },
+    {
+      "type": "fill",
+      "selector": "#input-example input",
+      "value": "QA Vibe synthetic example",
+      "name": "Type harmless synthetic text without submitting"
+    },
+    {
+      "type": "press_key",
+      "key": "Tab"
+    },
+    {
+      "type": "click",
+      "selector": "#input-example button",
+      "name": "Disable the client-side demo input again"
+    },
+    {
+      "type": "expect_text",
+      "selector": "#input-example #message",
+      "contains": "It's disabled!",
+      "timeoutMs": 10000
+    },
+    {
+      "type": "expect_attribute",
+      "selector": "#input-example input",
+      "attribute": "disabled",
+      "name": "Input is disabled again"
+    },
+    {
+      "type": "reload_page"
+    },
+    {
+      "type": "expect_text",
+      "selector": ".example h4",
+      "contains": "Dynamic Controls"
+    },
+    {
+      "type": "element_visible",
+      "selector": "#checkbox-example input[type=checkbox]",
+      "name": "Reload restores the original checkbox"
+    },
+    {
+      "type": "expect_count",
+      "selector": "#checkbox-example input:checked",
+      "count": 0
+    },
+    {
+      "type": "expect_attribute",
+      "selector": "#input-example input",
+      "attribute": "disabled",
+      "name": "Reload restores the original disabled input"
+    },
+    {
+      "type": "expect_single_window"
+    }
+  ]
+}

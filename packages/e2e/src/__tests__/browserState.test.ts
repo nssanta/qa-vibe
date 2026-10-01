@@ -326,3 +326,24 @@ test("applyBrowserStateEnv: locale/timezone не трогают page — нет 
     "должен залогировать, что locale не применён",
   );
 });
+
+test("shared runtime context profile avoids duplicate CDP overrides and misleading warnings", async (t) => {
+  const logs: unknown[][] = [];
+  t.mock.method(console, "log", (...args: unknown[]) => {
+    logs.push(args);
+  });
+  const fake = fakePage();
+  await applyBrowserStateEnv(
+    fake.page,
+    "webkit",
+    resolveBrowserStateEnv({
+      QA_BROWSER_USER_AGENT: "FixtureBrowser/1",
+      QA_BROWSER_LOCALE: "fr-FR",
+      QA_BROWSER_TIMEZONE: "Europe/Paris",
+      QA_BROWSER_NETWORK: "offline",
+    }),
+    true,
+  );
+  assert.equal(fake.newCDPSessionCalls, 0);
+  assert.equal(logs.length, 0);
+});

@@ -9,6 +9,9 @@ import type { Page } from "@playwright/test";
  * ВАЖНО (ограничение Playwright): часть опций `BrowserContext` — `locale` и
  * `timezoneId` — фиксируются ТОЛЬКО в момент `browser.newContext()` и не
  * имеют рантайм-API для смены постфактум ни на `Page`, ни на `BrowserContext`.
+ * Shared runtimeBrowserUse applies locale, timezone, UA and offline mode at
+ * context creation for every engine; contextConfigured=true avoids duplicate
+ * CDP overrides and misleading warnings in that supported config/fixture pair.
  * К моменту вызова `applyBrowserStateEnv` контекст уже создан фикстурой
  * `context`/`page`, поэтому эти два параметра здесь только ЛОГИРУЮТСЯ (не
  * применяются) — задавать их нужно на уровне `playwright.config.ts` →
@@ -85,12 +88,22 @@ export interface BrowserStateEnv {
 export function parseNetworkProfile(raw: string): NetworkConditions | null {
   if (raw === "") return null;
   if (raw === "offline") {
-    return { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 };
+    return {
+      offline: true,
+      latency: 0,
+      downloadThroughput: 0,
+      uploadThroughput: 0,
+    };
   }
   if (raw === "slow-3g") {
     // Puppeteer PredefinedNetworkConditions «Slow 3G».
     const kb = Math.round(((500 * 1000) / 8) * 0.8);
-    return { offline: false, latency: 2000, downloadThroughput: kb, uploadThroughput: kb };
+    return {
+      offline: false,
+      latency: 2000,
+      downloadThroughput: kb,
+      uploadThroughput: kb,
+    };
   }
   if (raw === "fast-3g") {
     // Puppeteer PredefinedNetworkConditions «Fast 3G».
@@ -154,7 +167,7 @@ export function resolveBrowserStateEnv(
 /**
  * Применить состояние браузера, заданное env, к уже созданным `context`/`page`.
  *
- * Вызывать из оверрайда `page` в `web.ts`/`admin.ts`/`telegram.ts`, ДО того,
+ * Вызывать из оверрайда `page` в `web.ts`, ДО того,
  * как страница отдаётся тесту (симметрично `withScreencast`, см. контракт
  * `./screencast.ts`) — тест не должен платить за эту функцию ничего, если ни
  * одна из `QA_BROWSER_*` не задана (все проверки — дешёвые сравнения строк).
@@ -162,11 +175,13 @@ export function resolveBrowserStateEnv(
  * @param page Страница текущего теста (уже созданная фикстурой).
  * @param browserName Имя браузера проекта (гварда CDP-оверрайда UA — только chromium).
  * @param env Конфигурация состояния (по умолчанию читается из `process.env`).
+ * @param contextConfigured Whether runtimeBrowserUse already applied context-only settings.
  */
 export async function applyBrowserStateEnv(
   page: Page,
   browserName: string,
   env: BrowserStateEnv = resolveBrowserStateEnv(),
+  contextConfigured = false,
 ): Promise<void> {
   const notes: string[] = [];
 
@@ -200,7 +215,7 @@ export async function applyBrowserStateEnv(
     await page.setViewportSize(env.viewport);
   }
 
-  if (env.userAgent !== "") {
+  if (env.userAgent !== "" && !contextConfigured) {
     if (browserName === "chromium") {
       try {
         const client = await page.context().newCDPSession(page);
@@ -224,7 +239,7 @@ export async function applyBrowserStateEnv(
     notes.push(
       'QA_BROWSER_NETWORK не распознан — ожидались offline|slow-3g|fast-3g либо JSON {"downloadKbps":..,"uploadKbps":..,"latencyMs":..}',
     );
-  } else if (env.network) {
+  } else if (env.network && !(contextConfigured && env.network.offline)) {
     if (browserName === "chromium") {
       try {
         const client = await page.context().newCDPSession(page);
@@ -241,12 +256,12 @@ export async function applyBrowserStateEnv(
     }
   }
 
-  if (env.locale !== "") {
+  if (env.locale !== "" && !contextConfigured) {
     notes.push(
       `QA_BROWSER_LOCALE="${env.locale}" НЕ применён — locale фиксируется при создании контекста; задавать через playwright.config.ts (projects[].use.locale)`,
     );
   }
-  if (env.timezone !== "") {
+  if (env.timezone !== "" && !contextConfigured) {
     notes.push(
       `QA_BROWSER_TIMEZONE="${env.timezone}" НЕ применён — timezoneId фиксируется при создании контекста; задавать через playwright.config.ts (projects[].use.timezoneId)`,
     );

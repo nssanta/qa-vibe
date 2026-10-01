@@ -369,27 +369,29 @@ function TestRow({
                     </div>
                   )}
                 </>
-              ) : (
-                acceptanceTest !== undefined ? (
-                  <div className="test-detail__pack-source">
-                    <div className="test-detail__label">Что делает исходный автотест</div>
-                    <p className="hint">
-                      {acceptanceTest.titlePath.join(" → ")}
-                    </p>
-                    <p className="hint">
-                      Исходник зафиксирован в источнике автотестов: <code>{acceptanceTest.file}:{acceptanceTest.line}</code>.
-                      Исполняемые действия и проверки отображаются во вкладке «Шаги», когда раннер их сообщает.
-                    </p>
+              ) : acceptanceTest !== undefined ? (
+                <div className="test-detail__pack-source">
+                  <div className="test-detail__label">
+                    Что делает исходный автотест
                   </div>
-                ) : (
+                  <p className="hint">{acceptanceTest.titlePath.join(" → ")}</p>
                   <p className="hint">
-                    {isStaleCustom
-                      ? "Свой тест из более раннего прогона — он был изменён или убран в архив, поэтому актуальной версии под этим id уже нет. Ищи её в «Тестах проекта» («Только свои»)."
-                      : hasScenarioId
-                        ? "Тест не найден в текущем проекте (создан прогоном или устаревший id)."
-                        : "Тест без scenarioId — подробностей из «Тестов проекта» нет."}
+                    Исходник зафиксирован в источнике автотестов:{" "}
+                    <code>
+                      {acceptanceTest.file}:{acceptanceTest.line}
+                    </code>
+                    . Исполняемые действия и проверки отображаются во вкладке
+                    «Шаги», когда раннер их сообщает.
                   </p>
-                )
+                </div>
+              ) : (
+                <p className="hint">
+                  {isStaleCustom
+                    ? "Свой тест из более раннего прогона — он был изменён или убран в архив, поэтому актуальной версии под этим id уже нет. Ищи её в «Тестах проекта» («Только свои»)."
+                    : hasScenarioId
+                      ? "Тест не найден в текущем проекте (создан прогоном или устаревший id)."
+                      : "Тест без scenarioId — подробностей из «Тестов проекта» нет."}
+                </p>
               )}
 
               {isFail && (
@@ -1228,6 +1230,9 @@ export function RunDetailSection({
   const [stopping, setStopping] = useState(false);
   const [repeating, setRepeating] = useState(false);
   const [rerunningFailed, setRerunningFailed] = useState(false);
+  const matrixRepeatBlocked = (data?.run.platforms ?? "") !== "";
+  const matrixRepeatWarning =
+    "В этом историческом прогоне сохранена матрица платформ. Повтор не поддерживается: создайте новый прогон с одним профилем браузера на странице «Прогоны».";
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [view, setView] = useState<DetailView>("overview");
 
@@ -1249,6 +1254,10 @@ export function RunDetailSection({
   /** Повторить прогон с тем же launch-context, а не только suite/env. */
   const onRepeat = async (): Promise<void> => {
     if (data === null) return;
+    if (matrixRepeatBlocked) {
+      pushErrorToast(matrixRepeatWarning);
+      return;
+    }
     const original = data.run;
     const liveTarget =
       original.executionContext?.target.riskClass === "live" ||
@@ -1274,7 +1283,6 @@ export function RunDetailSection({
           : {}),
         ...(liveTarget ? { safetyMode: "confirmed" as const } : {}),
         actor: "panel",
-        platforms: run.platforms !== "" ? run.platforms : undefined,
         live: run.live,
         accountId: run.accountId,
         role: run.accountRole,
@@ -1381,6 +1389,10 @@ export function RunDetailSection({
   /** Запустить заново только упавшие тесты (у которых есть scenarioId в каталоге). */
   const onRerunFailed = async (): Promise<void> => {
     if (data === null || failedScenarioIds.length === 0) return;
+    if (matrixRepeatBlocked) {
+      pushErrorToast(matrixRepeatWarning);
+      return;
+    }
     const run = data.run;
     const liveTarget =
       run.executionContext?.target.riskClass === "live" ||
@@ -1406,7 +1418,6 @@ export function RunDetailSection({
         ...(liveTarget ? { safetyMode: "confirmed" as const } : {}),
         scenarios: failedScenarioIds,
         actor: "panel",
-        platforms: run.platforms !== "" ? run.platforms : undefined,
         live: run.live,
         accountId: run.accountId,
         role: run.accountRole,
@@ -1605,22 +1616,37 @@ export function RunDetailSection({
               </div>
             )}
 
+            {matrixRepeatBlocked && (
+              <div className="banner banner--info" role="status">
+                {matrixRepeatWarning}
+              </div>
+            )}
             <div className="actions">
               {data.run.status === "running" && (
                 <button onClick={() => void onStop()} disabled={stopping}>
                   {stopping ? "Останавливаю…" : "Стоп"}
                 </button>
               )}
-              <button onClick={() => void onRepeat()} disabled={repeating}>
+              <button
+                onClick={() => void onRepeat()}
+                disabled={repeating || matrixRepeatBlocked}
+                title={matrixRepeatBlocked ? matrixRepeatWarning : undefined}
+              >
                 {repeating ? "Повторяю…" : "↻ Повторить прогон"}
               </button>
               <button
                 onClick={() => void onRerunFailed()}
-                disabled={rerunningFailed || failedScenarioIds.length === 0}
+                disabled={
+                  rerunningFailed ||
+                  failedScenarioIds.length === 0 ||
+                  matrixRepeatBlocked
+                }
                 title={
-                  failedScenarioIds.length === 0
-                    ? "Нет упавших тестов с известным scenarioId для точечного перезапуска"
-                    : undefined
+                  matrixRepeatBlocked
+                    ? matrixRepeatWarning
+                    : failedScenarioIds.length === 0
+                      ? "Нет упавших тестов с известным scenarioId для точечного перезапуска"
+                      : undefined
                 }
               >
                 {rerunningFailed

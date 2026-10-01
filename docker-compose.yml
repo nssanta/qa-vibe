@@ -1,9 +1,9 @@
 # Запуск всей QA-платформы одной командой:  docker compose up -d --build
 # Открыть панель:  http://127.0.0.1:8091
 #
-# Ничего кроме Docker Desktop ставить не нужно — Node/Mongo/браузеры едут внутри
-# контейнеров. Секреты (QA-аккаунт, LLM-ключи) берутся из packages/e2e/.env
-# (лежит в архиве). Для платформенного деплоя используйте docker-compose.dev.yaml.
+# Node, MongoDB and browsers are built inside the containers.
+# Credentials are never bundled. Copy packages/e2e/.env.example for your own target.
+# See DOCKER.md before enabling optional integrations.
 
 # Фиксированное имя проекта — тома (данные Mongo, отчёты, сессии) НЕ зависят от
 # имени папки. Благодаря этому при замене архива на новую версию (в любую папку)
@@ -34,9 +34,10 @@ services:
     # Панель и API — на 8091 (тот же порт, что в README и локальном запуске).
     ports:
       - "127.0.0.1:8091:8091"
-    # Секреты/ключи из архива. Если файла нет — создайте из packages/e2e/.env.example.
+    # Optional local configuration; no account or AI credentials are required.
     env_file:
-      - packages/e2e/.env
+      - path: packages/e2e/.env
+        required: false
     # environment перекрывает одноимённые значения из env_file — фиксируем то,
     # что должно указывать на соседний контейнер mongo и пути внутри образа.
     environment:
@@ -47,15 +48,16 @@ services:
       QA_PANEL_DIR: /app/packages/panel/dist
       QA_ARTIFACTS_DIR: /app/artifacts
       QA_TEST_ASSETS_DIR: /app/test-assets
-      QA_FIXTURE_SANDBOX_URL: http://fixture-sandbox:8092
+      QA_FIXTURE_SANDBOX_URL: ${QA_FIXTURE_SANDBOX_URL:-}
       QA_PANEL_ACCESS_MODE: local
+      # Bind inside the container; host publication above remains loopback-only.
+      QA_LISTEN_HOST: "0.0.0.0"
       # Локальная панель не получает service-token в браузер; граница — loopback.
       INTERNAL_SECRET: ""
     # Chromium без увеличенного /dev/shm падает на тяжёлых страницах.
     shm_size: "2g"
     depends_on:
       - mongo
-      - fixture-sandbox
     volumes:
       # Отчёты/видео прогонов и захваченные сессии переживают пересборку.
       - qa-artifacts:/app/artifacts
@@ -63,6 +65,8 @@ services:
       - qa-auth:/app/packages/e2e/.auth
 
   fixture-sandbox:
+    # Explicit opt-in only: this broker has privileged access to the Docker daemon.
+    profiles: ["fixtures"]
     build:
       context: .
       dockerfile: Dockerfile.fixture-sandbox

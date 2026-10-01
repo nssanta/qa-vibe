@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   type CSSProperties,
 } from "react";
@@ -83,6 +84,29 @@ export function Tour({
   // -1 = экран приветствия, 0..N-1 = шаги коачмарок.
   const [step, setStep] = useState(-1);
   const [rect, setRect] = useState<Rect | null>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    previousFocus.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    return () => {
+      const target = previousFocus.current?.isConnected
+        ? previousFocus.current
+        : document.getElementById("main-content");
+      target?.focus({ preventScroll: true });
+    };
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLButtonElement>(".tour button:not(:disabled)")
+        ?.focus({ preventScroll: true }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [open, step]);
 
   // При каждом открытии начинаем с приветствия.
   useEffect(() => {
@@ -95,7 +119,7 @@ export function Tour({
       return;
     }
     const el = document.querySelector(STEPS[step]!.target);
-    if (el === null) {
+    if (el === null || el.getClientRects().length === 0) {
       setRect(null);
       return;
     }
@@ -129,6 +153,22 @@ export function Tour({
     if (!open) return;
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === "Escape") onClose(true);
+      if (e.key === "Tab") {
+        const buttons = Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            ".tour button:not(:disabled)",
+          ),
+        );
+        const first = buttons[0];
+        const last = buttons[buttons.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last?.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first?.focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -159,11 +199,11 @@ export function Tour({
         >
           <div className="tour__welcome-glyph">▮▮▮▯▯</div>
           <h2 className="tour__welcome-title">
-            QA.CONTROL — мультиплатформенный стол автотестов
+            QA Vibe — рабочее пространство тестирования
           </h2>
           <p className="tour__welcome-text">
-            Здесь запускают проверки продукта (веб, админка, Telegram) и
-            разбирают результаты. Показать за минуту, как всё устроено?
+            Здесь запускают браузерные проверки своих проектов и разбирают
+            результаты. Показать за минуту, как всё устроено?
           </p>
           <div className="tour__welcome-actions">
             <button
@@ -188,6 +228,7 @@ export function Tour({
 
   // ── Коачмарка шага ─────────────────────────────────────────────────────────
   // Позиция тултипа: под целью, если влезает; иначе над ней. Горизонталь — клампим.
+  const popWidth = Math.min(POP_W, window.innerWidth - 32);
   let popTop = 0;
   let popLeft = 0;
   let holeStyle: CSSProperties | undefined;
@@ -199,7 +240,7 @@ export function Tour({
     popTop = placeBelow
       ? rect.top + rect.height + 16
       : Math.max(16, rect.top - 176);
-    popLeft = Math.min(Math.max(16, rect.left), vw - POP_W - 16);
+    popLeft = Math.min(Math.max(16, rect.left), vw - popWidth - 16);
     holeStyle = {
       top: rect.top - RING,
       left: rect.left - RING,
@@ -217,9 +258,9 @@ export function Tour({
         top: "50%",
         left: "50%",
         transform: "translate(-50%, -50%)",
-        width: POP_W,
+        width: popWidth,
       }
-    : { top: popTop, left: popLeft, width: POP_W };
+    : { top: popTop, left: popLeft, width: popWidth };
   return (
     <div className="tour" role="dialog" aria-modal="true" aria-label={s.title}>
       {rect !== null ? (

@@ -85,3 +85,8 @@ export async function materializeSession(
     },
   };
 }
+
+/** Explicitly overwrite ambient account state for both selected and guest runs. */
+export function sessionStorageEnv(path: string | null): Record<string, string> {
+  return { QA_AUTH_STORAGE_STATE: path ?? "" };
+}

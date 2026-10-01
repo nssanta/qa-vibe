@@ -8,7 +8,7 @@ local-down:
 	bash scripts/local-down.sh
 
 install:
-	npm install
+	npm ci
 	npm run install:browsers --workspace @qa/e2e
 
 typecheck:
@@ -23,7 +23,7 @@ fmt-check:
 test:
 	npm test
 
-# Полный e2e-прогон против стенда из packages/e2e/.env (по умолчанию RU-стенд).
+# Explicit code-based E2E examples against your configured, authorized target.
 test-e2e:
 	npm test --workspace @qa/e2e
 

@@ -12,10 +12,12 @@ import {
   type TargetProfile,
 } from "../api/projects";
 import { ApiErrorBanner } from "../components/Banner";
+import { listTestPacks, type RegisteredTestPack } from "../api/testPacks";
 import { BrowserProfilesPanel } from "../components/BrowserProfilesPanel";
 import { confirmDialog } from "../components/ConfirmModal";
 import { LiveDot } from "../components/LiveDot";
 import { ProjectModal } from "../components/ProjectModal";
+import { ProjectPacksPanel } from "../components/ProjectPacksPanel";
 import { SkeletonRows } from "../components/Skeleton";
 import {
   isLogSourceMuted,
@@ -178,6 +180,11 @@ function ProjectCard({
   onEditTarget,
   onDeleteTarget,
   onLogSourceChanged,
+  registry,
+  registryLoading,
+  registryError,
+  onRegistryRetry,
+  onPacksSaved,
 }: {
   project: ProjectDoc;
   isActive: boolean;
@@ -192,6 +199,11 @@ function ProjectCard({
   onDeleteTarget: (t: TargetProfile) => void;
   /** Рефреш списка проектов после сохранения/сброса источника логов любой цели. */
   onLogSourceChanged: () => void;
+  registry: RegisteredTestPack[];
+  registryLoading: boolean;
+  registryError: unknown;
+  onRegistryRetry: () => void;
+  onPacksSaved: () => void;
 }): JSX.Element {
   const targets = project.targets ?? [];
   return (
@@ -253,6 +265,15 @@ function ProjectCard({
         </button>
       </div>
 
+      <ProjectPacksPanel
+        project={project}
+        registry={registry}
+        loading={registryLoading}
+        registryError={registryError}
+        onRetry={onRegistryRetry}
+        onSaved={onPacksSaved}
+      />
+
       <div className="project-targets">
         <div className="project-targets__head">
           <span className="project-targets__title">Цели</span>
@@ -294,6 +315,7 @@ function ProjectCard({
  * активного дёргает глобальный рефреш всех разделов.
  */
 export function ProjectsSection(): JSX.Element {
+  const packsQuery = useFetch((signal) => listTestPacks(signal));
   const projectsQuery = useFetch((signal) => listProjects(signal), {
     intervalMs: 20000,
   });
@@ -337,7 +359,7 @@ export function ProjectsSection(): JSX.Element {
     try {
       await activateProject(p._id);
       pushSuccessToast(`Проект «${p.name}» активен`);
-      emitGlobalRefresh();
+      emitGlobalRefresh({ clearData: true });
     } catch (err) {
       pushErrorToast(
         `Не удалось активировать: ${err instanceof Error ? err.message : String(err)}`,
@@ -487,6 +509,11 @@ export function ProjectsSection(): JSX.Element {
                 }
                 onDeleteTarget={(t) => void onDeleteTarget(p, t)}
                 onLogSourceChanged={refreshLocal}
+                registry={packsQuery.data?.packs ?? []}
+                registryLoading={packsQuery.loading}
+                registryError={packsQuery.error}
+                onRegistryRetry={packsQuery.refresh}
+                onPacksSaved={() => emitGlobalRefresh()}
               />
             ))}
           </div>

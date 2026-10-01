@@ -1,3 +1,4 @@
+import { isAbsolute, resolve, sep } from "node:path";
 import type { TestPackInventory } from "@qa/catalog";
 
 /**
@@ -24,6 +25,8 @@ export interface ImmutablePackRunSelection {
 }
 
 export interface PackSelectionStage {
+  /** Planning arguments only. File selectors are source-relative expressions;
+   * compile them against the materialized runtime before invoking Playwright. */
   args: string[];
   workers: number;
 }
@@ -58,10 +61,80 @@ export function recommendedExcludedTestIds(
   return [...ids].sort();
 }
 
-const AUTH_SERIAL_PROJECT_RE = /^web-(auth|free|air|plus|pro)$/;
+/** Playwright treats location arguments as regular expressions, with an
+ * implicit case-insensitive flag unless the /expression/ form is used. */
+function escapeLocationPath(path: string): string {
+  return path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll(":", "\\x3a");
+}
 
-function workersForProject(project: string): number {
-  return AUTH_SERIAL_PROJECT_RE.test(project) ? 1 : 4;
+/** Escaped source-relative planning selector; compile before execution. */
+export function packSelectionLocation(
+  file: string,
+  line?: number,
+  column?: number,
+): string {
+  if (
+    !file ||
+    file.includes("\\") ||
+    file.startsWith("/") ||
+    /^[A-Za-z]:/.test(file) ||
+    /[\u0000-\u001f\u007f]/.test(file) ||
+    file.split("/").some((part) => !part || part === "." || part === "..")
+  ) {
+    throw new Error("test location must be a safe source-relative POSIX path");
+  }
+  if (
+    (line !== undefined && (!Number.isSafeInteger(line) || line < 0)) ||
+    (column !== undefined && (!Number.isSafeInteger(column) || column < 0)) ||
+    (line === undefined) !== (column === undefined)
+  ) {
+    throw new Error(
+      "test location must have valid line and column coordinates",
+    );
+  }
+  return (
+    `/^${escapeLocationPath(file)}$/` +
+    (line === undefined ? "" : `:${line}:${column}`)
+  );
+}
+
+/** Finishes immutable selection only after the source runtime is materialized.
+ * Both ends of each literal absolute filename are anchored: neither a regex
+ * lookalike nor another directory ending in the same path can be selected.
+ * The explicit /expression/ form also prevents case-insensitive matching.
+ * Uncompiled source-relative expressions intentionally match no absolute file.
+ */
+export function compilePackSelectionArgs(
+  args: readonly string[],
+  sourceRoot: string,
+): string[] {
+  if (!isAbsolute(sourceRoot) || /[\u0000-\u001f\u007f]/.test(sourceRoot)) {
+    throw new Error("pack source runtime must be an absolute directory");
+  }
+  const root = resolve(sourceRoot).split(sep).join("/");
+  const prefix = escapeLocationPath(root.endsWith("/") ? root : `${root}/`);
+  return args.map((arg) => {
+    if (arg.startsWith("--project=") && arg.length > "--project=".length) {
+      return arg;
+    }
+    const location = /^\/\^(.+)\$\/((?::\d+:\d+)?)$/.exec(arg);
+    if (
+      !location ||
+      location[1]!.startsWith("/") ||
+      /^[A-Za-z]\\x3a\//.test(location[1]!)
+    ) {
+      throw new Error(
+        "pack stage contains an uncompiled or invalid test selector",
+      );
+    }
+    return `/^${prefix}${location[1]}$/${location[2]}`;
+  });
+}
+
+function workersForProject(_project: string): number {
+  // A pack may share a captured account across tests; do not infer isolation
+  // from application-specific project naming conventions.
+  return 1;
 }
 
 function stageForProject(project: string): PackSelectionStage {
@@ -83,6 +156,27 @@ export function packSelectionStages(
   const knownProjects = new Set(
     inventory.projects.map((project) => project.id),
   );
+  // Playwright's --project matching is case-insensitive, and '*' expands to a
+  // wildcard. Reject scopes it cannot represent exactly rather than running
+  // another inventory branch under an immutable selection.
+  const foldedProjects = new Set<string>();
+  for (const project of inventory.projects) {
+    const folded = project.id.toLocaleLowerCase();
+    if (!project.id || project.id.includes("*") || foldedProjects.has(folded)) {
+      throw new Error(
+        "immutable inventory contains ambiguous Playwright project names",
+      );
+    }
+    foldedProjects.add(folded);
+  }
+  if (knownProjects.size === 0) {
+    throw new Error("immutable inventory contains no Playwright projects");
+  }
+  if (inventory.tests.some((test) => !knownProjects.has(test.project))) {
+    throw new Error(
+      "immutable inventory test references an unknown Playwright project",
+    );
+  }
   switch (selection.kind) {
     case "recommended": {
       if (!recommended) {
@@ -106,36 +200,20 @@ export function packSelectionStages(
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([project, tests]) => ({
           args: [
-            ...tests.map((test) => `${test.file}:${test.line}:${test.column}`),
+            ...tests.map((test) =>
+              packSelectionLocation(test.file, test.line, test.column),
+            ),
             `--project=${project}`,
           ],
           workers: workersForProject(project),
         }));
     }
     case "all": {
-      const parallel = inventory.projects
-        .map((project) => project.id)
-        .filter((project) => !AUTH_SERIAL_PROJECT_RE.test(project));
-      const serial = inventory.projects
-        .map((project) => project.id)
-        .filter((project) => AUTH_SERIAL_PROJECT_RE.test(project));
       return [
-        ...(parallel.length > 0
-          ? [
-              {
-                args: parallel.map((project) => `--project=${project}`),
-                workers: 4,
-              },
-            ]
-          : []),
-        ...(serial.length > 0
-          ? [
-              {
-                args: serial.map((project) => `--project=${project}`),
-                workers: 1,
-              },
-            ]
-          : []),
+        {
+          args: inventory.projects.map((project) => `--project=${project.id}`),
+          workers: 1,
+        },
       ];
     }
     case "project":
@@ -163,7 +241,10 @@ export function packSelectionStages(
         }
         return [
           {
-            args: [selection.file, `--project=${selection.project}`],
+            args: [
+              packSelectionLocation(selection.file),
+              `--project=${selection.project}`,
+            ],
             workers: workersForProject(selection.project),
           },
         ];
@@ -184,7 +265,7 @@ export function packSelectionStages(
         );
       }
       return projects.map((project) => ({
-        args: [selection.file, `--project=${project}`],
+        args: [packSelectionLocation(selection.file), `--project=${project}`],
         workers: workersForProject(project),
       }));
     }
@@ -193,12 +274,12 @@ export function packSelectionStages(
       if (!test) {
         throw new Error("Тест отсутствует в immutable inventory");
       }
-      // Playwright accepts file:line:column and therefore resolves this one
-      // exact test location without title grep ambiguity.
+      // Keep both line and column so tests declared on the same source line
+      // remain distinct. Compilation supplies the exact absolute filename.
       return [
         {
           args: [
-            `${test.file}:${test.line}:${test.column}`,
+            packSelectionLocation(test.file, test.line, test.column),
             `--project=${test.project}`,
           ],
           workers: workersForProject(test.project),

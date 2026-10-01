@@ -6,7 +6,6 @@ const NOISE = [
   "**/mc.webvisor.org/**",
   "**/www.googletagmanager.com/**",
   "**/www.google-analytics.com/**",
-  "**/accounts.google.com/gsi/**",
 ];
 
 /** Abort known analytics/tracking requests to keep tests fast and deterministic. */

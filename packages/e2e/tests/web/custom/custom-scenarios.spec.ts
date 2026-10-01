@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { test, expect } from "../../../src/fixtures/web";
-import { capabilities } from "../../../src/capabilities";
+import { customAuthMode } from "../../../src/customSession";
 import { CustomScenarioFileSchema } from "@qa/catalog";
 import type { CustomScenarioFileEntry } from "@qa/catalog";
 import {
@@ -14,8 +14,8 @@ import { describeStep } from "@qa/catalog";
  *
  * Читает JSON-файл сценариев (путь из `QA_CUSTOM_SCENARIOS_FILE`), который
  * control-plane выгружает из Mongo ПЕРЕД запуском. Для каждого сценария генерит
- * `test()` с шагами через `test.step()` по реестру исполнителей. Произвольный код
- * из БД не исполняется — только белый список шаблонов (см. `@qa/catalog/steps`).
+ * `test()` с шагами через `test.step()` по реестру исполнителей. Схемы шагов валидируются
+ * по `@qa/catalog/steps`; eval_js отдельно требует обоих разрешений безопасности.
  *
  * Если файла нет / он пуст / невалиден — регистрируем один skipped-тест
  * (Playwright требует хотя бы один тест в явно переданном спеке).
@@ -35,33 +35,15 @@ function loadScenarios(): CustomScenarioFileEntry[] {
   return parsed.success ? parsed.data : [];
 }
 
-/**
- * Определяет, под кем исполняется custom-спека (для лога и отчёта).
- *
- * Источник истины — `QA_CUSTOM_STORAGE_STATE` (его прокидывает раннер: путь к
- * авторизованному `user.json` либо гостевому `guest.json`). Для ручного запуска
- * без этой переменной — фолбэк на снимок capabilities (`userAuth`) из
- * global-setup.
- *
- * @returns "login" — прогон под захваченной авторизованной сессией; "guest" —
- *   гостевой фолбэк.
- */
-function authMode(): "login" | "guest" {
-  const forced = (process.env.QA_CUSTOM_STORAGE_STATE ?? "").trim();
-  if (forced.endsWith("user.json")) return "login";
-  if (forced.endsWith("guest.json")) return "guest";
-  return capabilities().userAuth ? "login" : "guest";
-}
-
 const scenarios = loadScenarios();
-const mode = authMode();
+const mode = customAuthMode();
 // Логируем, под кем идёт прогон (гость/логин) — попадает в stdout стадии.
 // eslint-disable-next-line no-console
 console.log(
   `[custom-scenarios] режим сессии: ${
     mode === "login"
-      ? "ЛОГИН (авторизованная сессия .auth/user.json)"
-      : "ГОСТЬ (фолбэк — авторизованной сессии нет)"
+      ? "ЛОГИН (сессия выбрана для этого прогона)"
+      : "ГОСТЬ (гостевой режим этого прогона)"
   }`,
 );
 

@@ -6,7 +6,20 @@ export const TestPackInventoryTestSchema = z.object({
   id: z.string().min(1),
   project: z.string().min(1),
   /** POSIX path relative to the pack runtime (for example tests/web/a.spec.ts). */
-  file: z.string().startsWith("tests/"),
+  file: z
+    .string()
+    .min(1)
+    .refine(
+      (value) =>
+        !value.includes("\\") &&
+        !/[\u0000-\u001f\u007f]/.test(value) &&
+        !value.startsWith("/") &&
+        !/^[A-Za-z]:/.test(value) &&
+        value
+          .split("/")
+          .every((part) => part !== "" && part !== "." && part !== ".."),
+      { message: "file must be a safe source-relative POSIX path" },
+    ),
   line: z.number().int().nonnegative(),
   column: z.number().int().nonnegative(),
   title: z.string().min(1),

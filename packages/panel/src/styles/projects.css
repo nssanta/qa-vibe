@@ -76,6 +76,56 @@
   flex-wrap: wrap;
 }
 
+.project-packs {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  min-width: 0;
+}
+
+.project-packs p {
+  margin: 0;
+}
+
+.project-packs__list {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.project-packs__item,
+.project-packs__add {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.project-packs__item > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-packs__item .chip {
+  margin-left: 8px;
+}
+
+.project-packs__add {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.project-packs__add .ui-select {
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* ── Цели проекта ─────────────────────────────────────────────────────────── */
 .project-targets {
   margin-top: 4px;

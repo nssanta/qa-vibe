@@ -23,16 +23,31 @@ function sortActive(runs: RunDoc[]): RunDoc[] {
  * @param runs Прогоны из общего опроса Дашборда (любые статусы, новые → старые).
  * @param navigate Переход в деталку прогона по клику на карточку.
  */
-export function DashboardNow({ runs, navigate }: { runs: RunDoc[]; navigate: (route: Route) => void }): JSX.Element {
-  const active = sortActive(runs.filter((r) => r.status === "running" || r.status === "queued"));
+export function DashboardNow({
+  runs,
+  navigate,
+  onLaunch,
+}: {
+  runs: RunDoc[];
+  navigate: (route: Route) => void;
+  onLaunch?: () => void;
+}): JSX.Element {
+  const active = sortActive(
+    runs.filter((r) => r.status === "running" || r.status === "queued"),
+  );
 
   if (active.length === 0) {
     return (
       <div className="empty-state dash-now__quiet">
-        <div className="empty-state__title">▸ Сейчас тихо</div>
+        <div className="empty-state__title">Нет активных прогонов</div>
         <div className="empty-state__hint">
-          Ни один прогон не выполняется и не ждёт очереди. Запусти прогон формой выше — он появится здесь.
+          Очередь свободна. Можно запускать следующую проверку.
         </div>
+        {onLaunch && (
+          <button type="button" className="link-button" onClick={onLaunch}>
+            Настроить прогон →
+          </button>
+        )}
       </div>
     );
   }
@@ -46,7 +61,9 @@ export function DashboardNow({ runs, navigate }: { runs: RunDoc[]; navigate: (ro
           progress !== undefined && progress !== null && progress.total > 0
             ? Math.min(100, Math.round((progress.done / progress.total) * 100))
             : null;
-        const elapsedMs = running ? runDurationMs(run) : Date.now() - new Date(run.createdAt).getTime();
+        const elapsedMs = running
+          ? runDurationMs(run)
+          : Date.now() - new Date(run.createdAt).getTime();
         const live = run.live === true && running;
 
         return (
@@ -59,7 +76,9 @@ export function DashboardNow({ runs, navigate }: { runs: RunDoc[]; navigate: (ro
           >
             <span className="dash-now-card__head">
               <StatusBadge status={run.status} />
-              <span className="dash-now-card__what">{describeRunWhat(run)}</span>
+              <span className="dash-now-card__what">
+                {describeRunWhat(run)}
+              </span>
               <span className="dash-now-card__env hint">{run.env}</span>
               {live && (
                 <span className="live-chip" aria-hidden="true">
@@ -70,11 +89,18 @@ export function DashboardNow({ runs, navigate }: { runs: RunDoc[]; navigate: (ro
             <span className="dash-now-card__foot">
               {pct !== null && progress !== null && progress !== undefined && (
                 <span className="dash-now-card__progress">
-                  <AnalyticsMeter pct={pct} tone="ok" size="sm" caption={`${progress.done}/${progress.total}`} />
+                  <AnalyticsMeter
+                    pct={pct}
+                    tone="ok"
+                    size="sm"
+                    caption={`${progress.done}/${progress.total}`}
+                  />
                 </span>
               )}
               <span className="dash-now-card__elapsed hint">
-                {running ? `идёт ${formatDuration(elapsedMs)}` : `в очереди ${formatDuration(elapsedMs)}`}
+                {running
+                  ? `идёт ${formatDuration(elapsedMs)}`
+                  : `в очереди ${formatDuration(elapsedMs)}`}
               </span>
             </span>
           </button>

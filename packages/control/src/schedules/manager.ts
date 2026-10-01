@@ -1,6 +1,8 @@
 import cron from "node-cron";
+import { ObjectId } from "mongodb";
 import type { Store } from "../store/mongo.js";
 import type { Runner } from "../runner/runner.js";
+import { assertManagedPlatforms } from "../runner/managedPlatforms.js";
 import type { ScheduleDoc } from "../store/types.js";
 import { log } from "../log.js";
 
@@ -103,7 +105,9 @@ export class ScheduleManager {
       });
       return false;
     }
-    const task = this.cron.schedule(doc.cron, () => this.fire(doc));
+    const task = this.cron.schedule(doc.cron, () =>
+      this.tasks.get(id) === task ? this.fire(doc) : undefined,
+    );
     this.tasks.set(id, task);
     log.info("schedule registered", { id, name: doc.name, cron: doc.cron });
     return true;
@@ -118,7 +122,9 @@ export class ScheduleManager {
     const task = this.tasks.get(id);
     if (!task) return;
     try {
-      void task.stop();
+      void Promise.resolve(task.stop()).catch((err) =>
+        log.warn("schedule task stop failed", { id, err: String(err) }),
+      );
     } catch (err) {
       log.warn("schedule task stop failed", { id, err: String(err) });
     }
@@ -144,6 +150,22 @@ export class ScheduleManager {
    */
   private async fire(doc: ScheduleDoc): Promise<void> {
     try {
+      assertManagedPlatforms(doc.platforms);
+      if (this.store.projects && this.store.settings) {
+        // Old schedules have no immutable identity. Never run them against
+        // whichever project happens to be selected when the timer fires.
+        const projectId = doc.executionContext?.projectId;
+        if (!projectId || !ObjectId.isValid(projectId)) {
+          throw new Error(
+            "Сохраните расписание заново: отсутствует точный project/target snapshot",
+          );
+        }
+        if (
+          !(await this.store.projects.findOne({ _id: new ObjectId(projectId) }))
+        ) {
+          throw new Error("Проект расписания удалён");
+        }
+      }
       const run = await this.runner.enqueue({
         ...(doc.suite ? { suite: doc.suite } : {}),
         env: doc.env,

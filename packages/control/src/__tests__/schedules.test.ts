@@ -337,9 +337,431 @@ test("PUT /schedules/:id: частичный тумблер enabled не вал�
     });
     assert.equal(on.status, 200);
     assert.equal((on.json.schedule as { enabled: boolean }).enabled, true);
+    assert.deepEqual((on.json.schedule as { scenarios?: string[] }).scenarios, [
+      "web.smoke",
+    ]);
+  } finally {
+    await api.close();
+  }
+});
+
+async function projectScheduleStore(targets: Record<string, unknown>[]) {
+  const projects = new FakeCollection();
+  const settings = new FakeCollection();
+  const schedules = new FakeCollection();
+  const browserProfiles = new FakeCollection();
+  const { insertedId: projectId } = await projects.insertOne({
+    name: "Fixture project",
+    isDefault: true,
+    createdAt: new Date(),
+    targets,
+    activeTargetId: targets[0]?.id,
+    packRefs: [{ id: "generic-web", version: "1" }],
+  });
+  await settings.updateOne(
+    { _id: "active" },
+    { $set: { projectId: String(projectId) } },
+    { upsert: true },
+  );
+  return {
+    store: {
+      projects,
+      settings,
+      schedules,
+      browserProfiles,
+    } as unknown as Store,
+    projects,
+    settings,
+    schedules,
+    browserProfiles,
+    projectId,
+  };
+}
+
+const safeTarget = {
+  id: "local",
+  name: "Local fixture",
+  env: "local",
+  webUrl: "http://127.0.0.1:12345",
+  riskClass: "safe",
+};
+const validSchedule = {
+  name: "Local check",
+  cron: "0 6 * * *",
+  env: "local",
+  suite: "smoke",
+};
+
+test("schedules reject malformed values rather than coerce or silently discard them", async () => {
+  const { store, schedules } = await projectScheduleStore([safeTarget]);
+  const api = await startApi(store);
+  try {
+    for (const bad of [
+      { enabled: "false" },
+      { scenarios: "custom.one" },
+      { scenarios: [42] },
+      { accountId: { $ne: null } },
+      { accountRole: "root" },
+      { sessionName: 123 },
+      { browserProfile: true },
+      { browserState: [] },
+      { browserState: { clearCookies: "false" } },
+      { browserState: { viewport: "0x10" } },
+      { browserState: { network: { latencyMs: -1 } } },
+      { webhookUrl: "javascript:alert(1)" },
+      { safetyMode: "yes" },
+    ]) {
+      const response = await req(`${api.url}/api/v1/qa/schedules`, "POST", {
+        ...validSchedule,
+        ...bad,
+      });
+      assert.equal(response.status, 400, JSON.stringify(bad));
+    }
+    assert.equal(schedules.docs.length, 0);
+  } finally {
+    await api.close();
+  }
+});
+
+test("schedules require an exact matching environment and disambiguate duplicate targets", async () => {
+  const { store, schedules } = await projectScheduleStore([
+    safeTarget,
+    { ...safeTarget, id: "local-2" },
+  ]);
+  const api = await startApi(store);
+  try {
+    for (const body of [
+      validSchedule,
+      { ...validSchedule, env: "missing" },
+      { ...validSchedule, targetId: "missing" },
+    ]) {
+      assert.equal(
+        (await req(`${api.url}/api/v1/qa/schedules`, "POST", body)).status,
+        400,
+      );
+    }
+    const response = await req(`${api.url}/api/v1/qa/schedules`, "POST", {
+      ...validSchedule,
+      targetId: "local-2",
+    });
+    assert.equal(response.status, 201);
+    assert.equal(
+      (schedules.docs[0]?.executionContext as ScheduleDoc["executionContext"])
+        ?.targetId,
+      "local-2",
+    );
+    const id = (response.json.schedule as { _id: string })._id;
+    assert.equal(
+      (
+        await req(`${api.url}/api/v1/qa/schedules/${id}`, "PUT", {
+          enabled: false,
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await req(`${api.url}/api/v1/qa/schedules/${id}`, "PUT", {
+          enabled: true,
+        })
+      ).status,
+      200,
+    );
+  } finally {
+    await api.close();
+  }
+});
+
+test("live schedules retain safety and trusted origins, and changes require renewed confirmation", async () => {
+  const target = {
+    ...safeTarget,
+    riskClass: "live",
+    allowedOrigins: ["https://sso.example.test"],
+  };
+  const { store, projects, projectId } = await projectScheduleStore([target]);
+  const api = await startApi(store);
+  try {
+    assert.equal(
+      (await req(`${api.url}/api/v1/qa/schedules`, "POST", validSchedule))
+        .status,
+      400,
+    );
+    const created = await req(`${api.url}/api/v1/qa/schedules`, "POST", {
+      ...validSchedule,
+      safetyMode: "confirmed",
+    });
+    assert.equal(created.status, 201);
+    const schedule = created.json.schedule as ScheduleDoc & { _id: string };
+    assert.equal(schedule.executionContext?.target.riskClass, "live");
     assert.deepEqual(
-      (on.json.schedule as { scenarios?: string[] }).scenarios,
-      ["web.smoke"],
+      schedule.executionContext?.target.allowedOrigins,
+      target.allowedOrigins,
+    );
+    assert.equal(schedule.executionContext?.safetyMode, "confirmed");
+    const endpoint = `${api.url}/api/v1/qa/schedules/${schedule._id}`;
+    assert.equal((await req(endpoint, "PUT", { name: "Renamed" })).status, 200);
+    assert.equal(
+      (await req(endpoint, "PUT", { suite: "different" })).status,
+      400,
+    );
+    await projects.updateOne(
+      { _id: projectId },
+      {
+        $set: {
+          targets: [{ ...target, webUrl: "https://different.example.test" }],
+        },
+      },
+    );
+    assert.equal((await req(endpoint, "PUT", { enabled: true })).status, 400);
+    assert.equal(
+      (await req(endpoint, "PUT", { enabled: true, safetyMode: "confirmed" }))
+        .status,
+      200,
+    );
+    await projects.updateOne({ _id: projectId }, { $set: { targets: [] } });
+    assert.equal((await req(endpoint, "PUT", { enabled: false })).status, 200);
+    assert.equal((await req(endpoint, "PUT", { enabled: true })).status, 400);
+  } finally {
+    await api.close();
+  }
+});
+
+test("deleting another project's schedule cannot unregister its timer", async () => {
+  const { store, schedules } = await projectScheduleStore([safeTarget]);
+  const { insertedId } = await schedules.insertOne({
+    ...validSchedule,
+    projectId: "foreign-project",
+    enabled: true,
+  });
+  const { manager, unregs } = stubManager();
+  const api = await startApi(store, manager);
+  try {
+    assert.equal(
+      (await req(`${api.url}/api/v1/qa/schedules/${insertedId}`, "DELETE"))
+        .status,
+      404,
+    );
+    assert.equal(schedules.docs.length, 1);
+    assert.deepEqual(unregs, []);
+  } finally {
+    await api.close();
+  }
+});
+
+test("schedule creation captures the named browser profile before an active-project switch", async () => {
+  const { store, browserProfiles, projectId } = await projectScheduleStore([
+    safeTarget,
+  ]);
+  await browserProfiles.insertOne({
+    name: "mobile",
+    projectId: String(projectId),
+    device: "Pixel 7",
+    network: "slow-3g",
+  });
+  const api = await startApi(store);
+  try {
+    const response = await req(`${api.url}/api/v1/qa/schedules`, "POST", {
+      ...validSchedule,
+      browserProfile: "mobile",
+      browserState: { network: "fast-3g" },
+      scenarios: [" custom.first "],
+    });
+    assert.equal(response.status, 201);
+    const schedule = response.json.schedule as ScheduleDoc;
+    assert.deepEqual(schedule.browserState, {
+      device: "Pixel 7",
+      network: "fast-3g",
+    });
+    assert.deepEqual(schedule.scenarios, ["custom.first"]);
+  } finally {
+    await api.close();
+  }
+});
+
+test("unregistered schedule callbacks cannot enqueue a late run", async () => {
+  const { store, schedules } = await projectScheduleStore([safeTarget]);
+  const { runner, calls } = fakeRunner();
+  const { adapter, jobs } = fakeCron();
+  const manager = new ScheduleManager({
+    store: { schedules } as unknown as Store,
+    runner,
+    cron: adapter,
+  });
+  const result = await schedules.insertOne({ ...validSchedule, enabled: true });
+  manager.register(
+    (await schedules.findOne({
+      _id: result.insertedId,
+    })) as unknown as ScheduleDoc,
+  );
+  manager.unregister(String(result.insertedId));
+  await jobs[0]!.fn();
+  assert.equal(calls.length, 0);
+});
+
+test("legacy schedules cannot drift to the active project and deleted projects cannot keep firing", async () => {
+  const { store, schedules, projects, projectId } = await projectScheduleStore([
+    safeTarget,
+  ]);
+  const { runner, calls } = fakeRunner();
+  const { adapter, jobs } = fakeCron();
+  const manager = new ScheduleManager({ store, runner, cron: adapter });
+  await schedules.insertOne({ ...validSchedule, enabled: true });
+  await manager.loadAll();
+  await jobs[0]!.fn();
+  assert.equal(calls.length, 0);
+  manager.stopAll();
+  const doc = schedules.docs[0]!;
+  doc.executionContext = {
+    projectId: String(projectId),
+    targetId: safeTarget.id,
+    target: safeTarget,
+    packRefs: [{ id: "generic-web", version: "1" }],
+    safetyMode: "safe",
+  };
+  manager.register(doc as unknown as ScheduleDoc);
+  await jobs[1]!.fn();
+  assert.equal(calls.length, 1);
+  await projects.deleteOne({ _id: projectId });
+  await jobs[1]!.fn();
+  assert.equal(calls.length, 1);
+  manager.stopAll();
+});
+
+test("editing a paused live schedule cannot reuse approval for different tests, accounts, or browser state", async () => {
+  const { store } = await projectScheduleStore([
+    { ...safeTarget, riskClass: "live" },
+  ]);
+  const api = await startApi(store);
+  try {
+    for (const change of [
+      { suite: "different-suite" },
+      { scenarios: ["custom.changed"] },
+      { cron: "* * * * *" },
+      { accountId: "different@example.test" },
+      { browserProfile: "different-profile" },
+      { browserState: { userAgent: "changed-agent" } },
+    ]) {
+      const created = await req(`${api.url}/api/v1/qa/schedules`, "POST", {
+        ...validSchedule,
+        safetyMode: "confirmed",
+      });
+      assert.equal(created.status, 201);
+      const id = (created.json.schedule as { _id: string })._id;
+      const endpoint = `${api.url}/api/v1/qa/schedules/${id}`;
+      const pausedEdit = await req(endpoint, "PUT", {
+        enabled: false,
+        ...change,
+      });
+      assert.equal(pausedEdit.status, 200);
+      assert.equal(
+        (pausedEdit.json.schedule as ScheduleDoc).executionContext?.safetyMode,
+        "safe",
+      );
+      assert.equal(
+        (await req(endpoint, "PUT", { enabled: true })).status,
+        400,
+        JSON.stringify(change),
+      );
+      assert.equal(
+        (await req(endpoint, "PUT", { enabled: true, safetyMode: "confirmed" }))
+          .status,
+        200,
+      );
+    }
+  } finally {
+    await api.close();
+  }
+});
+
+test("disabled target edits capture the chosen exact target and invalidate prior live approval", async () => {
+  const { store } = await projectScheduleStore([
+    { ...safeTarget, riskClass: "live" },
+    {
+      ...safeTarget,
+      id: "second",
+      riskClass: "live",
+      webUrl: "https://second.example.test",
+    },
+  ]);
+  const api = await startApi(store);
+  try {
+    const created = await req(`${api.url}/api/v1/qa/schedules`, "POST", {
+      ...validSchedule,
+      targetId: "local",
+      safetyMode: "confirmed",
+    });
+    assert.equal(created.status, 201);
+    const endpoint = `${api.url}/api/v1/qa/schedules/${(created.json.schedule as { _id: string })._id}`;
+    const edited = await req(endpoint, "PUT", {
+      enabled: false,
+      targetId: "second",
+    });
+    assert.equal(edited.status, 200);
+    const context = (edited.json.schedule as ScheduleDoc).executionContext;
+    assert.equal(context?.targetId, "second");
+    assert.equal(context?.target.webUrl, "https://second.example.test");
+    assert.equal(context?.safetyMode, "safe");
+    assert.equal((await req(endpoint, "PUT", { enabled: true })).status, 400);
+  } finally {
+    await api.close();
+  }
+});
+
+test("changing a schedule browser profile replaces the old resolved state and keeps only explicit new overrides", async () => {
+  const { store, browserProfiles, projectId } = await projectScheduleStore([
+    safeTarget,
+  ]);
+  await browserProfiles.insertOne({
+    name: "desktop",
+    projectId: String(projectId),
+    viewport: { width: 1440, height: 900 },
+    network: "slow-3g",
+  });
+  await browserProfiles.insertOne({
+    name: "mobile",
+    projectId: String(projectId),
+    viewport: { width: 390, height: 844 },
+    network: "fast-3g",
+  });
+  const api = await startApi(store);
+  try {
+    const created = await req(`${api.url}/api/v1/qa/schedules`, "POST", {
+      ...validSchedule,
+      browserProfile: "desktop",
+    });
+    assert.equal(created.status, 201);
+    const endpoint = `${api.url}/api/v1/qa/schedules/${(created.json.schedule as { _id: string })._id}`;
+    assert.deepEqual((created.json.schedule as ScheduleDoc).browserState, {
+      viewport: "1440x900",
+      network: "slow-3g",
+    });
+    const mobile = await req(endpoint, "PUT", { browserProfile: "mobile" });
+    assert.equal(mobile.status, 200);
+    assert.deepEqual((mobile.json.schedule as ScheduleDoc).browserState, {
+      viewport: "390x844",
+      network: "fast-3g",
+    });
+    await browserProfiles.updateOne(
+      { name: "mobile" },
+      { $set: { device: "Pixel 7" } },
+    );
+    const rename = await req(endpoint, "PUT", { name: "Same snapshot" });
+    assert.deepEqual((rename.json.schedule as ScheduleDoc).browserState, {
+      viewport: "390x844",
+      network: "fast-3g",
+    });
+    const explicit = await req(endpoint, "PUT", {
+      browserProfile: "desktop",
+      browserState: { network: "offline" },
+    });
+    assert.deepEqual((explicit.json.schedule as ScheduleDoc).browserState, {
+      viewport: "1440x900",
+      network: "offline",
+    });
+    const cleared = await req(endpoint, "PUT", { browserProfile: "" });
+    assert.equal(
+      (cleared.json.schedule as ScheduleDoc).browserState,
+      undefined,
     );
   } finally {
     await api.close();

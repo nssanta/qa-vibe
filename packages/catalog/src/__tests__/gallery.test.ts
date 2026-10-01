@@ -6,10 +6,10 @@ import assert from "node:assert/strict";
 import { SCENARIO_TEMPLATES } from "../templates/gallery.js";
 import { StepsSchema } from "../steps.js";
 
-test("SCENARIO_TEMPLATES: содержит от 30 до 36 заготовок", () => {
+test("SCENARIO_TEMPLATES contains only reusable generic starters", () => {
+  assert.equal(SCENARIO_TEMPLATES.length, 6);
   assert.ok(
-    SCENARIO_TEMPLATES.length >= 30 && SCENARIO_TEMPLATES.length <= 36,
-    `ожидалось 30-36 заготовок, получено ${SCENARIO_TEMPLATES.length}`,
+    SCENARIO_TEMPLATES.every((template) => template.packId === "generic-web"),
   );
 });
 

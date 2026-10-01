@@ -1,5 +1,5 @@
 import cron from "node-cron";
-import { loadConfig } from "./config.js";
+import { controlListenHost, loadConfig } from "./config.js";
 import { Store } from "./store/mongo.js";
 import { ensureDefaultProject } from "./store/projects.js";
 import { ensureBuiltinBrowserProfiles } from "./store/browserProfiles.js";
@@ -16,6 +16,7 @@ import { LiveHub } from "./live/hub.js";
 import { ScheduleManager } from "./schedules/manager.js";
 import { WebhookSender } from "./webhooks/sender.js";
 import { createApp } from "./app.js";
+import { listenHttp } from "./http/listen.js";
 import { log } from "./log.js";
 import type { RunDoc } from "./store/types.js";
 import { resolve } from "node:path";
@@ -122,16 +123,12 @@ async function main(): Promise<void> {
   });
   // Сброс «зомби» running-прогонов прошлого процесса (после SIGKILL/краша) —
   // ДО start(), пока пул пуст (все running гарантированно осиротевшие).
-  await runner.reclaimStale();
-  runner.start();
 
   // Менеджер расписаний: поднимает включённые расписания из БД и держит
   // cron-задачи в синхроне с БД при CRUD /schedules.
   const scheduleManager = new ScheduleManager({ store, runner });
-  const registeredSchedules = await scheduleManager.loadAll();
 
   const hitl = new HitlBroker(store, config.hitlTimeoutMs);
-  hitl.start();
 
   // «Зрение» ИИ-агента сборки сценариев (web-search-engine) — конфигурируется
   // независимо от llm: web_fetch может быть выключен даже при рабочем LLM
@@ -161,9 +158,20 @@ async function main(): Promise<void> {
     llm,
     llmSettings,
   });
-  const server = app.listen(config.port, () => {
-    log.info("qa-control listening", { port: config.port });
-  });
+  const host = controlListenHost(config);
+  const server = await listenHttp(app, config.port, host).catch(
+    async (error) => {
+      await store.close();
+      throw error;
+    },
+  );
+  // No queue claims, cron callbacks, stale-run resets, or HITL timers until
+  // this process owns the socket. A bind failure exits through main().catch.
+  await runner.reclaimStale();
+  const registeredSchedules = await scheduleManager.loadAll();
+  hitl.start();
+  runner.start();
+  log.info("qa-control listening", { host, port: config.port });
 
   // Легаси-совместимость: единый ежедневный прогон из QA_DAILY_CRON оставляем
   // ТОЛЬКО если в БД ещё нет расписаний (иначе источник истины — менеджер).

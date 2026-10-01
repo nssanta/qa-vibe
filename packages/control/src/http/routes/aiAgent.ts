@@ -6,6 +6,7 @@
  */
 
 import { Router } from "express";
+import { managedPlatformsError } from "../../runner/managedPlatforms.js";
 import { randomUUID } from "node:crypto";
 import type { Store } from "../../store/mongo.js";
 import type { LlmClient } from "../../llm/client.js";
@@ -15,6 +16,7 @@ import type { Vault } from "../../vault/vault.js";
 import {
   activeProjectListFilter,
   getActiveProjectDoc,
+  targetRiskClass,
 } from "../../store/projects.js";
 import {
   runAgentSession,
@@ -409,6 +411,11 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
   const journals = new Map<string, AgentSessionJournal>();
 
   r.post("/ai/agent", async (req, res) => {
+    const matrixError = managedPlatformsError(req.body?.platforms);
+    if (matrixError) {
+      res.status(400).json({ error: matrixError });
+      return;
+    }
     if (!deps.llm) {
       res.status(503).json({ error: "LLM не сконфигурирован" });
       return;
@@ -519,7 +526,7 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         return;
       }
       resolvedEnv = target.env;
-      const riskClass = target.riskClass ?? "safe";
+      const riskClass = targetRiskClass(target);
       if (riskClass === "live" && safetyMode !== "confirmed") {
         res.status(409).json({
           error:
@@ -605,11 +612,9 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
             !testAssetExists(deps.testAssetsDir!, byId.get(assetId)!),
         );
         if (missing.length > 0) {
-          res
-            .status(404)
-            .json({
-              error: `Выбранные test-assets недоступны: ${missing.join(", ")}`,
-            });
+          res.status(404).json({
+            error: `Выбранные test-assets недоступны: ${missing.join(", ")}`,
+          });
           return;
         }
         agentAssets = assetIds.map((assetId) => {
@@ -783,19 +788,15 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
       return;
     }
     if (interactions.current(req.params.sessionId)) {
-      res
-        .status(409)
-        .json({
-          error: "сессия уже ждёт ответ QA; используй respond или takeover",
-        });
+      res.status(409).json({
+        error: "сессия уже ждёт ответ QA; используй respond или takeover",
+      });
       return;
     }
     if (!scoped.runtime.pause()) {
-      res
-        .status(409)
-        .json({
-          error: `нельзя поставить на паузу из состояния ${scoped.runtime.current()}`,
-        });
+      res.status(409).json({
+        error: `нельзя поставить на паузу из состояния ${scoped.runtime.current()}`,
+      });
       return;
     }
     await deps.store.aiAgentSessions.updateOne(
@@ -818,11 +819,9 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
       return;
     }
     if (!scoped.runtime.resume()) {
-      res
-        .status(409)
-        .json({
-          error: `нельзя продолжить из состояния ${scoped.runtime.current()}`,
-        });
+      res.status(409).json({
+        error: `нельзя продолжить из состояния ${scoped.runtime.current()}`,
+      });
       return;
     }
     await deps.store.aiAgentSessions.updateOne(
@@ -845,11 +844,9 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
       return;
     }
     if (!scoped.runtime.takeover()) {
-      res
-        .status(409)
-        .json({
-          error: `нельзя передать управление из состояния ${scoped.runtime.current()}`,
-        });
+      res.status(409).json({
+        error: `нельзя передать управление из состояния ${scoped.runtime.current()}`,
+      });
       return;
     }
     interactions.respond(req.params.sessionId, { cancelled: true });
@@ -934,11 +931,9 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
     }
     const browser = browserSessions.get(req.params.sessionId);
     if (!browser?.manualInput) {
-      res
-        .status(409)
-        .json({
-          error: "ручное управление браузером недоступно для этой сессии",
-        });
+      res.status(409).json({
+        error: "ручное управление браузером недоступно для этой сессии",
+      });
       return;
     }
     try {
@@ -958,11 +953,9 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
         },
       });
     } catch (error) {
-      res
-        .status(409)
-        .json({
-          error: error instanceof Error ? error.message : String(error),
-        });
+      res.status(409).json({
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   });
 

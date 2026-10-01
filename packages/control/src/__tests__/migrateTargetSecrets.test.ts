@@ -33,9 +33,11 @@ test("migrateLegacyTargetLogSecrets: заменяет legacy password на vault
   });
   const vault = new Vault(store, KEY);
   assert.equal(await migrateLegacyTargetLogSecrets(store, vault), 1);
-  const source = (projects.docs[0]?.targets as Array<{
-    logSource: { password?: string; passwordEnc?: string };
-  }>)[0]!.logSource;
+  const source = (
+    projects.docs[0]?.targets as Array<{
+      logSource: { password?: string; passwordEnc?: string };
+    }>
+  )[0]!.logSource;
   assert.equal(source.password, undefined);
   assert.match(source.passwordEnc ?? "", /^v1:/);
   assert.equal(vault.openOpaqueSecret(source.passwordEnc!), "fixture-password");

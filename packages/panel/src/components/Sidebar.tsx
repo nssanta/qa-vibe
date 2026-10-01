@@ -97,7 +97,12 @@ const NAV_ITEMS: NavItem[] = [
     icon: IconProjects,
     hotkey: "g p",
   },
-  { route: { name: "hitl" }, label: "HITL", icon: IconHitl, hotkey: "g h" },
+  {
+    route: { name: "hitl" },
+    label: "Нужен ответ",
+    icon: IconHitl,
+    hotkey: "g h",
+  },
   { route: { name: "help" }, label: "Справка", icon: IconHelp, hotkey: "?" },
 ];
 
@@ -109,26 +114,20 @@ const NAV_ITEMS: NavItem[] = [
  */
 const NAV_GROUPS: { id: string; label: string; routeNames: Route["name"][] }[] =
   [
-    { id: "runs", label: "Прогоны", routeNames: ["dashboard"] },
+    {
+      id: "runs",
+      label: "Рабочее пространство",
+      routeNames: ["dashboard", "analytics", "trends", "hitl"],
+    },
     {
       id: "tests",
-      label: "Тесты",
-      routeNames: ["create", "gallery", "catalog"],
-    },
-    {
-      id: "analytics",
-      label: "Аналитика",
-      routeNames: ["analytics", "trends"],
-    },
-    {
-      id: "automation",
-      label: "Автоматизация",
-      routeNames: ["schedules", "llm"],
+      label: "Тестирование",
+      routeNames: ["create", "catalog", "gallery", "schedules"],
     },
     {
       id: "access",
-      label: "Доступ",
-      routeNames: ["accounts", "projects", "hitl"],
+      label: "Управление",
+      routeNames: ["projects", "accounts", "llm"],
     },
   ];
 
@@ -197,7 +196,8 @@ function NavLeaf({
     <a
       href={routeToHash(item.route)}
       className={`nav-tab ${active ? "nav-tab--active" : ""}`}
-      title={`Хоткей: ${item.hotkey}`}
+      title={`${item.label} · ${item.hotkey}`}
+      aria-current={active ? "page" : undefined}
       {...(item.tour !== undefined ? { "data-tour": item.tour } : {})}
     >
       {active && (
@@ -207,7 +207,7 @@ function NavLeaf({
           transition={{ type: "spring", stiffness: 520, damping: 38 }}
         />
       )}
-      <span className="nav-tab__icon">
+      <span className="nav-tab__icon" aria-hidden="true">
         <Icon />
       </span>
       <span className="nav-tab__label">{item.label}</span>
@@ -257,6 +257,8 @@ export function Sidebar({
   onThemeChange,
   onStartTour,
   hitlPending = 0,
+  mobileOpen = false,
+  onNavigate,
 }: {
   route: Route;
   theme: Theme;
@@ -264,10 +266,23 @@ export function Sidebar({
   onStartTour: () => void;
   /** Число ожидающих HITL-запросов — бейдж рисуется только когда > 0. */
   hitlPending?: number;
+  mobileOpen?: boolean;
+  onNavigate?: () => void;
 }): JSX.Element {
   return (
-    <aside className="sidebar">
-      <nav className="sidebar__nav sidebar__nav--tree" data-tour="nav">
+    <aside
+      id="primary-navigation"
+      className={`sidebar${mobileOpen ? " sidebar--open" : ""}`}
+      aria-label="Навигация"
+    >
+      <nav
+        className="sidebar__nav sidebar__nav--tree"
+        data-tour="nav"
+        aria-label="Разделы платформы"
+        onClick={(event) => {
+          if ((event.target as HTMLElement).closest("a")) onNavigate?.();
+        }}
+      >
         {NAV_GROUPS.map((group) => {
           const items = group.routeNames.map(findNavItem);
           const hasActive = items.some((item) => isActive(item.route, route));
@@ -300,10 +315,10 @@ export function Sidebar({
         {/* Категория будущих фич — та же древовидная разметка, свой приглушённый
             оттенок (data-cat="soon"); пункты некликабельны в пустоту, ведут на
             витрину «Что скоро» в Справке. */}
-        <div className="nav-group nav-group--soon" data-cat="soon">
-          <div className="nav-group__header">
-            <span className="nav-group__label">В разработке</span>
-          </div>
+        <details className="nav-group nav-group--soon" data-cat="soon">
+          <summary className="nav-group__header nav-roadmap-toggle">
+            В разработке <span aria-hidden="true">6</span>
+          </summary>
           <div className="nav-group__items">
             {SOON_NAV_ITEMS.map((item) => (
               <div className="nav-subitem" key={item.id}>
@@ -311,7 +326,7 @@ export function Sidebar({
               </div>
             ))}
           </div>
-        </div>
+        </details>
 
         <div className="nav-standalone">
           {STANDALONE_ROUTE_NAMES.map(findNavItem).map((item) => (
@@ -328,7 +343,7 @@ export function Sidebar({
       <div className="sidebar__footer">
         <div className="sidebar__hotkeys hint">
           <div>r — обновить</div>
-          <div>g d/n/g/c/y/t/s/a/p/h — переходы</div>
+          <div>g + буква — раздел</div>
           <div>? — справка</div>
         </div>
 
@@ -337,7 +352,7 @@ export function Sidebar({
           className="sidebar__tour-btn"
           onClick={onStartTour}
         >
-          ▸ обучение
+          <IconHelp size={15} /> Короткий обзор
         </button>
 
         {/* Компактный переключатель темы — внизу рейла (и на мобилке в свёрнутом меню). */}

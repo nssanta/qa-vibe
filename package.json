@@ -1,0 +1,39 @@
+{
+  "name": "qa-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QA Vibe: a self-hosted, project-based QA workspace with Playwright automation, test authoring, analytics and optional AI assistance.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test:unit",
+    "fmt": "prettier --write \"packages/*/src/**/*.ts\" \"packages/*/tests/**/*.ts\"",
+    "fmt:check": "prettier --check \"packages/*/src/**/*.ts\" \"packages/*/tests/**/*.ts\"",
+    "catalog": "npm run build --workspace @qa/catalog --if-present",
+    "check:secrets": "bash scripts/check-secrets.sh",
+    "test:unit": "npm run test --workspace @qa/catalog && npm run test --workspace @qa/control && npm run test:unit --workspace @qa/e2e && npm run test --workspace @qa/panel && npm run test:tooling",
+    "test:e2e": "npm run test --workspace @qa/e2e --",
+    "build": "npm run build --workspace @qa/control && npm run build --workspace @qa/panel",
+    "check": "npm run typecheck && npm test && npm run catalog && npm run build && npm run fmt:check && npm run check:secrets && npm run check:licenses",
+    "demo": "npm run catalog && npm run build --workspace @qa/panel && node scripts/demo.mjs",
+    "test:platform": "npm run catalog && npm run build --workspace @qa/panel && playwright test --config playwright.platform.config.ts",
+    "screenshots": "npm run catalog && npm run build --workspace @qa/panel && node scripts/screenshots.mjs",
+    "example:external": "npm run catalog && npm run build --workspace @qa/panel && node scripts/example-external.mjs",
+    "test:tooling": "node --test scripts/lib/*.test.mjs",
+    "licenses:panel": "node scripts/panel-notices.mjs",
+    "check:licenses": "node scripts/panel-notices.mjs --check",
+    "sync:pack": "node scripts/sync-pack.mjs",
+    "audit:pack": "node scripts/audit-pack.mjs --manifest packs/atlas-demo/manifest.json"
+  },
+  "devDependencies": {
+    "mongodb-memory-server-core": "^11.3.0",
+    "prettier": "^3.4.2"
+  },
+  "license": "MIT"
+}

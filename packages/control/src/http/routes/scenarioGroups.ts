@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { managedPlatformsError } from "../../runner/managedPlatforms.js";
 import type { Store } from "../../store/mongo.js";
 import type { Runner } from "../../runner/runner.js";
 import type {
@@ -51,7 +52,6 @@ const TIMEOUT_KEYS = [
   "navigation",
   "expect",
   "element",
-  "chatReply",
   "download",
 ] as const;
 
@@ -146,7 +146,10 @@ const OVERRIDE_FIELDS = [
  * @param raw Сырое значение записи из тела запроса.
  * @returns Текст ошибки или null, если валидно.
  */
-function validateOverrideConfig(scenarioId: string, raw: unknown): string | null {
+function validateOverrideConfig(
+  scenarioId: string,
+  raw: unknown,
+): string | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return `overrides["${scenarioId}"] должен быть объектом`;
   }
@@ -156,12 +159,15 @@ function validateOverrideConfig(scenarioId: string, raw: unknown): string | null
       return `overrides["${scenarioId}"]: неизвестное поле "${k}"`;
     }
   }
-  if (o.env !== undefined && (typeof o.env !== "string" || o.env.trim() === "")) {
+  if (
+    o.env !== undefined &&
+    (typeof o.env !== "string" || o.env.trim() === "")
+  ) {
     return `overrides["${scenarioId}"].env должен быть непустой строкой`;
   }
-  if (o.platforms !== undefined && typeof o.platforms !== "string") {
-    return `overrides["${scenarioId}"].platforms должен быть строкой`;
-  }
+  const matrixError = managedPlatformsError(o.platforms);
+  if (matrixError)
+    return `overrides["${scenarioId}"].platforms: ${matrixError}`;
   if (
     o.accountId !== undefined &&
     (typeof o.accountId !== "string" || o.accountId.trim() === "")
@@ -204,7 +210,9 @@ function validateOverridesMap(
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return "overrides должен быть объектом";
   }
-  for (const [scenarioId, cfg] of Object.entries(raw as Record<string, unknown>)) {
+  for (const [scenarioId, cfg] of Object.entries(
+    raw as Record<string, unknown>,
+  )) {
     if (!scenarioIds.includes(scenarioId)) {
       return `overrides ссылается на сценарий "${scenarioId}", которого нет в наборе`;
     }
@@ -547,6 +555,11 @@ export function scenarioGroupsRouter(deps: {
       res.status(400).json({ error: "env обязателен" });
       return;
     }
+    const matrixError = managedPlatformsError(platforms);
+    if (matrixError) {
+      res.status(400).json({ error: matrixError });
+      return;
+    }
     const defaults: RunFanOutDefaults = {
       env,
       ...(platforms !== undefined ? { platforms } : {}),
@@ -558,6 +571,15 @@ export function scenarioGroupsRouter(deps: {
       ...(browserState ? { browserState } : {}),
     };
     const plan = buildFanOutPlan(group.scenarioIds, defaults, group.overrides);
+    // Validate the whole plan before enqueueing any member, including old
+    // stored overrides that current write validation no longer accepts.
+    for (const group of plan) {
+      const error = managedPlatformsError(group.config.platforms);
+      if (error) {
+        res.status(400).json({ error });
+        return;
+      }
+    }
     const runs: Array<{
       seq: number;
       scenarios: string[];
@@ -590,7 +612,9 @@ export function scenarioGroupsRouter(deps: {
         ...(browserProfile ? { browserProfile } : {}),
         ...(g.config.timeouts ? { timeouts: g.config.timeouts } : {}),
         ...(typeof live === "boolean" ? { live } : {}),
-        ...(safetyMode === "confirmed" ? { safetyMode: "confirmed" as const } : {}),
+        ...(safetyMode === "confirmed"
+          ? { safetyMode: "confirmed" as const }
+          : {}),
         trigger: { type: "api", actor },
       });
       runs.push({ seq: run.seq, scenarios: g.scenarios, config: g.config });

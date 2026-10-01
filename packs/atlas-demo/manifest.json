@@ -1,0 +1,32 @@
+{
+  "id": "atlas-demo",
+  "version": "v1",
+  "title": "Atlas Store local demo",
+  "runtime": {
+    "sourceDir": "packs/atlas-demo/source-v1",
+    "inventoryPath": "packs/atlas-demo/inventory-v1.json"
+  },
+  "acceptanceProjects": [
+    "atlas"
+  ],
+  "source": {
+    "suiteVersion": "v1",
+    "sourceOnlyChecksum": "9b521584681aca328c1ef2614379bf517c7507269b5774a1201b6f9e9f93cc2c",
+    "checksumAlgorithm": "sha256-file-list-v1",
+    "included": [
+      "package.json",
+      "playwright.config.ts",
+      "suite-manifest.json",
+      "tests/**"
+    ]
+  },
+  "expected": {
+    "acceptanceTests": 3,
+    "acceptanceFiles": 1,
+    "playwrightProjects": 1,
+    "setupTests": 0,
+    "setupFiles": 0,
+    "nonAcceptance": 0
+  },
+  "credentialSlots": []
+}

@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "mode": "functional-only",
+  "capturedAt": "2026-10-01T09:29:42.475Z",
+  "target": {
+    "name": "Public practice \u00b7 The Internet",
+    "env": "demo",
+    "riskClass": "safe",
+    "webUrl": "https://the-internet.herokuapp.com",
+    "testedPage": "https://the-internet.herokuapp.com/dynamic_controls"
+  },
+  "upstreamPurpose": "Public automation-practice application; https://github.com/saucelabs/the-internet",
+  "execution": {
+    "engine": "QA Vibe control-plane API \u2192 real Playwright custom scenario runner",
+    "seq": 1,
+    "status": "passed",
+    "stats": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "scenarioTitle": "The Internet \u00b7 functional control lifecycle",
+    "scenarioStepCount": 31,
+    "namedStepEvents": 31,
+    "totalStepEndEvents": 40,
+    "testAttempts": 1,
+    "retryCount": 0,
+    "configuredMaxRetries": 1,
+    "durationMs": 16415,
+    "browserProject": "custom-auth",
+    "htmlReportAvailable": true,
+    "savedHtmlReport": "artifacts/run-1/html-report/index.html",
+    "chromiumVersion": "151.0.7922.173",
+    "attachmentKinds": ["video"],
+    "exactTargetSnapshotVerified": true,
+    "scenarioSnapshotVerified": true,
+    "syntheticHistory": false
+  },
+  "screenshots": [
+    {
+      "file": "external-run-detail.png",
+      "provenance": "Actual QA Vibe run-detail page for the recorded external run"
+    },
+    {
+      "file": "external-catalog.png",
+      "provenance": "Actual QA Vibe catalog containing the scenario executed in that run"
+    },
+    {
+      "file": "external-target-preview.png",
+      "provenance": "Separate read-only browser view of the same real external target; not a runner screenshot"
+    }
+  ],
+  "consoleHealth": "Excluded from functional scope; see preserved strict-health scenario and its observed third-party Optimizely CORS failure",
+  "scope": "Async checkbox remove/restore, check/uncheck, input enable/fill/disable, reload reset, single window checks. Synthetic text stays in the isolated page; no form submission, authentication, uploads, payments or shared-data mutations.",
+  "runtimeArtifactsIncludedInRepository": false,
+  "evidenceNote": "Independent repetition using the same script and scenario source. Runtime paths refer to this repeat\u2019s generated output; committed README images come from the separately recorded first functional run. Global console health remains outside the functional scenario, and raw console events were not suppressed."
+}

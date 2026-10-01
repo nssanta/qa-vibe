@@ -12,28 +12,22 @@ import { targetHost } from "./constants";
 
 /** Короткий адрес из webUrl (без протокола и хвостового слэша). */
 export function hostFromWebUrl(webUrl: string): string {
-  return webUrl.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  return webUrl
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
 }
 
-/**
- * Подходящая цель активного проекта под конкретный env: сначала ищем цель
- * проекта с совпадающим `env`, иначе берём активную цель проекта (какой бы env
- * у неё ни был) — так же, как определяется «цель» в лончбаре дашборда.
- *
- * @param project Активный проект (или null, если проекты недоступны).
- * @param activeTarget Активная цель проекта (или null).
- * @param env Нужное окружение (env формы/аккаунта/прогона).
- * @return Подходящая цель или null, если проект недоступен/у него нет целей.
- */
+/** Select only an exact target of this project/env; never fall back across environments. */
 function resolveTargetForEnv(
   project: ProjectDoc | null,
   activeTarget: TargetProfile | null,
   env: string,
 ): TargetProfile | null {
   if (project === null) return null;
-  const byEnv = project.targets.find((t) => t.env === env);
-  if (byEnv !== undefined) return byEnv;
-  return activeTarget;
+  const matches = project.targets.filter((target) => target.env === env);
+  const exact = matches.find((target) => target.id === activeTarget?.id);
+  return exact ?? (matches.length === 1 ? matches[0]! : null);
 }
 
 /**
@@ -53,45 +47,25 @@ export function resolveTargetHost(
   env: string,
 ): string {
   const target = resolveTargetForEnv(project, activeTarget, env);
-  if (target !== null && typeof target.webUrl === "string" && target.webUrl.trim() !== "") {
+  if (
+    target !== null &&
+    typeof target.webUrl === "string" &&
+    target.webUrl.trim() !== ""
+  ) {
     return hostFromWebUrl(target.webUrl);
   }
   return targetHost(env);
-}
-
-/**
- * Родительский (регистрируемый) домен хоста — если хост похож на
- * «поддомен.домен.zone» (3+ метки), отбрасываем первую метку (поддомен):
- * куки сессии почти всегда ставятся на родительский домен, общий для
- * web-/api-поддоменов. Хосты покороче (`example.com`, `localhost`, IP) не
- * трогаем — резать нечего.
- */
-function parentDomain(host: string): string {
-  const parts = host.split(".");
-  return parts.length > 2 ? parts.slice(1).join(".") : host;
 }
 
 /** Дефолты полей куки сессии для мастера «Добавить сессию» (см. AddSessionWizard). */
 export interface SessionCookieDefaults {
   /** Имя куки сессии. */
   name: string;
-  /** Домен куки (с ведущей точкой). */
+  /** Exact cookie domain; empty when no unambiguous matching target exists. */
   domain: string;
 }
 
-/**
- * Дефолты имени/домена куки сессии под env — из `sessionCookieName`/
- * `sessionCookieDomain` подходящей цели активного проекта (см.
- * `resolveTargetForEnv`). Если у цели явно не задан домен куки, оцениваем его
- * от `webUrl` (родительский домен, см. `parentDomain`). Если проекта/цели нет
- * вовсе или у неё пуст и `webUrl` — нейтральный плейсхолдер (не привязан к
- * продукту), а не значение под конкретный сайт.
- *
- * @param project Активный проект (или null).
- * @param activeTarget Активная цель проекта (или null).
- * @param env Окружение аккаунта, под который создаётся сессия.
- * @return Имя и домен куки для полей формы (остаются редактируемыми).
- */
+/** Default to the exact target host; broader cookie domains require explicit configuration. */
 export function defaultSessionCookie(
   project: ProjectDoc | null,
   activeTarget: TargetProfile | null,
@@ -104,14 +78,20 @@ export function defaultSessionCookie(
 
   const rawDomain = target?.sessionCookieDomain?.trim();
   if (rawDomain !== undefined && rawDomain !== "") {
-    return { name, domain: rawDomain.startsWith(".") ? rawDomain : `.${rawDomain}` };
+    return {
+      name,
+      domain: rawDomain,
+    };
   }
 
   const webUrl = target?.webUrl?.trim();
   if (webUrl !== undefined && webUrl !== "") {
-    const host = hostFromWebUrl(webUrl).replace(/:\d+$/, "");
-    return { name, domain: `.${parentDomain(host)}` };
+    try {
+      return { name, domain: new URL(webUrl).hostname };
+    } catch {
+      return { name, domain: "" };
+    }
   }
 
-  return { name, domain: ".example.com" };
+  return { name, domain: "" };
 }

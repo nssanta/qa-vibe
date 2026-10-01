@@ -22,7 +22,8 @@ import { runLoad, type LoadResult } from "./runner";
 // packages/e2e/.env — на два уровня выше (src/load/cli.ts → src/load → src → e2e root).
 // Не переопределяет уже выставленные переменные окружения; если файла нет — не падает.
 const e2eRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-loadEnv({ path: resolve(e2eRoot, ".env") });
+if (process.env.QA_LOAD_ENV !== "0")
+  loadEnv({ path: resolve(e2eRoot, ".env") });
 
 /**
  * Форматирует результат прогона в читаемый отчёт (RU-подписи) для stdout.

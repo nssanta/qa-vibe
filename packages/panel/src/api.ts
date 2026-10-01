@@ -166,7 +166,6 @@ export function createRun(body: {
   targetId?: string;
   /** Required for targets classified as live. */
   safetyMode?: "safe" | "confirmed";
-  platforms?: string;
   scenarios?: string[];
   actor?: string;
   /**

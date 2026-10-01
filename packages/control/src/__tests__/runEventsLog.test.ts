@@ -457,10 +457,7 @@ test("applyRunEvents: console/network/sse пишутся в run_events, НЕ т�
   const consolePayload = runEvents.docs[0]?.payload as Record<string, unknown>;
   assert.equal(consolePayload.level, "error");
   assert.equal(consolePayload.text, "TypeError: boom");
-  const networkPayload = runEvents.docs[1]?.payload as Record<
-    string,
-    unknown
-  >;
+  const networkPayload = runEvents.docs[1]?.payload as Record<string, unknown>;
   assert.equal(networkPayload.status, 500);
   const ssePayload = runEvents.docs[2]?.payload as Record<string, unknown>;
   assert.equal(ssePayload.phase, "open");
@@ -659,7 +656,14 @@ function seedMixedChannelEvents(runEvents: FakeCollection): void {
     { type: "test-begin", payload: { title: "t", project: "p" } },
     {
       type: "step-end",
-      payload: { testTitle: "t", project: "p", title: "Click", category: "pw:api", durationMs: 1, depth: 0 },
+      payload: {
+        testTitle: "t",
+        project: "p",
+        title: "Click",
+        category: "pw:api",
+        durationMs: 1,
+        depth: 0,
+      },
     },
     { type: "console", payload: { level: "error", text: "boom" } },
     { type: "console", payload: { level: "log", text: "just info" } },
@@ -675,7 +679,10 @@ function seedMixedChannelEvents(runEvents: FakeCollection): void {
       type: "sse",
       payload: { url: "https://x.test/stream", phase: "open" },
     },
-    { type: "test-end", payload: { title: "t", project: "p", status: "failed", durationMs: 5 } },
+    {
+      type: "test-end",
+      payload: { title: "t", project: "p", status: "failed", durationMs: 5 },
+    },
   ];
   for (const row of rows) {
     runEvents.docs.push({

@@ -9,7 +9,10 @@ import assert from "node:assert/strict";
 import { HttpWebFetchClient } from "../llm/webFetch.js";
 
 test("isConfigured: false при пустом baseUrl, true при непустом", () => {
-  assert.equal(new HttpWebFetchClient({ baseUrl: "", token: "" }).isConfigured(), false);
+  assert.equal(
+    new HttpWebFetchClient({ baseUrl: "", token: "" }).isConfigured(),
+    false,
+  );
   assert.equal(
     new HttpWebFetchClient({ baseUrl: "http://x", token: "" }).isConfigured(),
     true,
@@ -38,9 +41,12 @@ test("fetchPage: успешный запрос → markdown, POST-тело и з
     (async (url: string, init?: RequestInit) => {
       capturedUrl = url;
       capturedInit = init;
-      return new Response(JSON.stringify({ markdown: "# Заголовок страницы" }), {
-        status: 200,
-      });
+      return new Response(
+        JSON.stringify({ markdown: "# Заголовок страницы" }),
+        {
+          status: 200,
+        },
+      );
     }) as unknown as typeof fetch,
   );
   const result = await client.fetchPage("https://target.example/chat");
@@ -68,7 +74,9 @@ test("fetchPage: markdown длиннее 8000 символов обрезает�
   const client = new HttpWebFetchClient(
     { baseUrl: "http://x", token: "" },
     (async () =>
-      new Response(JSON.stringify({ markdown: long }), { status: 200 })) as unknown as typeof fetch,
+      new Response(JSON.stringify({ markdown: long }), {
+        status: 200,
+      })) as unknown as typeof fetch,
   );
   const result = await client.fetchPage("https://example.com");
   assert.equal(result.markdown?.length, 8000);
@@ -157,11 +165,17 @@ for (const url of BLOCKED_URLS) {
       { baseUrl: "http://x", token: "" },
       (async () => {
         called = true;
-        return new Response(JSON.stringify({ markdown: "ok" }), { status: 200 });
+        return new Response(JSON.stringify({ markdown: "ok" }), {
+          status: 200,
+        });
       }) as unknown as typeof fetch,
     );
     await assert.rejects(() => client.fetchPage(url));
-    assert.equal(called, false, "запрос не должен был уйти в web-search-engine");
+    assert.equal(
+      called,
+      false,
+      "запрос не должен был уйти в web-search-engine",
+    );
   });
 }
 
@@ -172,7 +186,9 @@ for (const url of ALLOWED_URLS) {
       { baseUrl: "http://x", token: "" },
       (async () => {
         called = true;
-        return new Response(JSON.stringify({ markdown: "ok" }), { status: 200 });
+        return new Response(JSON.stringify({ markdown: "ok" }), {
+          status: 200,
+        });
       }) as unknown as typeof fetch,
     );
     const result = await client.fetchPage(url);

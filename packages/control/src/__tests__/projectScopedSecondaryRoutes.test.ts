@@ -179,19 +179,16 @@ test("run log/events/live input скрывают и не управляют чу
     const ownLogBody = (await ownLog.json()) as { events: unknown[] };
     assert.equal(ownLogBody.events.length, 1);
 
-    assert.equal(
-      (await fetch(`${api.url}/api/v1/qa/runs/12/log`)).status,
-      404,
-    );
+    assert.equal((await fetch(`${api.url}/api/v1/qa/runs/12/log`)).status, 404);
     assert.equal(
       (await fetch(`${api.url}/api/v1/qa/runs/12/events`)).status,
       404,
     );
 
-    const foreignInput = await postJson(
-      `${api.url}/api/v1/qa/runs/12/input`,
-      { type: "key", text: "x" },
-    );
+    const foreignInput = await postJson(`${api.url}/api/v1/qa/runs/12/input`, {
+      type: "key",
+      text: "x",
+    });
     assert.equal(foreignInput.status, 404);
     assert.deepEqual(api.live.drainInput(12), []);
 
@@ -347,11 +344,7 @@ test("AI-agent status/events require session ownership by active project", async
       200,
     );
     assert.equal(
-      (
-        await fetch(
-          `${api.url}/api/v1/qa/ai/agent/own-session/events`,
-        )
-      ).status,
+      (await fetch(`${api.url}/api/v1/qa/ai/agent/own-session/events`)).status,
       200,
     );
     assert.equal(
@@ -359,11 +352,8 @@ test("AI-agent status/events require session ownership by active project", async
       404,
     );
     assert.equal(
-      (
-        await fetch(
-          `${api.url}/api/v1/qa/ai/agent/foreign-session/events`,
-        )
-      ).status,
+      (await fetch(`${api.url}/api/v1/qa/ai/agent/foreign-session/events`))
+        .status,
       404,
     );
   } finally {

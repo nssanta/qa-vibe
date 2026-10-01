@@ -1,97 +1,55 @@
 #!/usr/bin/env bash
-# Локальный запуск QA-стола одной командой: Mongo + control-plane + панель.
-# Использование:  ./scripts/local-up.sh        (или `make local`)
-# Остановка:      ./scripts/local-down.sh      (или `make local-down`)
+# Persistent local workspace. Uses Docker only for MongoDB; never imports a shell .env.
 set -euo pipefail
-
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PORT="${QA_PORT:-8091}"
 MONGO_PORT="${QA_MONGO_PORT:-27077}"
-ARTIFACTS="${QA_ARTIFACTS_DIR:-$ROOT/artifacts}"
+MONGO_CONTAINER="${QA_MONGO_CONTAINER:-qa-mongo-local}"
 PIDFILE="$ROOT/.local-control.pid"
 
-echo "── QA-стол: локальный запуск ──────────────────────────────"
-
-# 1. Mongo в docker (создаём или будим существующий контейнер).
-if ! docker ps --format '{{.Names}}' | grep -q '^qa-mongo-local$'; then
-  if docker ps -a --format '{{.Names}}' | grep -q '^qa-mongo-local$'; then
-    docker start qa-mongo-local >/dev/null
-  else
-    docker run -d --name qa-mongo-local -p "$MONGO_PORT:27017" mongo:7 >/dev/null
-  fi
-  echo "✓ Mongo поднята (docker: qa-mongo-local, порт $MONGO_PORT)"
-else
-  echo "✓ Mongo уже работает (qa-mongo-local)"
-fi
-
-# 2. Панель: собираем, если нет свежей сборки.
-if [ ! -f "$ROOT/packages/panel/dist/index.html" ]; then
-  echo "… Собираю панель (@qa/panel)"
-  (cd "$ROOT" && npm run build --workspace @qa/panel >/dev/null)
-fi
-echo "✓ Панель собрана"
-
-# 3. Останавливаем прежний control-plane: по pid-файлу, по слушателю порта
-#    И вымести ВСЕ экземпляры server.ts этого репозитория (зомби без порта
-#    продолжают клеймить прогоны из Mongo-очереди старым кодом!).
-if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
-  kill "$(cat "$PIDFILE")" 2>/dev/null || true
-fi
-LISTENER=$(ss -ltnp 2>/dev/null | grep ":$PORT " | grep -oE 'pid=[0-9]+' | cut -d= -f2 | head -1 || true)
-if [ -n "${LISTENER:-}" ]; then
-  kill "$LISTENER" 2>/dev/null || true
-fi
-# Зомби-свип: любой процесс с "src/server.ts" в cmdline, чей cwd — наш control.
-for PID in $(pgrep -f "src/server\.ts" 2>/dev/null || true); do
-  CWD=$(readlink "/proc/$PID/cwd" 2>/dev/null || true)
-  if [ "$CWD" = "$ROOT/packages/control" ]; then
-    kill -9 "$PID" 2>/dev/null || true
-  fi
+for command in node npm docker curl; do
+  command -v "$command" >/dev/null || { echo "Missing prerequisite: $command" >&2; exit 1; }
 done
-sleep 1
-
-# 3a. Пробрасываем LLM-переменные из e2e/.env в control-plane (черновик
-#     сценария, диагноз падений). Значения простые (без пробелов/кавычек).
-E2E_ENV="$ROOT/packages/e2e/.env"
-if [ -f "$E2E_ENV" ]; then
-  set -a
-  # shellcheck disable=SC1090
-  . <(grep -E '^QA_LLM_(BASE_URL|API_KEY|MODEL|PRO_BASE_URL|PRO_API_KEY|PRO_MODEL)=' "$E2E_ENV" || true)
-  set +a
-  if [ -n "${QA_LLM_BASE_URL:-}" ]; then
-    echo "✓ LLM для QA-фич подхвачен из e2e/.env (model=${QA_LLM_MODEL:-?})"
-  fi
+if [ ! -d "$ROOT/node_modules" ]; then
+  echo "Run npm ci first." >&2; exit 1
+fi
+# Stop only a server positively identified as belonging to this checkout.
+if [ -f "$PIDFILE" ]; then bash "$ROOT/scripts/local-down.sh"; fi
+if curl -fsS --max-time 1 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+  echo "Port $PORT already serves an application. Stop it yourself or set QA_PORT; no process was killed." >&2
+  exit 1
 fi
 
-# 4. Запускаем control-plane в фоне (лог: .local-control.log).
-#    QA_LLM_* экспортированы выше (set -a) и наследуются субшеллом.
-mkdir -p "$ARTIFACTS"
+docker info >/dev/null 2>&1 || { echo "Start Docker before make local." >&2; exit 1; }
+if docker container inspect "$MONGO_CONTAINER" >/dev/null 2>&1; then
+  docker start "$MONGO_CONTAINER" >/dev/null
+else
+  docker run -d --name "$MONGO_CONTAINER" -p "127.0.0.1:$MONGO_PORT:27017" mongo:7 >/dev/null
+fi
+
+echo "Building the current catalog and panel…"
+(cd "$ROOT" && npm run catalog && npm run build --workspace @qa/panel)
+mkdir -p "${QA_ARTIFACTS_DIR:-$ROOT/artifacts}"
 (
   cd "$ROOT/packages/control"
-  PORT="$PORT" \
-  QA_MONGO_URI="mongodb://127.0.0.1:$MONGO_PORT" \
-  QA_E2E_DIR="$ROOT/packages/e2e" \
-  QA_PANEL_DIR="$ROOT/packages/panel/dist" \
-  QA_ARTIFACTS_DIR="$ARTIFACTS" \
-  nohup npx tsx src/server.ts >"$ROOT/.local-control.log" 2>&1 &
+  PORT="$PORT" QA_PANEL_ACCESS_MODE=local INTERNAL_SECRET= \
+  QA_MONGO_URI="${QA_MONGO_URI:-mongodb://127.0.0.1:$MONGO_PORT}" \
+  QA_E2E_DIR="$ROOT/packages/e2e" QA_PANEL_DIR="$ROOT/packages/panel/dist" \
+  QA_ARTIFACTS_DIR="${QA_ARTIFACTS_DIR:-$ROOT/artifacts}" \
+  nohup node --import tsx "$ROOT/packages/control/src/server.ts" >"$ROOT/.local-control.log" 2>&1 &
+  echo "$!" >"$PIDFILE"
 )
-
-# 5. Ждём health; pid пишем ПО ФАКТУ — у процесса, слушающего порт
-#    (npx — обёртка, её pid бесполезен для остановки).
-for _ in $(seq 1 30); do
-  if curl -s -m 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
-    ss -ltnp 2>/dev/null | grep ":$PORT " | grep -oE 'pid=[0-9]+' | cut -d= -f2 | head -1 >"$PIDFILE"
-    echo "✓ Control-plane жив (pid $(cat "$PIDFILE"))"
-    echo ""
-    echo "──────────────────────────────────────────────────────────"
-    echo "  Панель:   http://127.0.0.1:$PORT"
-    echo "  Лог:      $ROOT/.local-control.log"
-    echo "  Прогоны тратят кредиты dev-аккаунта (QA_ENV=dev)."
-    echo "──────────────────────────────────────────────────────────"
+for _ in $(seq 1 45); do
+  if ! kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+    echo "Control plane exited. See .local-control.log." >&2; exit 1
+  fi
+  if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+    echo "QA Vibe: http://127.0.0.1:$PORT"
+    echo "Data is persistent. Add your own authorized test target before running scenarios."
+    echo "Stop: make local-down (MongoDB and history are kept)."
     exit 0
   fi
   sleep 1
 done
-
-echo "✗ Control-plane не поднялся за 30с — смотри $ROOT/.local-control.log" >&2
+echo "Startup timeout. See .local-control.log; stop with make local-down." >&2
 exit 1

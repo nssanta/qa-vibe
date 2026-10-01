@@ -11,7 +11,11 @@
 
 import type { LogSourceConfig } from "../store/types.js";
 import type { LogLine, LogProvider, LogQuery } from "./logSource.js";
-import { buildLogQlSelector, buildQueryRangeParams, fetchLogQlRange } from "./logql.js";
+import {
+  buildLogQlSelector,
+  buildQueryRangeParams,
+  fetchLogQlRange,
+} from "./logql.js";
 
 /** Лейбл сервиса по умолчанию (переопределяется `LogSourceConfig.serviceLabel`). */
 const DEFAULT_SERVICE_LABEL = "service_name";
@@ -19,7 +23,9 @@ const DEFAULT_SERVICE_LABEL = "service_name";
 /** Собирает готовый заголовок `Authorization: Basic ...` (или undefined без логина/пароля). */
 function basicAuthHeader(user?: string, password?: string): string | undefined {
   if (!user && !password) return undefined;
-  return "Basic " + Buffer.from(`${user ?? ""}:${password ?? ""}`).toString("base64");
+  return (
+    "Basic " + Buffer.from(`${user ?? ""}:${password ?? ""}`).toString("base64")
+  );
 }
 
 /** Общий цикл «по каждому сервису — запрос — слить и отсортировать по времени». */
