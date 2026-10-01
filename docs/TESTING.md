@@ -45,7 +45,7 @@ npm run test:platform
 
 This harness uses isolated local state and a fixture website. It exercises the application rather than a real customer's or production target. It needs Playwright host dependencies, and its first MongoDB binary download needs network access. If Linux reports missing browser libraries, use `npx playwright install-deps chromium` with appropriate administrator permission.
 
-In managed environments where browser downloads are blocked, you can set `QA_BROWSER_EXECUTABLE_PATH` to a compatible installed Chromium binary (for example `/usr/bin/chromium` if it exists). The default remains the Playwright-managed browser.
+In managed environments where browser downloads are blocked, you can set `QA_BROWSER_EXECUTABLE_PATH` to a compatible installed Chromium binary (for example `/usr/bin/chromium` if it exists). The default remains the Playwright-managed browser. If you select a preinstalled browser, also install the recorder with `npx playwright install ffmpeg`.
 
 The demo is also useful for manual inspection:
 
@@ -98,3 +98,7 @@ Playwright reports and run artifacts may contain sensitive data. Review before s
 Documentation screenshots should be captured from the actual running panel. Use synthetic local data, leave realistic interface text intact, and do not replace the application with generated mockups or fabricated success claims. Update the English and Russian README captions together when changing screenshots.
 
 For the verified scope and explicit integration limits of this change, see [the verification report](VERIFICATION.md).
+
+## Opt-in external practice example
+
+`npm run example:external` runs a bounded real-website scenario against The Internet. It is separate from local regression checks and does not use production accounts. See [its exact scope, preserved strict failure, and reproduction instructions](examples/the-internet/README.md).

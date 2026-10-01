@@ -9,7 +9,7 @@
 [![Vite 6](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
 [![MongoDB 7](https://img.shields.io/badge/MongoDB-7-47A248?logo=mongodb&logoColor=white)](https://www.mongodb.com/)
 
-**English** · [Русский](README.ru.md)
+**English** · [Русский](README_RU.md)
 
 QA Vibe is a self-hosted workspace for authoring browser checks, running Playwright, and understanding failures. Organize projects and targets, build reusable scenarios, watch execution, and inspect the evidence without stitching together a terminal, a report folder, and a spreadsheet.
 
@@ -39,6 +39,33 @@ The platform combines a React panel, an Express control plane, a MongoDB run sto
 ### Evidence stays with the run
 
 ![QA Vibe run detail with execution results and investigation tools](docs/screenshots/run-detail.png)
+
+## Real external website example
+
+QA Vibe was also exercised on [The Internet / Dynamic Controls](https://the-internet.herokuapp.com/dynamic_controls), a public practice application [intended for automated acceptance tests](https://github.com/saucelabs/the-internet).
+
+The **31-step functional scenario passed** through the actual control plane and Playwright runner: asynchronous remove/restore, checkbox state, input enable/fill/disable, and reload. An independent repeat also passed on its first attempt. This example has no seeded history or mocked result.
+
+```bash
+npm run example:external
+```
+
+![Actual QA Vibe result for the external practice website](docs/screenshots/external-run-detail.png)
+
+A separate **32-step strict console-health run failed** on external Optimizely CORS errors in this browser environment. Its original red result is preserved; the functional scenario explicitly excludes that global console assertion. [Scenario, real evidence, target preview and reproduction details](docs/examples/the-internet/README.md).
+
+<details>
+<summary>See the actual practice website and the strict failure</summary>
+
+![Actual frame from the successful run on Dynamic Controls](docs/screenshots/external-target-runner-frame.png)
+
+The site image above is an unretouched frame from the successful runner’s video. The image below is the actual failed QA Vibe run, not a generated mockup.
+
+![Real strict console-health failure preserved for inspection](docs/screenshots/external-strict-run-detail.png)
+
+Each example uses a new disposable database, so its run numbers restart at #1.
+
+</details>
 
 ## Quick start
 

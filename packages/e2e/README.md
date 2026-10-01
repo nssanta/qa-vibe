@@ -1,6 +1,6 @@
 # Playwright engine and target-product tests
 
-[Platform overview](../../README.md) · [Обзор на русском](../../README.ru.md) · [Testing guide](../../docs/TESTING.md)
+[Platform overview](../../README.md) · [Обзор на русском](../../README_RU.md) · [Testing guide](../../docs/TESTING.md)
 
 `@qa/e2e` contains QA Vibe's browser execution engine and product-specific Playwright tests. These are separate concerns: generic scenario steps can target a configured website, while the built-in web/admin/Telegram suites retain Maracuya-specific selectors, routes, and authentication assumptions.
 

@@ -1,6 +1,6 @@
 # Architecture
 
-[English overview](../README.md) · [Обзор на русском](../README.ru.md) · [Testing](TESTING.md)
+[English overview](../README.md) · [Обзор на русском](../README_RU.md) · [Testing](TESTING.md)
 
 QA Vibe is a TypeScript monorepo for trusted QA operators. It separates scenario definitions, execution, stored results, and presentation. The current runtime is one Express control plane with Playwright child processes and MongoDB, rather than a distributed execution service.
 

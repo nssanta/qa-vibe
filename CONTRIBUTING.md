@@ -22,7 +22,7 @@ The demo gives you a real local panel and fixture target without product credent
 - Preserve a run's captured project, target, scenario, and account context; do not resolve an old run against the current active project
 - Validate request input at the boundary and cover both allowed and rejected cases
 - Handle loading, empty, error, and keyboard-focus states for new UI
-- Update both `README.md` and `README.ru.md` when public setup or feature descriptions change
+- Update both `README.md` and `README_RU.md` when public setup or feature descriptions change
 
 Avoid broad reformatting in a focused change. The formatter scripts cover existing workspace globs and may expose unrelated legacy formatting; inspect the diff before applying repository-wide formatting.
 
