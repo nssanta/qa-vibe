@@ -2,6 +2,7 @@
 
 import { chromiumLaunchOptions } from "./browserLaunch.js";
 import { executionProfile } from "./executionProfile.js";
+import { assertManagedPlatforms } from "./managedPlatforms.js";
 import { resolveRunCustomScenarios } from "./customScenarioSnapshot.js";
 
 import { spawn, type ChildProcess } from "node:child_process";
@@ -41,7 +42,7 @@ import {
   pickClaimable,
   timeoutsEnv,
 } from "./leases.js";
-import { materializeSession } from "./sessionMaterialize.js";
+import { materializeSession, sessionStorageEnv } from "./sessionMaterialize.js";
 import {
   activeProjectListFilter,
   activeProjectStamp,
@@ -56,8 +57,10 @@ import { log } from "../log.js";
 import { runProjectScopeFilter } from "../analytics/prevRun.js";
 import { assetIdsFromSteps, testAssetExists } from "../testAssets/library.js";
 import { readVerifiedTestPackInventory } from "../testPacks/inventory.js";
+import { verifiedPackRuntimeSource } from "../testPacks/runtime.js";
 import {
   packSelectionStages,
+  compilePackSelectionArgs,
   parseImmutablePackRunSelection,
   recommendedExcludedTestIds,
 } from "./packSelection.js";
@@ -253,12 +256,13 @@ export class Runner {
     if (!pack.runtime?.sourceDir) {
       return { ok: false, detail: `${pack.id}@${pack.version} has no runtime` };
     }
-    const source = resolve(this.opts.e2eDir, "../../", pack.runtime.sourceDir);
     try {
+      await verifiedPackRuntimeSource({
+        root: this.opts.testPackRoot ?? resolve(this.opts.e2eDir, "../../"),
+        id: pack.id,
+        version: pack.version,
+      });
       await Promise.all([
-        access(join(source, "playwright.config.ts")),
-        access(join(source, "suite-manifest.json")),
-        access(join(source, "tests")),
         access(resolve(this.opts.e2eDir, "src/reporters/controlReporter.ts")),
         access(resolve(this.opts.e2eDir, "../../node_modules")),
       ]);
@@ -286,7 +290,11 @@ export class Runner {
     if (!pack.runtime?.sourceDir) {
       throw new Error(`${id}@${version} has no executable runtime`);
     }
-    const source = resolve(this.opts.e2eDir, "../../", pack.runtime.sourceDir);
+    const source = await verifiedPackRuntimeSource({
+      root: this.opts.testPackRoot ?? resolve(this.opts.e2eDir, "../../"),
+      id,
+      version,
+    });
     const safeId = id.replace(/[^a-z0-9_-]+/gi, "-");
     const dir = await mkdtemp(join(tmpdir(), `qa-test-pack-${safeId}-`));
     await cp(source, dir, { recursive: true });
@@ -412,6 +420,7 @@ export class Runner {
     /** Exact immutable pack item, never a legacy suite name or grep. */
     packSelection?: ImmutablePackRunSelection;
   }): Promise<RunDoc> {
+    assertManagedPlatforms(input.platforms);
     const scenarios = input.scenarios?.filter((s) => s.trim() !== "");
     const catalog = (await this.readCatalog()) as {
       scenarios?: Array<{
@@ -615,7 +624,7 @@ export class Runner {
       seq: await this.store.nextRunSeq(),
       suite: input.suite ?? "",
       env: input.env,
-      platforms: input.platforms ?? "",
+      platforms: "",
       trigger: input.trigger,
       status: "queued",
       createdAt: new Date(),
@@ -926,7 +935,7 @@ export class Runner {
   /**
    * Резолвит storageState прогона: если задан аккаунт (accountId/accountRole) и
    * в vault есть валидная сессия — материализует её во временный файл ВНЕ
-   * каталога артефактов (используется и для web-auth-стадий как
+   * каталога артефактов (используется выбранным runtime как
    * QA_AUTH_STORAGE_STATE, и для custom-стадии как QA_CUSTOM_STORAGE_STATE).
    * Explicit account selection is strict: a missing/expired session is an
    * actionable preflight error. An omitted account is always a true guest.
@@ -1014,52 +1023,6 @@ export class Runner {
       cleanup: null,
       authed: false,
       source: "guest",
-    };
-  }
-
-  /**
-   * Compatibility adapter for the immutable Maracuya runtime only.
-   *
-   * The platform keeps a generic per-target `logSource`; this pack's upstream
-   * OTP reader already has a proven Grafana contract, so we map the target
-   * configuration into child-process variables at the last possible moment.
-   * No secret is added to RunDoc, executionContext, runner logs, or artifacts.
-   * A future pack may implement another adapter without changing project data.
-   */
-  private async maracuyaOtpEnv(run: RunDoc): Promise<Record<string, string>> {
-    const context = run.executionContext;
-    if (!context || !ObjectId.isValid(context.projectId)) return {};
-    const project = await this.store.projects.findOne({
-      _id: new ObjectId(context.projectId),
-    });
-    const target = project?.targets.find(
-      (item) => item.id === context.targetId,
-    );
-    const source = target?.logSource;
-    // The upstream runtime knows Grafana's login/session + container-label
-    // protocol. Direct Loki or a disabled source stay generic but cannot be
-    // silently misrepresented as a working OTP channel.
-    if (source?.provider !== "grafana-loki") return {};
-    const vault = this.resolveVault();
-    const password = source.passwordEnc
-      ? vault?.openOpaqueSecret(source.passwordEnc)
-      : source.password;
-    if (!source.url || !source.user || !source.datasourceUid || !password) {
-      log.warn("maracuya otp adapter unavailable", {
-        seq: run.seq,
-        reason: "target grafana configuration incomplete",
-      });
-      return {};
-    }
-    return {
-      E2E_CODE_STRATEGY: "grafana",
-      GRAFANA_URL: source.url,
-      GRAFANA_USER: source.user,
-      GRAFANA_PASSWORD: password,
-      GRAFANA_LOKI_DS: source.datasourceUid,
-      ...(source.gatewayContainer
-        ? { GRAFANA_GATEWAY_CONTAINER: source.gatewayContainer }
-        : {}),
     };
   }
 
@@ -1178,6 +1141,16 @@ export class Runner {
     let cleanupPackRuntime: (() => Promise<void>) | null = null;
     let sourceRuntimeDir: string | null = null;
     try {
+      assertManagedPlatforms(claimed.platforms);
+      if (!claimed.executionContext) {
+        throw new Error(
+          "Saved run has no execution context; create a new run with an explicit project and target",
+        );
+      }
+      // Revalidate saved references before reading any captured session or
+      // spawning a browser. Removed/unknown runtimes must fail closed.
+      for (const ref of claimed.executionContext?.packRefs ?? [])
+        resolveTestPack(ref);
       await mkdir(artifacts, { recursive: true });
 
       // storageState прогона: vault-сессия (мульти-аккаунт) или диск/гость.
@@ -1344,12 +1317,7 @@ export class Runner {
           return; // finally почистит сессию/пул и вызовет finishRun
         }
       } else {
-        const legacyMaracuyaRef = claimed.executionContext?.packRefs.find(
-          (ref) => ref.id === "maracuya",
-        );
-        stages = legacyMaracuyaRef
-          ? maracuyaSuiteStages(claimed.suite, catalog)
-          : suiteStages(claimed.suite, catalog);
+        stages = suiteStages(claimed.suite, catalog);
       }
 
       // Live-прогон (CDP screencast, вариант A): одна наблюдаемая сессия —
@@ -1366,14 +1334,7 @@ export class Runner {
       if (stages.some((stage) => stage.runtime === "source") && !stageSource) {
         throw new Error("стадия точного test pack не содержит source runtime");
       }
-      const legacyMaracuyaRef =
-        stageSource === undefined &&
-        stages.some((stage) => stage.runtime === "maracuya")
-          ? claimed.executionContext?.packRefs.find(
-              (ref) => ref.id === "maracuya",
-            )
-          : undefined;
-      const runtimeSource = stageSource ?? legacyMaracuyaRef;
+      const runtimeSource = stageSource;
       if (runtimeSource) {
         const runtime = await this.materializeSourceRuntime(
           runtimeSource.id,
@@ -1382,31 +1343,15 @@ export class Runner {
         sourceRuntimeDir = runtime.dir;
         cleanupPackRuntime = runtime.cleanup;
       }
-      // OTP and account environment adapters belong only to the Maracuya
-      // source itself. A generic/custom run in a project that merely also has
-      // a Maracuya pack must not inherit these product-specific variables.
-      const usesMaracuyaSource = runtimeSource?.id === "maracuya";
-      const maracuyaOtpEnv = usesMaracuyaSource
-        ? await this.maracuyaOtpEnv(claimed)
-        : {};
-      if (
-        usesMaracuyaSource &&
-        claimed.accountRole === "admin" &&
-        claimed.accountId
-      ) {
-        throw new Error(
-          "Maracuya pack пока не умеет применять Vault-сессию администратора: upstream требует отдельные admin credentials. Выбери user-аккаунт или гостевой запуск.",
-        );
-      }
-
       // Общие для всех стадий env прогона: состояние браузера (QA_BROWSER_*),
       // таймауты (QA_TIMEOUT_* — см. код-ревью #32) и путь к vault-сессии
-      // (QA_AUTH_STORAGE_STATE — для проекта web-auth).
+      // (QA_AUTH_STORAGE_STATE — явно выбранное состояние аккаунта).
       const runEnv: Record<string, string> = {
         ...browserStateEnv(claimed.browserState),
         ...timeoutsEnv(claimed.timeouts),
         ...(claimed.executionContext
           ? {
+              E2E_BASE_URL: claimed.executionContext.target.webUrl,
               WEB_URL: claimed.executionContext.target.webUrl,
               ...(claimed.executionContext.target.apiUrl
                 ? { API_URL: claimed.executionContext.target.apiUrl }
@@ -1424,25 +1369,9 @@ export class Runner {
                     ]),
                   )
                 : {}),
-              ...(claimed.executionContext.target.sessionCookieName
-                ? {
-                    E2E_SESSION_COOKIE_NAME:
-                      claimed.executionContext.target.sessionCookieName,
-                  }
-                : {}),
-              ...(claimed.executionContext.target.sessionCookieDomain
-                ? {
-                    SESSION_COOKIE_DOMAIN:
-                      claimed.executionContext.target.sessionCookieDomain,
-                  }
-                : {}),
             }
           : {}),
-        ...(session.authStoragePath
-          ? { QA_AUTH_STORAGE_STATE: session.authStoragePath }
-          : {}),
-        ...maracuyaOtpEnv,
-        ...(usesMaracuyaSource ? maracuyaAccountEnv(claimed, session) : {}),
+        ...sessionStorageEnv(session.authStoragePath),
       };
 
       let tail = "";
@@ -1470,16 +1399,20 @@ export class Runner {
         // каталогом прогона — тогда они раздаются статикой /artifacts и не стираются
         // очисткой output соседней стадии.
         const outputDir = join(artifacts, `test-results-${i + 1}`);
+        if (stage.runtime === "source" && !sourceRuntimeDir)
+          throw new Error("source runtime is not materialized");
         const args = [
           "playwright",
           "test",
-          ...stage.args,
+          ...(stage.runtime === "source"
+            ? compilePackSelectionArgs(stage.args, sourceRuntimeDir!)
+            : stage.args),
           `--workers=${stage.workers}`,
           "--retries=1",
           `--output=${outputDir}`,
           // controlReporter шлёт live-события прогресса в control-plane
           // (fire-and-forget; активен только при непустом QA_CONTROL_URL).
-          stage.runtime === "source" || stage.runtime === "maracuya"
+          stage.runtime === "source"
             ? `--reporter=json,html,${resolve(
                 this.opts.e2eDir,
                 "src/reporters/controlReporter.ts",
@@ -1493,7 +1426,8 @@ export class Runner {
           // QA_CUSTOM_STORAGE_STATE из stage.env уже задан vault-путём, не трём.
           ...runEnv,
           QA_ENV: executionProfile(claimed),
-          QA_PLATFORMS: claimed.platforms || "",
+          // Never inherit a standalone CLI matrix into managed execution.
+          QA_PLATFORMS: "",
           QA_RUN_SEQ: String(seq),
           // Адрес control-plane и секрет для controlReporter (см. reporters/).
           QA_CONTROL_URL: this.opts.controlPort
@@ -1504,7 +1438,6 @@ export class Runner {
           PLAYWRIGHT_HTML_REPORT: htmlDir,
           PLAYWRIGHT_HTML_OPEN: "never",
           PW_TEST_REPORTER: "",
-          ...(usesMaracuyaSource ? { QA_RUNNER: "1" } : {}),
           // Признак live-режима для теста/фикстур (см. QA-контракт): включает
           // отправку кадров CDP screencast в control-plane.
           ...(claimed.live === true ? { QA_LIVE: "1" } : {}),
@@ -1517,8 +1450,7 @@ export class Runner {
         });
         const child = spawn("npx", args, {
           cwd:
-            (stage.runtime === "source" || stage.runtime === "maracuya") &&
-            sourceRuntimeDir
+            stage.runtime === "source" && sourceRuntimeDir
               ? sourceRuntimeDir
               : resolve(this.opts.e2eDir),
           env,
@@ -1688,10 +1620,11 @@ export function suiteArgs(
   switch (suite) {
     case "all":
       return [];
-    case "web-guest":
-    case "web-auth":
-    case "admin":
-    case "telegram":
+    case "atlas":
+    case "atlas-firefox":
+    case "atlas-webkit":
+    case "atlas-mobile-chrome":
+    case "atlas-mobile-safari":
       return ["--project", suite];
   }
   // Именованная суита из каталога → список файлов спеков.
@@ -1716,151 +1649,24 @@ export interface RunStage {
   /** Доп. env для этой стадии (напр. QA_CUSTOM_SCENARIOS_FILE). */
   env?: Record<string, string>;
   /** Trusted runtime backing this stage. */
-  runtime?: "core" | "maracuya" | "source";
+  runtime?: "core" | "source";
   /** Exact immutable source for a generic imported-pack runtime. */
   source?: { id: string; version: string };
 }
 
-/** Full Maracuya acceptance runtime: nine projects, never provisioning setup. */
-export function maracuyaAllStages(): RunStage[] {
-  return [
-    {
-      args: [
-        "--project=unit",
-        "--project=web-guest",
-        "--project=admin",
-        "--project=telegram",
-      ],
-      workers: 4,
-      runtime: "maracuya",
-    },
-    {
-      args: [
-        "--project=web-auth",
-        "--project=web-free",
-        "--project=web-air",
-        "--project=web-plus",
-        "--project=web-pro",
-      ],
-      workers: 1,
-      runtime: "maracuya",
-    },
-  ];
-}
-
-/** Resolve a Maracuya suite/project without falling back to a misleading grep. */
-export function maracuyaSuiteStages(
-  suite: string,
-  catalog: Parameters<typeof suiteStages>[1] = null,
-): RunStage[] {
-  if (suite === "all") return maracuyaAllStages();
-  const projects = new Set([
-    "unit",
-    "web-guest",
-    "web-auth",
-    "web-free",
-    "web-air",
-    "web-plus",
-    "web-pro",
-    "admin",
-    "telegram",
-  ]);
-  if (projects.has(suite)) {
-    return [
-      {
-        args: ["--project", suite],
-        workers: /^(web-auth|web-(free|air|plus|pro))$/.test(suite) ? 1 : 4,
-        runtime: "maracuya",
-      },
-    ];
-  }
-  // `daily` / `smoke` / `regression` are legacy catalog groups, not suites of
-  // immutable v20. File/test selection must go through the immutable inventory
-  // API so no raw source path or grep can accidentally select a different test.
-  throw new Error(
-    `Набор «${suite}» не определён в подключённом Maracuya pack. Выбери «all», Playwright-проект или точный элемент immutable inventory.`,
-  );
-}
-
-/**
- * Upstream Maracuya v20 performs its own fresh login and does not consume the
- * platform's QA_AUTH_STORAGE_STATE. Map the explicitly selected Vault user to
- * its supported email input, without exposing a password or session contents.
- */
-export function maracuyaAccountEnv(
-  run: Pick<RunDoc, "accountId" | "accountRole">,
-  session: { source: "vault" | "disk" | "guest" },
-): Record<string, string> {
-  if (
-    run.accountRole !== "user" ||
-    session.source !== "vault" ||
-    !run.accountId
-  ) {
-    return {};
-  }
-  return { E2E_USER_EMAIL: run.accountId };
-}
-
-/**
- * Разбивает suite на стадии исполнения.
- *
- * Авторизованные спеки (`tests/web/auth/**` / проект web-auth) делят ОДИН
- * тестовый аккаунт: параллелизм между ними даёт ложные падения (толкаются в
- * сайдбаре/чатах). Поэтому: гостевые проекты — стадия с workers=4, авторизованные
- * — отдельная стадия с workers=1.
- *
- * @param suite   Имя суиты (см. {@link suiteArgs}).
- * @param catalog Содержимое catalog.json или null.
- */
+/** Resolve generic catalogue suites without application-specific auth inference. */
 export function suiteStages(
   suite: string,
   catalog: Parameters<typeof suiteArgs>[1] = null,
 ): RunStage[] {
-  if (suite === "all") {
-    return [
-      {
-        args: ["--project=web-guest", "--project=admin", "--project=telegram"],
-        workers: 4,
-      },
-      { args: ["--project=web-auth"], workers: 1 },
-    ];
-  }
-  if (suite === "web-auth") return [{ args: ["--project", suite], workers: 1 }];
+  if (suite === "all") return [{ args: ["--project=atlas"], workers: 4 }];
 
   const resolved = suiteArgs(suite, catalog);
-  // Резолв в список файлов → делим на гостевую и авторизованную стадии.
-  if (resolved.length > 0 && resolved.every((a) => a.startsWith("tests/"))) {
-    const authed = resolved.filter((f) => f.startsWith("tests/web/auth/"));
-    const guest = resolved.filter((f) => !f.startsWith("tests/web/auth/"));
-    const stages: RunStage[] = [];
-    if (guest.length > 0) stages.push({ args: guest, workers: 4 });
-    if (authed.length > 0)
-      stages.push({ args: [...authed, "--project=web-auth"], workers: 1 });
-    return stages;
-  }
   // Проект/grep/путь — одна стадия с умеренным параллелизмом.
   return [{ args: resolved, workers: 4 }];
 }
 
-/**
- * Резолвит явный список id сценариев в стадии исполнения.
- *
- * Для каждого id берётся `sourceFile` из каталога (только автотесты,
- * `kind != manual`). Файлы уникализируются и делятся на стадии по тому же
- * правилу, что и {@link suiteStages}: `tests/web/auth/**` → отдельная стадия
- * workers=1 c `--project=web-auth`, остальное → workers=4.
- *
- * Id, для которых не нашлось файла (отсутствуют в каталоге, ручные или без
- * sourceFile), возвращаются в `unknownIds` — вызывающий решает, падать или нет.
- *
- * Кастомные сценарии (id `custom.*`) не имеют sourceFile в catalog.json (они
- * живут в Mongo) — их id складываются в отдельный `customIds`; их исполнение
- * (выгрузка в файл + generic-спека) выполняет claimAndRun.
- *
- * @param scenarioIds Список id сценариев.
- * @param catalog     Содержимое catalog.json или null.
- * @returns Стадии + нерезолвленные id + id кастомных сценариев.
- */
+/** Resolve exact generic catalogue files, keeping custom IDs and missing IDs separate. */
 export function scenarioStages(
   scenarioIds: string[],
   catalog: Parameters<typeof suiteArgs>[1] = null,
@@ -1884,12 +1690,7 @@ export function scenarioStages(
     files.add(s.sourceFile);
   }
   const all = [...files].sort();
-  const authed = all.filter((f) => f.startsWith("tests/web/auth/"));
-  const guest = all.filter((f) => !f.startsWith("tests/web/auth/"));
-  const stages: RunStage[] = [];
-  if (guest.length > 0) stages.push({ args: guest, workers: 4 });
-  if (authed.length > 0)
-    stages.push({ args: [...authed, "--project=web-auth"], workers: 1 });
+  const stages: RunStage[] = all.length ? [{ args: all, workers: 4 }] : [];
   return { stages, unknownIds, customIds };
 }
 
@@ -1898,7 +1699,7 @@ export function scenarioStages(
  * сессия без параллельного дробления на guest/auth стадии, см. claimAndRun).
  *
  * Аргументы всех стадий объединяются в один вызов `npx playwright test`,
- * workers=1. Любой флаг `--project=...` (сегодня это `--project=web-auth`,
+ * workers=1. Любой флаг `--project=...` (сегодня это `--project=custom-auth`,
  * который auth-стадия добавляет для параллельного прогона), при смешении с
  * файловыми аргументами гостевой стадии убирается: иначе он ограничил бы
  * весь вызов только одним проектом, и остальные спек-файлы не выполнились бы
@@ -1906,13 +1707,42 @@ export function scenarioStages(
  * проект по testDir/testIgnore (см. packages/e2e/playwright.config.ts),
  * явный флаг был лишь доп. ограничением для параллельной стадии. Если
  * смешения с файловыми аргументами нет (суита резолвится в чистые --project
- * флаги, напр. suite "all"/"web-auth") — аргументы сохраняются как есть
+ * флаги, напр. suite "all"/"custom-auth") — аргументы сохраняются как есть
  * (несколько --project флагов комбинируются штатно).
  *
  * @param stages Обычные (не-live) стадии прогона.
  * @returns Единственная стадия с workers=1.
  */
 export function collapseToLiveStage(stages: RunStage[]): RunStage {
+  if (stages.some((stage) => stage.runtime === "source")) {
+    // Keep exact project restrictions: the same file can occur in more than
+    // one project. Merge only stages whose runtime and project scope match.
+    const first = stages[0]!;
+    if (
+      stages.some(
+        (stage) =>
+          stage.runtime !== first.runtime ||
+          stage.source?.id !== first.source?.id ||
+          stage.source?.version !== first.source?.version,
+      )
+    ) {
+      throw new Error("live run cannot mix test-pack runtimes");
+    }
+    const projectScope = (stage: RunStage) =>
+      JSON.stringify(
+        stage.args.filter((arg) => arg.startsWith("--project=")).sort(),
+      );
+    if (stages.some((stage) => projectScope(stage) !== projectScope(first))) {
+      throw new Error(
+        "live run cannot merge different imported-pack project selections",
+      );
+    }
+    return {
+      ...first,
+      args: [...new Set(stages.flatMap((stage) => stage.args))],
+      workers: 1,
+    };
+  }
   const merged: string[] = [];
   const env: Record<string, string> = {};
   for (const stage of stages) {
@@ -1921,7 +1751,7 @@ export function collapseToLiveStage(stages: RunStage[]): RunStage {
   }
   const hasFileArgs = merged.some((a) => !a.startsWith("--"));
   // Фильтруем по префиксу --project=, а не по точному совпадению со
-  // "--project=web-auth": это же ограждает от любого будущего --project=
+  // "--project=custom-auth": это же ограждает от любого будущего --project=
   // при смешении с файловыми путями (сегодня стадии добавляют ровно этот
   // флаг, но полагаться на точный литерал — хрупко).
   const args = hasFileArgs
@@ -1986,7 +1816,10 @@ export function buildCustomStage(
     );
   }
   return {
-    args: [CUSTOM_SCENARIOS_SPEC, `--project=${CUSTOM_AUTH_PROJECT}`],
+    args: [
+      CUSTOM_SCENARIOS_SPEC,
+      `--project=${authMode === "login" ? CUSTOM_AUTH_PROJECT : "custom-guest"}`,
+    ],
     workers: 1,
     runtime: "core",
     env: {

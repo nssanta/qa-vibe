@@ -1,122 +1,63 @@
-# Playwright engine and target-product tests
+# Browser execution engine
 
-[Platform overview](../../README.md) · [Обзор на русском](../../README_RU.md) · [Testing guide](../../docs/TESTING.md)
+`@qa/e2e` executes generic Playwright scenarios and ships three freshly authored Atlas local-fixture examples. It has no application-specific auth endpoints, account provisioning, selectors, billing adapters or database access.
 
-`@qa/e2e` contains QA Vibe's browser execution engine and product-specific Playwright tests. These are separate concerns: generic scenario steps can target a configured website, while the built-in web/admin/Telegram suites retain Maracuya-specific selectors, routes, and authentication assumptions.
+## Local checks
 
-**To test QA Vibe itself, use `npm run test:platform` from the repository root.** You do not need a live product account for that harness or the local demo.
-
-## Safe local checks
-
-Run from the repository root with Node.js 24+:
+From the repository root, with Node.js 24+ and Chromium installed:
 
 ```bash
-npm ci
-npm run typecheck --workspace @qa/e2e
 npm run test:unit --workspace @qa/e2e
-npm run install:browsers --workspace @qa/e2e
-npm run test:platform
+npm run typecheck --workspace @qa/e2e
+QA_LOAD_ENV=0 npm run test:local --workspace @qa/e2e
 ```
 
-`npm test` at the repository root runs platform unit tests. In contrast, `npm test --workspace @qa/e2e` and the root `npm run test:e2e` launch target-product Playwright tests. Do not treat the workspace command as a harmless unit-test alias.
+The self-contained local suite starts `scripts/platform-fixture.mjs` on `127.0.0.1:4174`. It exercises Atlas smoke, demo order persistence, navigation, generic upload/image assertions, browser-state capture and snapshot isolation. No real account, order or payment is used. The local test configuration explicitly enables its synthetic upload/JS checks and ignores `.env` files.
 
-## Running against your target
+`npm run test:e2e` runs the default configuration: the Atlas project and the active custom project (a skipped placeholder if no custom-scenario file is supplied). With no target override it starts the same fixture automatically. Setting `E2E_BASE_URL` (or `WEB_URL`) selects an existing target instead. `QA_CUSTOM_ONLY=1` never starts the fixture and runs only the selected custom project.
 
-### Configure first
+`QA_BROWSER_EXECUTABLE_PATH` optionally selects a compatible installed browser. The override applies only to projects using the selected engine. `QA_BROWSER_ENGINE`, `QA_BROWSER_CHANNEL` and `QA_DEVICE` configure that engine/device; `QA_PLATFORMS=all` adds Atlas Firefox, WebKit and mobile Chrome/Safari projects. `QA_PLATFORMS` is a standalone CLI option only. Managed panel/API runs use one explicitly chosen engine/device or browser profile; compare browsers with separate runs. Nonempty managed matrix flags are rejected rather than recorded without execution. The Internet practice example is opt-in through the root `npm run example:external` script.
 
-1. Review the selected specs and make sure you have permission to run them
-2. Copy `packages/e2e/.env.example` to the ignored `packages/e2e/.env` if you need a local configuration file
-3. Set the target URLs and cookie domain explicitly. Inspect inherited shell variables as well as the file; existing process variables take precedence over `.env`
-4. Provide only the session/authentication inputs required by the selected tests
-5. Check spend/destructive behavior before opting in to it
+## Custom scenarios and isolation
 
-Provide test credentials through local configuration; never commit them. Do not commit `.env`, storage-state files, session cookies, or generated reports.
+The control plane writes validated scenario JSON to `QA_CUSTOM_SCENARIOS_FILE`. The engine executes the shared `@qa/catalog` DSL through `tests/web/custom/custom-scenarios.spec.ts`. Supported steps include navigation, selectors, fills/clicks, text/URL/count/attribute checks, downloads, project-owned uploads, image assertions, visual checks and explicitly gated JavaScript.
 
-For a separately running local product stack, an explicit POSIX-shell invocation looks like this:
+- `custom-guest`: fresh empty browser context, even if an unrelated snapshot exists
+- `custom-auth`: requires the explicitly selected `QA_CUSTOM_STORAGE_STATE` path
+- `QA_CUSTOM_AUTH_MODE=guest|login` declares intent; login without a path fails
+- No global setup reads local sessions, creates accounts or performs login
+- Capturing a snapshot never selects it implicitly for a future run
+
+Browser state overrides, live view, console/network/SSE observation, visual comparisons and the control reporter remain generic. Analytics blocking is opt-in (`QA_BLOCK_ANALYTICS=1`); the engine does not alter any site's consent or auth storage.
+
+## Authorized session capture
 
 ```bash
-QA_LOAD_ENV=0 \
-QA_ENV=local \
-WEB_URL=http://127.0.0.1:3000 \
-ADMIN_URL=http://127.0.0.1:3001 \
-TELEGRAM_URL=http://127.0.0.1:3002 \
-API_URL=http://127.0.0.1:8000/gateway/api/v1 \
-SESSION_COOKIE_DOMAIN=127.0.0.1 \
-QA_CODE_STRATEGY=none \
-QA_ALLOW_CREDIT_SPEND=0 \
-QA_ALLOW_DESTRUCTIVE=0 \
-npm run test:e2e -- --project=web-guest
+QA_CAPTURE_URL=http://127.0.0.1:4174 \
+QA_CAPTURE_OUT=/tmp/selected-session.json \
+npm run auth:capture --workspace @qa/e2e
 ```
 
-These addresses are placeholders for services you run locally; this command does not start them. The product-specific specs will not pass against the demo fixture site or an unrelated application. Spend/destructive flags constrain code that observes those policies; they are not a universal sandbox for arbitrary custom or imported test code.
+This opens a headed browser. Complete the authorized site's login yourself, then type `SAVE` and press Enter in the terminal. Any other answer cancels. `QA_CAPTURE_READY_SELECTOR` optionally waits for a visible success element before asking for that confirmation; it never authorizes saving. `QA_CAPTURE_TIMEOUT_MS` defaults to five minutes. A terminal and graphical browser environment are required.
 
-Prefer a small project or spec selection before a full suite. Inspect the current `playwright.config.ts` and pack inventory rather than relying on an old count of tests or a historical pass total.
+The URL falls back to `E2E_BASE_URL`/`WEB_URL`; the output defaults to `.auth/session.json` under optional `QA_AUTH_DIR`. Cookies, localStorage and IndexedDB are saved atomically with owner-only file permissions. SessionStorage is not captured. No password is accepted through env variables, no endpoint is inferred, and no Vault upload happens automatically. Import the selected file through the panel or explicitly pass its path for an authorized run. Treat every snapshot as a credential; never commit it. A successful capture proves state was saved, not that the website still accepts the session.
 
-### Policy guards are not a sandbox
+## Safety and load testing
 
-Known custom-step effects are checked before execution:
+All environment labels (`local`, `dev`, `prod`) default to the local fixture and leave spending/destructive switches off. Remote URLs use strict production scenario policy even when labelled `dev`. `QA_ALLOW_DESTRUCTIVE=1` gates asset uploads; `eval_js` requires both that flag and `QA_ALLOW_CREDIT_SPEND=1`. These are opt-in guards, not a sandbox: generic clicks, navigation and arbitrary scripts still require trusted scenarios and authorization for their effects.
 
-- `chat_ask`, `regenerate`, and `reply_message` require spend permission
-- Named chat/agent mutations and `upload_file` / `upload_asset` require destructive permission
-- `eval_js` requires both permissions because its effects cannot be inferred safely
-
-The executor cannot infer every effect of a generic click, key press, target page, or trusted product spec. Local/dev profiles retain write-capable behavior; the demo explicitly disables spend and destructive permissions. Scenario-level `envPolicy=skip` still wins over other execution options. Review the actual test code and target, not only its profile name.
-
-### Browser options
-
-Chromium is the default browser install. Install other engines only when you need their coverage:
+The separate HTTP load runner requires `QA_LOAD_URL`; all non-loopback targets additionally require `QA_LOAD_ALLOW_REMOTE=1`. It caps concurrency and rejects redirects so a local URL cannot silently redirect load to another target. Only run it against explicitly authorized services and load levels. The public practice website is not a load-test target.
 
 ```bash
-npm run install:browsers:all --workspace @qa/e2e
+QA_LOAD_ENV=0 QA_LOAD_URL=http://127.0.0.1:4174 \
+QA_LOAD_ITERATIONS=10 QA_LOAD_CONCURRENCY=1 \
+npm run load --workspace @qa/e2e
 ```
 
-The runner supports browser engine/device configuration through the panel and variables such as `QA_BROWSER_ENGINE`, `QA_BROWSER_CHANNEL`, `QA_DEVICE`, and `QA_PLATFORMS`. A browser/device emulation profile does not prove behavior on the corresponding physical device. Live browser capture has additional engine-specific constraints.
+See `.env.example` for configuration and the root testing guide for aggregate platform checks. Atlas source snapshots live in `packs/atlas-demo`; they are synthetic examples, not coverage of a real product.
 
-For managed/offline installations, `QA_BROWSER_EXECUTABLE_PATH` can point to an already installed Chromium executable, for example `/usr/bin/chromium` on some Linux systems. This is an explicit operator override, not a download mechanism or a cross-version compatibility guarantee. Prefer the Playwright-managed browser when available.
+## Source-pack runtime contract
 
-The fixture harness sets `QA_LOAD_ENV=0` to skip the workspace `.env` and uses `QA_AUTH_DIR` for isolated session files. Normal CLI runs load `.env` unless opted out. The default profile is `local`; explicit `prod` and recognized production URL overrides disable spend/destructive policy by default. Review source and selected tests before overriding those policies.
+Source packs import `runtimeBrowserUse` and `runtimeTimeouts` from `@qa/e2e/runtime-config`, and `test`/`expect` from `@qa/e2e/fixtures`. The shared config applies the selected engine, device, viewport, locale, timezone, user agent and explicit `QA_AUTH_STORAGE_STATE` before context creation. An empty state variable produces an empty context. Packs never discover a captured file themselves.
 
-### Authentication
-
-The engine can use captured Playwright storage state, configured account sessions from the control-plane vault, or product-specific authentication helpers. The required flow depends on the target and selected project.
-
-- Use dedicated test accounts with the least access needed
-- Configure target and cookie conventions before capturing a session
-- Review `src/auth/captureSession.ts` and its current target configuration before using `npm run auth:capture --workspace @qa/e2e`
-- Keep session files under ignored runtime storage and treat them as credentials
-- Use direct database access, internal seeding endpoints, or log-based OTP lookup only in an explicitly authorized test environment
-
-When a prerequisite is unavailable, some tests skip while others fail during setup. A skip is not evidence that the covered behavior works.
-
-## Layout
-
-```text
-packages/e2e/
-  playwright.config.ts        Product and generic-scenario Playwright projects
-  playwright.local.config.ts  Tests for a separately running local product stack
-  src/
-    env/                      Target profiles, capabilities, and safety policies
-    auth/                     Authentication and session capture helpers
-    fixtures/                 Browser/project fixtures and instrumentation
-    templates/                Shared-step execution registry
-    domains/                  Product-specific step behavior
-    reporters/                Progress, events, and live evidence
-    pages/                    Page objects and reusable components
-    visual/                   Visual comparison helpers
-    load/                     Optional HTTP load harness
-    __tests__/                Unit tests of engine helpers
-  tests/                      Product tests and custom-scenario execution specs
-  tests-local/                Local product integration tests
-```
-
-Shared step definitions live in `packages/catalog`; versioned product snapshots live in `packs/maracuya`. Keep those boundaries intact when adding or updating checks.
-
-## Artifacts and safety
-
-Playwright can write HTML reports, traces, screenshots, and videos depending on configuration. The control plane associates these with a run; manual workspace runs use Playwright's configured output paths.
-
-```bash
-npm run report --workspace @qa/e2e
-```
-
-Review artifacts before sharing: browser storage, application content, logs, and network details can expose sensitive data. The advanced `eval_js` scenario step deliberately runs JavaScript in the target page with the current session. Load tests and authentication helpers also have real effects. Only execute reviewed code against an authorized target.
+The shared fixture applies cookie/cache controls and supported network throttling, then attaches live view and observation before test steps. CDP live view/cache/throttling require Chromium; locale, timezone, user agent, viewport and offline mode work at context creation across supported engines. Use both helpers together. The helper reads only supplied environment values and performs no login, secret-file discovery or dotenv loading. A source pack's scenario code remains versioned; its generic runtime is provided by the installed QA Vibe workspace.

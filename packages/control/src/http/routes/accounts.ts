@@ -3,7 +3,10 @@ import { ObjectId } from "mongodb";
 import type { Store } from "../../store/mongo.js";
 import type { VaultAuthMethod, VaultRole } from "../../store/types.js";
 import { parseLiveInput } from "../../live/hub.js";
-import { getActiveProjectAndTarget } from "../../store/projects.js";
+import {
+  getActiveProjectAndTarget,
+  getActiveProjectDoc,
+} from "../../store/projects.js";
 import type { Vault } from "../../vault/vault.js";
 import {
   BrowserSessionCaptureRegistry,
@@ -16,8 +19,6 @@ const AUTH_METHODS: readonly VaultAuthMethod[] = [
   "otp",
   "paste-token",
   "oauth",
-  "tier-seed",
-  "admin-token",
   "guest",
 ];
 
@@ -40,14 +41,16 @@ function hasUsableStorageState(storageState: unknown): boolean {
   if (typeof storageState !== "object" || storageState === null) return false;
   const state = storageState as {
     cookies?: unknown;
-    origins?: Array<{ localStorage?: unknown }>;
+    origins?: Array<{ localStorage?: unknown; indexedDB?: unknown }>;
   };
   return (
     (Array.isArray(state.cookies) && state.cookies.length > 0) ||
     (Array.isArray(state.origins) &&
       state.origins.some(
         (origin) =>
-          Array.isArray(origin?.localStorage) && origin.localStorage.length > 0,
+          (Array.isArray(origin?.localStorage) &&
+            origin.localStorage.length > 0) ||
+          (Array.isArray(origin?.indexedDB) && origin.indexedDB.length > 0),
       ))
   );
 }
@@ -72,6 +75,15 @@ export function accountsRouter(deps: {
   const r = Router();
   const sessionCaptures =
     deps.sessionCaptures ?? new BrowserSessionCaptureRegistry();
+
+  async function scopedCapture(id: string) {
+    const identity = sessionCaptures.identity(id);
+    if (!identity) return undefined;
+    const project = await getActiveProjectDoc(deps.store);
+    if (identity.projectId !== String(project._id)) return undefined;
+    const capture = sessionCaptures.get(id);
+    return capture ? { capture, identity } : undefined;
+  }
 
   // ── Managed browser session capture ──────────────────────────────────────
   // A capture is a fresh temporary Playwright context. It starts only at an
@@ -131,6 +143,7 @@ export function accountsRouter(deps: {
     }
     try {
       const capture = await sessionCaptures.start({
+        projectId: String(project._id),
         target: {
           id: target.id,
           name: target.name,
@@ -147,16 +160,20 @@ export function accountsRouter(deps: {
     }
   });
 
-  r.get("/vault/session-captures/:id", (req, res) => {
-    const capture = sessionCaptures.get(req.params.id);
-    if (!capture) {
+  r.get("/vault/session-captures/:id", async (req, res) => {
+    const owned = await scopedCapture(req.params.id);
+    if (!owned) {
       res.status(404).json({ error: "capture not found" });
       return;
     }
-    res.json({ capture });
+    res.json({ capture: owned.capture });
   });
 
   r.get("/vault/session-captures/:id/frame", async (req, res) => {
+    if (!(await scopedCapture(req.params.id))) {
+      res.status(404).json({ error: "capture not found" });
+      return;
+    }
     const frame = await sessionCaptures.frame(req.params.id);
     if (!frame) {
       res.status(404).json({ error: "capture frame not found" });
@@ -168,6 +185,10 @@ export function accountsRouter(deps: {
   });
 
   r.post("/vault/session-captures/:id/input", async (req, res) => {
+    if (!(await scopedCapture(req.params.id))) {
+      res.status(404).json({ error: "capture not found" });
+      return;
+    }
     const input = parseLiveInput(req.body);
     if (!input) {
       res.status(400).json({ error: "некорректная команда браузера" });
@@ -184,6 +205,11 @@ export function accountsRouter(deps: {
   });
 
   r.post("/vault/session-captures/:id/save", async (req, res) => {
+    const owned = await scopedCapture(req.params.id);
+    if (!owned) {
+      res.status(404).json({ error: "capture not found" });
+      return;
+    }
     const body = req.body as {
       confirmed?: unknown;
       name?: unknown;
@@ -197,30 +223,27 @@ export function accountsRouter(deps: {
         .json({ error: "сохранение должно быть явно подтверждено QA" });
       return;
     }
-    const capture = sessionCaptures.get(req.params.id);
-    if (!capture) {
-      res.status(404).json({ error: "capture not found" });
-      return;
-    }
-    if (capture.status !== "waiting_for_login") {
+    if (!sessionCaptures.beginSave(req.params.id)) {
       res
         .status(409)
-        .json({ error: "временный браузер уже закрыт или сохраняется" });
+        .json({ error: "временный браузер уже закрыт, занят или сохраняется" });
       return;
     }
     let storageState: unknown;
     try {
       storageState = await sessionCaptures.takeStorageState(req.params.id);
     } catch {
+      sessionCaptures.releaseSave(req.params.id);
       res
         .status(502)
         .json({ error: "не удалось прочитать временную QA-сессию" });
       return;
     }
     if (!hasUsableStorageState(storageState)) {
+      sessionCaptures.releaseSave(req.params.id);
       res.status(409).json({
         error:
-          "в сессии пока нет cookie или localStorage — закончи вход и попробуй снова",
+          "в сессии пока нет cookie, localStorage или IndexedDB — закончи вход и попробуй снова",
       });
       return;
     }
@@ -229,11 +252,7 @@ export function accountsRouter(deps: {
       AUTH_METHODS.includes(body.authMethod as VaultAuthMethod)
         ? (body.authMethod as VaultAuthMethod)
         : undefined;
-    const identity = sessionCaptures.identity(req.params.id);
-    if (!identity) {
-      res.status(404).json({ error: "capture not found" });
-      return;
-    }
+    const identity = owned.identity;
     try {
       const sessionId = await deps.vault.saveSession(
         identity.env,
@@ -252,11 +271,14 @@ export function accountsRouter(deps: {
             : {}),
           ...(authMethod ? { authMethod } : {}),
           domains: storageStateDomains(storageState),
+          projectId: identity.projectId,
         },
       );
       const saved = await sessionCaptures.markSaved(req.params.id, sessionId);
+      if (!saved) throw new Error("capture save state changed");
       res.status(201).json({ capture: saved, sessionId });
     } catch {
+      sessionCaptures.releaseSave(req.params.id);
       res
         .status(502)
         .json({ error: "не удалось зашифрованно сохранить QA-сессию" });
@@ -264,6 +286,15 @@ export function accountsRouter(deps: {
   });
 
   r.delete("/vault/session-captures/:id", async (req, res) => {
+    const owned = await scopedCapture(req.params.id);
+    if (!owned) {
+      res.status(404).json({ error: "capture not found" });
+      return;
+    }
+    if (owned.capture.status === "saving") {
+      res.status(409).json({ error: "capture is saving" });
+      return;
+    }
     const ok = await sessionCaptures.cancel(req.params.id);
     res.status(ok ? 200 : 404).json({ ok });
   });

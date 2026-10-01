@@ -38,7 +38,6 @@ test("validateLogSourceConfig: provider=grafana-loki с полным набор�
     password: "p",
     datasourceUid: "uid",
     serviceLabel: "job",
-    gatewayContainer: "api-gateway",
     extraLabels: { namespace: "qa" },
   });
   assert.equal(res.ok, true);
@@ -50,7 +49,6 @@ test("validateLogSourceConfig: provider=grafana-loki с полным набор�
       password: "p",
       datasourceUid: "uid",
       serviceLabel: "job",
-      gatewayContainer: "api-gateway",
       extraLabels: { namespace: "qa" },
     });
   }

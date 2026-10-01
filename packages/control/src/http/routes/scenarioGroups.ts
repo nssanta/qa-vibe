@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { managedPlatformsError } from "../../runner/managedPlatforms.js";
 import type { Store } from "../../store/mongo.js";
 import type { Runner } from "../../runner/runner.js";
 import type {
@@ -51,7 +52,6 @@ const TIMEOUT_KEYS = [
   "navigation",
   "expect",
   "element",
-  "chatReply",
   "download",
 ] as const;
 
@@ -165,9 +165,9 @@ function validateOverrideConfig(
   ) {
     return `overrides["${scenarioId}"].env должен быть непустой строкой`;
   }
-  if (o.platforms !== undefined && typeof o.platforms !== "string") {
-    return `overrides["${scenarioId}"].platforms должен быть строкой`;
-  }
+  const matrixError = managedPlatformsError(o.platforms);
+  if (matrixError)
+    return `overrides["${scenarioId}"].platforms: ${matrixError}`;
   if (
     o.accountId !== undefined &&
     (typeof o.accountId !== "string" || o.accountId.trim() === "")
@@ -555,6 +555,11 @@ export function scenarioGroupsRouter(deps: {
       res.status(400).json({ error: "env обязателен" });
       return;
     }
+    const matrixError = managedPlatformsError(platforms);
+    if (matrixError) {
+      res.status(400).json({ error: matrixError });
+      return;
+    }
     const defaults: RunFanOutDefaults = {
       env,
       ...(platforms !== undefined ? { platforms } : {}),
@@ -566,6 +571,15 @@ export function scenarioGroupsRouter(deps: {
       ...(browserState ? { browserState } : {}),
     };
     const plan = buildFanOutPlan(group.scenarioIds, defaults, group.overrides);
+    // Validate the whole plan before enqueueing any member, including old
+    // stored overrides that current write validation no longer accepts.
+    for (const group of plan) {
+      const error = managedPlatformsError(group.config.platforms);
+      if (error) {
+        res.status(400).json({ error });
+        return;
+      }
+    }
     const runs: Array<{
       seq: number;
       scenarios: string[];

@@ -13,16 +13,6 @@
 
 import { z } from "zod";
 
-// Доменные (maracuya-чат/агенты) схемы/шаблоны/описания шагов — не ядро,
-// см. заголовочный комментарий `./domains/maracuya/steps.ts`. Ядро ниже лишь
-// композирует их в публичный API (форма и порядок наружу не меняются).
-import {
-  MARACUYA_STEP_SCHEMAS,
-  MARACUYA_STEP_TEMPLATES,
-  describeMaracuyaStep,
-  type MaracuyaStep,
-} from "./domains/maracuya/steps.js";
-
 /** Непустая строка после trim (частый параметр шага). */
 const nonEmpty = z.string().trim().min(1);
 
@@ -37,7 +27,7 @@ const timeoutMs = z.number().int().positive().max(600_000).optional();
 
 /**
  * Шаг `open_page` — открыть страницу относительно baseURL целевого окружения.
- * `path` — путь вида `/chat` (ведущий слэш желателен, но не обязателен).
+ * `path` — путь вида `/details` (ведущий слэш желателен, но не обязателен).
  */
 export const OpenPageStepSchema = z.object({
   type: z.literal("open_page"),
@@ -151,10 +141,7 @@ export const ExpectNotFrozenStepSchema = z.object({
 });
 
 // ─────────────────────────────────────────────────────────────────────────
-// Ниже — расширенный набор generic-шагов (навигация/DOM/файл). Доменные
-// (чат/агенты maracuya) шаги вынесены в `./domains/maracuya/steps.ts` —
-// исполнители по-прежнему в `packages/e2e/src/templates/registry.ts`.
-// ─────────────────────────────────────────────────────────────────────────
+// Универсальные шаги навигации, DOM и файлов.
 
 /** Шаг `reload_page` — перезагрузить текущую страницу (проверка персистентности после F5). */
 export const ReloadPageStepSchema = z.object({
@@ -222,23 +209,10 @@ export const ExpectAttributeStepSchema = z.object({
 });
 
 /**
- * Шаг `upload_file` — приложить файл к сообщению в чате (см. `AttachmentPicker`).
- * `fileName` — имя одного из встроенных примеров-ассетов e2e (если не задан —
- * берётся ассет по умолчанию). Реальную загрузку файла с диска пользователя шаг
- * не делает — только заранее подготовленные фикстуры (белый список).
- */
-export const UploadFileStepSchema = z.object({
-  type: z.literal("upload_file"),
-  fileName: nonEmpty.optional(),
-});
-
-/**
  * Шаг `upload_asset` — приложить файл из проектной библиотеки тестовых данных.
  *
- * В отличие от legacy `upload_file`, сценарий хранит только непрозрачный
- * `assetId`, а путь к реальному файлу резолвит control-plane перед запуском.
- * `selector` указывает на настоящий `<input type=file>` конкретного продукта,
- * поэтому шаг пригоден и для generic-проектов, не только для Maracuya.
+ * Сценарий хранит непрозрачный `assetId`; control-plane определяет путь.
+ * `selector` указывает на `<input type=file>` выбранного приложения.
  */
 export const UploadAssetStepSchema = z.object({
   type: z.literal("upload_asset"),
@@ -262,27 +236,6 @@ export const ExpectImageOutputStepSchema = z.object({
   expectedColor: z.enum(["red", "green", "blue", "yellow"]).optional(),
   minColorRatio: z.number().min(0).max(1).optional(),
   timeoutMs,
-});
-
-/**
- * Шаг `login_email_code` — вход по одноразовому коду на почту через UI-форму
- * `/auth/login`: ввести email → отправить (форма шлёт код) → получить код
- * (стратегия codeRetrieval: mongo/hitl/env, см. e2e config) → ввести код →
- * дождаться `/chat`. `email` опционален (по умолчанию — тест-аккаунт из
- * конфигурации). Требует достижимого источника кода: на dev — Mongo; на
- * проде — HITL (оператор вводит код с почты).
- */
-export const LoginEmailCodeStepSchema = z.object({
-  type: z.literal("login_email_code"),
-  email: nonEmpty.optional(),
-});
-
-/**
- * Шаг `logout` — выйти из аккаунта (`POST /users/logout` + сброс cookie) и
- * убедиться, что сессия сброшена (у гостя снова виден CTA «Войти»). Параметров нет.
- */
-export const LogoutStepSchema = z.object({
-  type: z.literal("logout"),
 });
 
 /**
@@ -333,9 +286,6 @@ export const EvalJsStepSchema = z.object({
 
 /**
  * Дискриминированное объединение допустимых шагов (без cross-field проверок).
- * Состав = core-схемы этого файла ++ доменные схемы maracuya-чата/агентов
- * (`./domains/maracuya/steps.ts`). Итоговый набор type/форм — тот же самый,
- * что был единым списком до выделения домена.
  */
 const StepUnionSchema = z.discriminatedUnion("type", [
   OpenPageStepSchema,
@@ -355,13 +305,9 @@ const StepUnionSchema = z.discriminatedUnion("type", [
   ExpectHiddenStepSchema,
   ExpectCountStepSchema,
   ExpectAttributeStepSchema,
-  UploadFileStepSchema,
   UploadAssetStepSchema,
   ExpectImageOutputStepSchema,
-  LoginEmailCodeStepSchema,
-  LogoutStepSchema,
   EvalJsStepSchema,
-  ...MARACUYA_STEP_SCHEMAS,
 ]);
 
 /**
@@ -444,11 +390,7 @@ const TIMEOUT_MS_PARAM: StepParamDoc = {
     "Таймаут ожидания в миллисекундах; по умолчанию — из конфигурации окружения.",
 };
 
-/**
- * Публичный `STEP_TEMPLATES` = core-записи этого файла ++ доменные записи
- * maracuya-чата/агентов (`./domains/maracuya/steps.ts`). Состав/порядок —
- * тот же самый, что был единым списком до выделения домена.
- */
+/** Документация универсальных шагов сценариев. */
 export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
   {
     type: "open_page",
@@ -458,7 +400,7 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
         name: "path",
         type: "string",
         required: true,
-        description: "Путь страницы, например «/chat» или «/».",
+        description: "Путь страницы, например «/details» или «/».",
       },
     ],
   },
@@ -761,20 +703,6 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
     ],
   },
   {
-    type: "upload_file",
-    description:
-      "Приложить встроенный файл-пример к сообщению в чате (требует логина).",
-    params: [
-      {
-        name: "fileName",
-        type: "string",
-        required: false,
-        description:
-          "Имя встроенного ассета-примера (по умолчанию — файл по умолчанию).",
-      },
-    ],
-  },
-  {
     type: "upload_asset",
     description:
       "Приложить файл из выбранной библиотеки тестовых данных через file-input страницы.",
@@ -842,25 +770,6 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
     ],
   },
   {
-    type: "login_email_code",
-    description:
-      "Войти по коду на почту через форму /auth/login (email → код → /chat).",
-    params: [
-      {
-        name: "email",
-        type: "string",
-        required: false,
-        description:
-          "Email тест-аккаунта (по умолчанию — из конфигурации стенда).",
-      },
-    ],
-  },
-  {
-    type: "logout",
-    description: "Выйти из аккаунта и убедиться, что сессия сброшена.",
-    params: [],
-  },
-  {
     type: "eval_js",
     description:
       "Выполнить JS-выражение в консоли страницы (как в F12) и захватить результат; опционально проверить его.",
@@ -893,7 +802,6 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
       },
     ],
   },
-  ...MARACUYA_STEP_TEMPLATES,
 ];
 
 /**
@@ -938,31 +846,12 @@ export function describeStep(step: Step): string {
       return `expect_count: ${step.selector} ${step.comparison ?? "eq"} ${step.count}`;
     case "expect_attribute":
       return `expect_attribute: ${step.name}`;
-    case "upload_file":
-      return `upload_file: ${step.fileName ?? "файл по умолчанию"}`;
     case "upload_asset":
       return `upload_asset: ${step.name}`;
     case "expect_image_output":
       return `expect_image_output: ${step.name}`;
-    case "login_email_code":
-      return `login_email_code: ${step.email ?? "тест-аккаунт"}`;
-    case "logout":
-      return "logout: выйти из аккаунта";
     case "eval_js":
       return `eval_js: ${step.label ?? step.expression.slice(0, 40)}`;
-    // Доменные (maracuya-чат/агенты) типы — описание живёт в
-    // `./domains/maracuya/steps.ts`, здесь только делегирование.
-    case "chat_ask":
-    case "chat_expect_reply":
-    case "select_model":
-    case "rename_chat":
-    case "delete_chat":
-    case "regenerate":
-    case "reply_message":
-    case "delete_message":
-    case "create_agent":
-    case "delete_agent":
-      return describeMaracuyaStep(step satisfies MaracuyaStep);
     default: {
       // Исчерпывающая проверка: при добавлении шага TS подсветит недостающий case.
       const exhaustive: never = step;

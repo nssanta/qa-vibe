@@ -54,13 +54,11 @@ export function validateLogSourceConfig(
   const password = str(b.password);
   const datasourceUid = str(b.datasourceUid);
   const serviceLabel = str(b.serviceLabel);
-  const gatewayContainer = str(b.gatewayContainer);
   if (url) config.url = url;
   if (user) config.user = user;
   if (password) config.password = password;
   if (datasourceUid) config.datasourceUid = datasourceUid;
   if (serviceLabel) config.serviceLabel = serviceLabel;
-  if (gatewayContainer) config.gatewayContainer = gatewayContainer;
 
   if (b.extraLabels !== undefined) {
     if (b.extraLabels === null || typeof b.extraLabels !== "object") {

@@ -699,7 +699,7 @@ test("fan-out: override.timeouts разносит сценарии по прог
     });
     await req(`${ctx.url}/api/v1/qa/groups/timeout-split/overrides`, "PUT", {
       overrides: {
-        "custom.chat-send": { timeouts: { test: 180_000, chatReply: 90_000 } },
+        "custom.chat-send": { timeouts: { test: 180_000, action: 90_000 } },
       },
     });
     const res = await req(
@@ -726,7 +726,7 @@ test("fan-out: override.timeouts разносит сценарии по прог
     );
     assert.deepEqual(withTimeouts?.timeouts, {
       test: 180_000,
-      chatReply: 90_000,
+      action: 90_000,
     });
     // Сценарий без override.timeouts — enqueue вызван БЕЗ поля timeouts вовсе
     // (нет override ⇒ нет QA_TIMEOUT_* ⇒ прежнее поведение, см. leases.ts).

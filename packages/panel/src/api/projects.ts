@@ -10,7 +10,7 @@ import { apiFetch } from "../api";
  * Контракт бэка (control-plane, готов; строим строго по нему, не угадываем):
  *  GET    /projects                                   → { projects }
  *  POST   /projects            {name, note?}          → 201 { project } (сид шаблонами)
- *  PUT    /projects/:id        {name?, note?}         → { project }
+ *  PUT    /projects/:id        {name?, note?, packRefs?} → { project }
  *  DELETE /projects/:id                               → { ok } (409, если последний/дефолтный)
  *  POST   /projects/:id/targets {id?, name, env, webUrl, apiUrl, adminUrl?,
  *                                sessionCookieName?, sessionCookieDomain?}
@@ -55,8 +55,6 @@ export interface LogSourceConfig {
   datasourceUid?: string;
   /** Имя лейбла сервиса в LogQL; пусто ⇒ дефолт `"service_name"`. */
   serviceLabel?: string;
-  /** Имя контейнера api-gateway стенда (справочно, текущими провайдерами не используется). */
-  gatewayContainer?: string;
   /** Доп. статические лейблы LogQL-селектора. */
   extraLabels?: Record<string, string>;
 }
@@ -83,7 +81,7 @@ export interface TargetProfile {
   apiUrl?: string;
   /** URL админ-панели (опционально). */
   adminUrl?: string;
-  /** Имя cookie сессии (опционально) — для входа/пробинга. */
+  /** Имя cookie сессии (опционально) — для импорта состояния браузера. */
   sessionCookieName?: string;
   /** Домен cookie сессии (опционально). */
   sessionCookieDomain?: string;
@@ -95,6 +93,12 @@ export interface TargetProfile {
    * фолбэком на process-env (`QA_LOKI_*`/`QA_GRAFANA_*`).
    */
   logSource?: LogSourceConfig;
+}
+
+/** Exact installed pack version attached to a project. */
+export interface ProjectPackRef {
+  id: string;
+  version: string;
 }
 
 /**
@@ -111,7 +115,7 @@ export interface ProjectDoc {
   /** Id активной цели проекта (если задана). */
   activeTargetId?: string;
   /** Подключённые immutable test pack-версии; generic-web всегда неявно доступен. */
-  packRefs?: Array<{ id: string; version: string }>;
+  packRefs?: ProjectPackRef[];
   /** Дефолтный проект — защищён от удаления. */
   isDefault?: boolean;
 }
@@ -171,10 +175,10 @@ export function createProject(body: {
   });
 }
 
-/** PUT /projects/:id — переименовать проект / обновить заметку. */
+/** PUT /projects/:id — metadata edits preserve packs; packRefs replaces the full list. */
 export function updateProject(
   id: string,
-  body: { name?: string; note?: string },
+  body: { name?: string; note?: string; packRefs?: ProjectPackRef[] },
 ): Promise<{ project: ProjectDoc }> {
   return apiFetch<{ project: ProjectDoc }>(
     `/projects/${encodeURIComponent(id)}`,

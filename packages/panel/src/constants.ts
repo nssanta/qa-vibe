@@ -7,7 +7,7 @@ export interface SuitePreset {
   desc: string;
 }
 
-/** Известные наборы (suites) с человеческими подписями — плюс возможность ввести свой. */
+/** Display labels only; available suites are derived from the active catalogue. */
 export const SUITE_PRESETS: SuitePreset[] = [
   {
     id: "daily",
@@ -24,37 +24,43 @@ export const SUITE_PRESETS: SuitePreset[] = [
     title: "Полная регрессия",
     desc: "расширенный набор, идёт долго",
   },
-  {
-    id: "all",
-    title: "Все доступные проверки",
-    desc: "полный набор доступных автотестов и сценариев",
-  },
-  {
-    id: "web-guest",
-    title: "Веб: гость",
-    desc: "сценарии без входа в аккаунт",
-  },
-  { id: "web-auth", title: "Веб: с входом", desc: "сценарии под QA-аккаунтом" },
-  { id: "admin", title: "Админка", desc: "проверки админ-панели" },
-  { id: "telegram", title: "Telegram", desc: "телеграм-вход и мини-апп" },
 ];
 
-/**
- * Дополнительные Playwright-проекты пакета Maracuya. Они намеренно не входят
- * в базовый список выше: другой проект не должен видеть чужие тарифные
- * проверки. Дашборд добавляет их только когда активен соответствующий pack и
- * его immutable inventory подтверждает, что проекты реально существуют.
- */
-export const MARACUYA_SUITE_PRESETS: SuitePreset[] = [
-  { id: "unit", title: "Unit", desc: "быстрые проверки доменной логики" },
-  { id: "web-free", title: "Веб: Free", desc: "сценарии тарифа Free" },
-  { id: "web-air", title: "Веб: Air", desc: "сценарии тарифа Air" },
-  { id: "web-plus", title: "Веб: Plus", desc: "сценарии тарифа Plus" },
-  { id: "web-pro", title: "Веб: Pro", desc: "сценарии тарифа Pro" },
-];
+/** Only show suites present in the active catalogue, including user-defined names. */
+export function catalogSuitePresets(
+  scenarios: { kind: string; suites?: string[] }[],
+): SuitePreset[] {
+  const ids = [
+    ...new Set(
+      scenarios
+        .filter((scenario) => scenario.kind !== "manual")
+        .flatMap((scenario) => scenario.suites ?? []),
+    ),
+  ];
+  return ids
+    .sort((left, right) => left.localeCompare(right))
+    .map(
+      (id) =>
+        SUITE_PRESETS.find((preset) => preset.id === id) ?? {
+          id,
+          title: id,
+          desc: "набор сценариев активного проекта",
+        },
+    );
+}
 
-/** Совместимость: голый список id наборов. */
-export const KNOWN_SUITES = SUITE_PRESETS.map((s) => s.id);
+/** Resolve exact runnable IDs; a suite name is never forwarded as a broad grep. */
+export function catalogSuiteScenarioIds(
+  suite: string,
+  scenarios: { id: string; kind: string; suites?: string[] }[],
+): string[] {
+  return scenarios
+    .filter(
+      (scenario) =>
+        scenario.kind !== "manual" && (scenario.suites ?? []).includes(suite),
+    )
+    .map((scenario) => scenario.id);
+}
 
 /** Известные окружения запуска. */
 export const KNOWN_ENVS: EnvName[] = ["dev", "prod", "local"];
@@ -91,17 +97,6 @@ export const ENV_LABELS: Record<string, string> = {
 export const ENV_WARNINGS: Partial<Record<EnvName, string>> = {
   prod: "⚠️ Live-цель: перед запуском платформа покажет адрес и попросит подтверждение.",
 };
-
-/**
- * Доп. платформы (браузеры/устройства) для мультивыбора чипами в форме запуска.
- * Пусто (ничего не выбрано) = базовый chromium.
- */
-export const PLATFORM_OPTIONS: { value: string; label: string }[] = [
-  { value: "firefox", label: "firefox" },
-  { value: "webkit", label: "webkit (Safari)" },
-  { value: "mobile-chrome", label: "mobile-chrome" },
-  { value: "mobile-safari", label: "mobile-safari" },
-];
 
 /**
  * Пресеты cron для конструктора расписаний (раздел «Расписания»).

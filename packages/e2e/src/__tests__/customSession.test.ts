@@ -20,7 +20,7 @@ test("custom storage accepts only its explicit snapshot override", () => {
     "/tmp/selected.json",
   );
   assert.deepEqual(
-    customStorageState({ QA_AUTH_STORAGE_STATE: "/tmp/product-user.json" }),
+    customStorageState({ QA_AUTH_STORAGE_STATE: "/tmp/unrelated-user.json" }),
     { cookies: [], origins: [] },
   );
 });
@@ -58,7 +58,7 @@ test("login mode requires an explicit snapshot rather than falsely reporting log
   }
 });
 
-test("manual custom mode uses supplied snapshot presence, not product state or filenames", () => {
+test("manual custom mode uses supplied snapshot presence, not ambient state or filenames", () => {
   for (const path of [
     "/tmp/guest.json",
     "/tmp/user.json",

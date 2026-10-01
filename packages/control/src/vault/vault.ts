@@ -57,7 +57,6 @@ export interface SessionMeta {
   service?: string;
   capturedAt?: Date;
   expiresAt?: Date;
-  lastProbeAt?: Date;
   domains?: string[];
 }
 
@@ -401,6 +400,8 @@ export class Vault {
       service?: string;
       expiresAt?: Date;
       domains?: string[];
+      /** Internal immutable owner for managed capture; never accepted from HTTP data. */
+      projectId?: string;
     } = {},
   ): Promise<string> {
     const now = new Date();
@@ -419,8 +420,28 @@ export class Vault {
     // Ключ уникальности — (env, role, email, name, projectId); name="" =
     // основная сессия. Требует миграции старых доков (name:"" проставляется в
     // mongo.connect()).
-    const scopeFilter = await activeProjectListFilter(this.store);
-    const stampProjectId = (await activeProjectStamp(this.store)).projectId;
+    let scopeFilter: Record<string, unknown>;
+    let stampProjectId: string | undefined;
+    if (opts.projectId !== undefined) {
+      if (
+        !ObjectId.isValid(opts.projectId) ||
+        !(await this.store.projects.findOne({
+          _id: new ObjectId(opts.projectId),
+        }))
+      ) {
+        throw new Error("capture project is unavailable");
+      }
+      scopeFilter = { projectId: opts.projectId };
+      stampProjectId = opts.projectId;
+    } else {
+      // Resolve once so an active-project change cannot split the lookup scope
+      // from the owner stamped on insertion.
+      const scope = await resolveProjectScope(this.store);
+      scopeFilter = scope
+        ? projectScopeFilter(scope.activeProjectId, scope.defaultProjectId)
+        : {};
+      stampProjectId = scope?.activeProjectId;
+    }
     const res = await this.store.vaultSessions.findOneAndUpdate(
       { env, role, email, name, ...scopeFilter },
       {
@@ -522,7 +543,6 @@ export class Vault {
       ...(d.service !== undefined ? { service: d.service } : {}),
       ...(d.capturedAt !== undefined ? { capturedAt: d.capturedAt } : {}),
       ...(d.expiresAt !== undefined ? { expiresAt: d.expiresAt } : {}),
-      ...(d.lastProbeAt !== undefined ? { lastProbeAt: d.lastProbeAt } : {}),
       ...(d.domains !== undefined ? { domains: d.domains } : {}),
     }));
   }
@@ -543,8 +563,8 @@ export class Vault {
   }
 
   /**
-   * Достаёт сессию по id для серверного пробинга живости: метаданные +
-   * РАСШИФРОВАННЫЙ storageState (см. POST /vault/sessions/:id/probe).
+   * Достаёт явно выбранную сессию по id: метаданные +
+   * РАСШИФРОВАННЫЙ storageState для явно выбранной сессии.
    *
    * @param id Идентификатор сессии.
    * @returns Метаданные и storageState, либо null (не найдена/невалидный id).
@@ -567,23 +587,6 @@ export class Vault {
       email: doc.email,
       storageState: this.open(doc.storageStateEnc),
     };
-  }
-
-  /**
-   * Отмечает успешный пробинг живости сессии: обновляет lastProbeAt/lastOkAt
-   * и снимает invalid (сессия жива).
-   *
-   * @param id Идентификатор сессии.
-   * @returns true, если документ найден и обновлён.
-   */
-  async markSessionProbeOk(id: string): Promise<boolean> {
-    if (!ObjectId.isValid(id)) return false;
-    const now = new Date();
-    const res = await this.store.vaultSessions.updateOne(
-      { _id: new ObjectId(id), ...(await activeProjectListFilter(this.store)) },
-      { $set: { lastProbeAt: now, lastOkAt: now, invalid: false } },
-    );
-    return res.matchedCount > 0;
   }
 
   /**

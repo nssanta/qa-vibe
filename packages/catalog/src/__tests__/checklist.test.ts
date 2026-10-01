@@ -35,11 +35,12 @@ test("у каждого пункта 2–4 проверки", () => {
   }
 });
 
-test("пункт платежа помечен destructive и покрывает попап и начисление", () => {
-  const payment = manualChecklist.find((item) => item.id.includes("payment"));
-  assert.ok(payment, "ожидался пункт про платёж");
-  assert.equal(payment!.destructive, true);
-  const joined = payment!.checks.map((c) => c.text).join(" ");
-  assert.match(joined, /попап/i);
-  assert.match(joined, /кредит|баланс/i);
+test("universal checklist uses safe defaults and no product services", () => {
+  for (const item of manualChecklist) {
+    assert.equal(item.envPolicy.prod, "skip");
+    assert.equal(item.destructive, false);
+    assert.deepEqual(item.requires, []);
+    assert.deepEqual(item.relatedServices, []);
+    assert.ok(item.tags?.includes("universal"));
+  }
 });

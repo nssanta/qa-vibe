@@ -85,7 +85,6 @@ export function CatalogSection({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [singleRunning, setSingleRunning] = useState<Set<string>>(new Set());
   const [bulkEnv, setBulkEnv] = useState(globalEnv);
-  const [bulkPlatforms, setBulkPlatforms] = useState<Set<string>>(new Set());
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
 
   // ── Мои папки: CRUD/DnD поверх кастомных сценариев (см. CatalogFolderBoard) ─
@@ -315,15 +314,6 @@ export function CatalogSection({
     });
   };
 
-  const toggleBulkPlatform = (p: string): void => {
-    setBulkPlatforms((prev) => {
-      const next = new Set(prev);
-      if (next.has(p)) next.delete(p);
-      else next.add(p);
-      return next;
-    });
-  };
-
   /** Запустить один сценарий (кнопка ▶ на карточке) — env берётся из глобального селектора. */
   const runSingle = async (scenario: ScenarioMeta): Promise<void> => {
     if (scenario.kind === "manual") {
@@ -480,8 +470,8 @@ export function CatalogSection({
 
   /** Массово переместить выбранные (чекбоксами) свои тесты в папку bulkMoveTarget. */
   const runBulkMove = async (): Promise<void> => {
-    const ids = Array.from(selectedIds).filter(
-      (id) => ownScenarios.some((s) => s.id === id),
+    const ids = Array.from(selectedIds).filter((id) =>
+      ownScenarios.some((s) => s.id === id),
     );
     if (ids.length === 0) return;
     setBulkMoving(true);
@@ -507,8 +497,8 @@ export function CatalogSection({
 
   /** Массово скопировать выбранные (чекбоксами) свои тесты — по одному через copyCustomScenario. */
   const runBulkCopy = async (): Promise<void> => {
-    const ids = Array.from(selectedIds).filter(
-      (id) => ownScenarios.some((s) => s.id === id),
+    const ids = Array.from(selectedIds).filter((id) =>
+      ownScenarios.some((s) => s.id === id),
     );
     if (ids.length === 0) return;
     setBulkCopying(true);
@@ -529,8 +519,8 @@ export function CatalogSection({
 
   /** Массово архивировать (мягко удалить) выбранные свои тесты — с одним подтверждением на всю пачку. */
   const runBulkDelete = async (): Promise<void> => {
-    const ids = Array.from(selectedIds).filter(
-      (id) => ownScenarios.some((s) => s.id === id),
+    const ids = Array.from(selectedIds).filter((id) =>
+      ownScenarios.some((s) => s.id === id),
     );
     if (ids.length === 0) return;
     const ok = await confirmDialog({
@@ -573,10 +563,6 @@ export function CatalogSection({
         env: bulkEnv,
         ...target,
         scenarios: ids,
-        platforms:
-          bulkPlatforms.size > 0
-            ? Array.from(bulkPlatforms).join(",")
-            : undefined,
         actor: "panel",
         ...(parsedAccount !== null
           ? {
@@ -638,8 +624,9 @@ export function CatalogSection({
 
   const selectedCustomCount = useMemo(
     () =>
-      Array.from(selectedIds).filter((id) => ownScenarios.some((s) => s.id === id))
-        .length,
+      Array.from(selectedIds).filter((id) =>
+        ownScenarios.some((s) => s.id === id),
+      ).length,
     [selectedIds, ownScenarios],
   );
 
@@ -658,10 +645,10 @@ export function CatalogSection({
               </span>
             )}
             <span className="hint">
-              {data !== null ? `${filtered.length} из ${customCount} созданных` : ""}
-              {quarantinedCount > 0
-                ? ` · ${quarantinedCount} в карантине`
+              {data !== null
+                ? `${filtered.length} из ${customCount} созданных`
                 : ""}
+              {quarantinedCount > 0 ? ` · ${quarantinedCount} в карантине` : ""}
             </span>
             <LiveDot
               updatedAt={updatedAt}
@@ -944,8 +931,6 @@ export function CatalogSection({
           count={selectedIds.size}
           env={bulkEnv}
           onEnvChange={setBulkEnv}
-          platforms={bulkPlatforms}
-          onTogglePlatform={toggleBulkPlatform}
           submitting={bulkSubmitting}
           onRun={() => void runBulk()}
           onClear={() => setSelectedIds(new Set())}

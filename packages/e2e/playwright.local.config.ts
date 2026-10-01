@@ -1,35 +1,38 @@
 import { defineConfig, devices } from "@playwright/test";
 import { browserLaunchOptions } from "./src/browserLaunch";
+import { LOCAL_FIXTURE_URL } from "./src/env";
 
-// Minimal config for the shared-chat search E2E against the LOCAL dev stack.
-// No globalSetup: the spec bootstraps its own two users through the gateway.
-// The web dev server (maracuya_web `pnpm dev`) must be running on :3000 pointed
-// at the local gateway (VITE_API_BASE_URL=/gateway/api/v1,
-// VITE_API_PROXY_TARGET=http://127.0.0.1:8000).
+// The fixture-only suite uses uploads/JS against synthetic pages.
+process.env.QA_LOAD_ENV = "0";
+process.env.QA_ENV = "local";
+process.env.E2E_BASE_URL = LOCAL_FIXTURE_URL;
+process.env.QA_ALLOW_DESTRUCTIVE = "1";
+process.env.QA_ALLOW_CREDIT_SPEND = "1";
+
+/** Self-contained synthetic browser checks; never consumes saved credentials. */
 export default defineConfig({
-  testDir: "./tests-local",
+  testDir: "./tests",
+  testMatch: ["**/atlas/*.spec.ts", "**/browser/*.spec.ts"],
   fullyParallel: false,
   workers: 1,
-  timeout: 120_000,
-  expect: { timeout: 15_000 },
+  timeout: 30_000,
+  expect: { timeout: 5_000 },
   reporter: [["list"]],
+  webServer: {
+    command: "node fixtures/server.mjs",
+    url: LOCAL_FIXTURE_URL,
+    reuseExistingServer: false,
+    timeout: 15_000,
+  },
   use: {
     launchOptions: browserLaunchOptions(),
-    baseURL: "http://localhost:3000",
+    baseURL: LOCAL_FIXTURE_URL,
+    storageState: { cookies: [], origins: [] },
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "off",
-    locale: "ru-RU",
-    timezoneId: "Europe/Moscow",
-    viewport: { width: 1440, height: 900 },
+    locale: "en-US",
+    timezoneId: "UTC",
   },
-  projects: [
-    {
-      name: "local-chromium",
-      use: {
-        ...devices["Desktop Chrome"],
-        viewport: { width: 1440, height: 900 },
-      },
-    },
-  ],
+  projects: [{ name: "local-chromium", use: { ...devices["Desktop Chrome"] } }],
 });

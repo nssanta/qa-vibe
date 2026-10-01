@@ -29,7 +29,7 @@ QA Vibe is a TypeScript monorepo for trusted QA operators. It separates scenario
 | API                   | `packages/control/src/http/api.ts` and `http/routes/`: validation, project-aware operations, run requests, artifacts, and integration endpoints                        |
 | Persistence           | `packages/control/src/store/`: MongoDB collections, indexes, project/target configuration, run state, and shared types                                                 |
 | Execution             | `packages/control/src/runner/`: queue claiming, execution selection, browser profiles, session materialization, event ingestion, subprocess lifecycle, and retention   |
-| Scenario contracts    | `packages/catalog/src/`: shared Zod schemas, typed metadata, generic/domain step definitions, catalog construction, pack manifests, and inventories                    |
+| Scenario contracts    | `packages/catalog/src/`: shared Zod schemas, typed metadata, generic step definitions, catalog construction, pack manifests, and inventories                           |
 | Browser engine        | `packages/e2e/`: Playwright projects, environment profiles, fixtures, step executors, authentication helpers, and reporters                                            |
 | Optional integrations | `packages/control/src/llm`, `observability`, `schedules`, `webhooks`, `hitl`, `vault`, `visual`, and `testAssets`                                                      |
 
@@ -43,27 +43,41 @@ At enqueue time, run records can capture an immutable execution context and scen
 
 The active project is currently stored as a shared control-plane setting. Project scoping is useful organization within a trusted workspace; it is not user identity, role-based access control, or tenant isolation.
 
+### Stored-run compatibility
+
+Upgrading does not delete stored project or run records, and saved results remain viewable. Unavailable pack versions and historical runs without an explicit execution context fail closed when execution is requested. A version is never silently mapped to a different pack, and an unscoped run is never redirected to the currently active target. Configure an explicit project/target and create a generic scenario or select an available pack for new work.
+
 ## Scenario sources
 
-### Repository scenarios
+### Repository scenarios and manual review
 
-Playwright specs can have adjacent `*.meta.ts` files using `defineScenario()`. Metadata describes IDs, titles, checks, suites, platforms, requirements, environment policy, and related services. The catalog builder scans both `packages/e2e/tests` and `tests-local`, adds manual checklist entries, validates metadata and duplicate IDs, then writes `packages/catalog/catalog.json`.
+Playwright specs can have adjacent `*.meta.ts` files using `defineScenario()`. Metadata describes IDs, titles, checks, suites, platforms, requirements, environment policy, and related services. The catalog builder scans the configured E2E metadata directories, adds a general web-review checklist, validates metadata and duplicate IDs, then writes `packages/catalog/catalog.json`. Review prompts cover responsive layout, keyboard navigation, form feedback, failure recovery, browser history, session boundaries, and accessible content.
 
 Run `npm run catalog` after changing repository scenario metadata. Do not edit the generated catalog as the source of truth.
 
 ### Custom scenarios
 
-The panel stores custom scenarios in MongoDB. Step shapes and labels come from the shared catalog package; Playwright implementations live in `packages/e2e/src/templates/registry.ts`, with domain-specific behavior under `src/domains/`.
+The panel stores custom scenarios in MongoDB. Step shapes and labels come from the shared catalog package; Playwright implementations live in `packages/e2e/src/templates/registry.ts`.
 
-Examples of generic steps include opening a page, finding or filling an element, checking text/URLs/counts, uploading a stored asset, and collecting visual evidence. Product-specific steps are enabled through packs.
+Examples of generic steps include opening a page, finding or filling an element, checking text/URLs/counts, uploading a stored asset, and collecting visual evidence. The vocabulary is application-independent; scenarios supply the selectors and expected behavior for their target.
 
 The step schema constrains structure, not all effects. In particular, `eval_js` intentionally executes a scenario author's JavaScript in the browser page. It can read or change page state with the active browser session. Known custom steps check spend/destructive permissions, and `eval_js` requires both. Generic click/key actions and arbitrary target behavior cannot be completely classified by those guards. Treat authors, generated drafts, and imported scenarios as executable input requiring review.
 
-### Versioned product packs
+### Versioned source packs
 
-`packages/catalog/src/packs.ts` defines generic and product-specific manifests. The `packs/maracuya` tree contains immutable acceptance-suite snapshots and inventories. A manifest includes runtime location, supported projects, endpoint/credential requirements, safety capabilities, and source provenance where available.
+`packages/catalog/src/packs.ts` registers `generic-web@1` and `atlas-demo@v1`. The generic pack supplies the visual builder's step vocabulary. The Atlas pack demonstrates versioned source execution using the synthetic Atlas Store fixture included in this repository.
 
-Pack selection resolves inventory entries rather than accepting arbitrary Playwright command-line arguments. A pack's counts and version are properties of its manifest, not the platform's current pass rate. Known product gaps remain distinct from platform implementation failures.
+The Atlas runtime is `packs/atlas-demo/source-v1`; its inventory is `packs/atlas-demo/inventory-v1.json`. It exposes the Playwright project `atlas` and three checks: homepage smoke, order-form persistence, and navigation. The pack needs a web target, no account credentials, and no application-specific DSL extensions. Its original source is distributed under the repository's MIT license.
+
+Manifests describe runtime location, project names, endpoint/credential requirements, safety capabilities, source identity, and inventory. A queued run records the selected pack version. Selection resolves inventory entries rather than accepting arbitrary Playwright command-line arguments. A manifest's test count describes its contents, not a measured pass rate.
+
+Use the [Atlas pack guide](../packs/atlas-demo/README.md) for its exact contract. Pack audit and sync tooling require explicit manifest/source inputs; do not infer an external target or repository from a pack name.
+
+### Browser sessions
+
+A generic guest run starts with empty browser state. An authenticated run must identify the exact selected session snapshot; an unrelated previously captured session is never silently adopted.
+
+The optional capture helper opens a headed browser at `QA_CAPTURE_URL` so the operator can sign in through the target's normal UI. `QA_CAPTURE_OUT` selects the storage-state output, with `.auth/session.json` under `QA_AUTH_DIR` as the default. The operator types `SAVE` and presses Enter to confirm capture; `QA_CAPTURE_READY_SELECTOR` can wait for a visible element without replacing that confirmation, and `QA_CAPTURE_TIMEOUT_MS` bounds the session (default 300000 ms). This flow does not assume a particular password endpoint, identity provider, or application backend. Captured state is sensitive and belongs in ignored runtime storage; the helper does not automatically upload it to the vault. See the [E2E guide](../packages/e2e/README.md) for the complete variable names and command.
 
 ## Run lifecycle
 
@@ -135,7 +149,7 @@ This application does not provide a complete public-facing, multi-tenant securit
 
 ### Secrets and artifacts
 
-Vault encryption uses AES-256-GCM when configured with a valid key. Supported local plaintext mode is a convenience for disposable development, not protection for real credentials. Preserve the encryption key across restarts; generating a new one does not decrypt old records.
+Vault encryption uses AES-256-GCM when configured with a valid key. The isolated demo generates a fresh disposable key for its temporary workspace; persistent installations must configure and preserve their own `QA_VAULT_KEY`. Supported local plaintext mode is a convenience for disposable development, not protection for real credentials. Preserve the encryption key across restarts; generating a new one does not decrypt old records.
 
 Reports, traces, screenshots, logs, and generated files may contain sensitive application data. Masking a credential in the panel does not sanitize every artifact created by the target application.
 
@@ -151,8 +165,8 @@ The optional fixture broker creates constrained, temporary Docker jobs for gener
 
 ## Current boundaries
 
-- Browser emulation is not certification on real iOS/Android devices or installed Telegram clients
-- Product packs retain product-specific endpoints, selectors, and authentication assumptions; they are not universal tests for arbitrary websites
+- Browser emulation is not certification on physical iOS/Android devices
+- Atlas checks describe the bundled fixture; other applications need their own scenarios and assertions
 - Shared active-project state is not designed as per-user multi-tenant state
-- Unit tests, fixture-based platform browser tests, live product acceptance, and optional integration/deployment checks are separate validation layers
-- Historical planning documents may describe earlier designs; use the current source and the guides linked from the root README for setup
+- Unit tests, fixture-based platform browser tests, authorized application tests, and optional integration/deployment checks are separate validation layers
+- Source packs are trusted executable code, so inspect their provenance and behavior before registering them

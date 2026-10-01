@@ -1,26 +1,74 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile, readdir } from "node:fs/promises";
+import { lstat, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 
+import { scanText } from "./publication-guard.mjs";
+
 const require = createRequire(import.meta.url);
 
-/** Files copied from the upstream E2E repository into an immutable test pack. */
-export const MARACUYA_SOURCE_FILES = [
-  "package.json",
-  "playwright.config.ts",
-  "suite-manifest.json",
-  "tsconfig.json",
-  "scripts/check-suite.mjs",
-  "scripts/collect.mjs",
-  "scripts/list-tests.mjs",
-  "scripts/qa-reporter.mjs",
-  "scripts/suite-meta.mjs",
-];
+/** Explicit, portable source-only payload selection from a pack manifest. */
+export function validateSourceIncludes(included) {
+  if (!Array.isArray(included) || included.length === 0) {
+    throw new Error("source.included must be a non-empty explicit list");
+  }
+  for (const entry of included) {
+    if (
+      typeof entry !== "string" ||
+      !entry ||
+      entry.includes("\\") ||
+      /[\u0000-\u001f\u007f]/.test(entry) ||
+      entry.startsWith("/") ||
+      /^[A-Za-z]:/.test(entry)
+    ) {
+      throw new Error("source.included entries must be relative POSIX paths");
+    }
+    const base = entry.endsWith("/**") ? entry.slice(0, -3) : entry;
+    const parts = base.split("/");
+    if (
+      parts.some(
+        (part) =>
+          !part ||
+          part === "." ||
+          part === ".." ||
+          part.includes("*") ||
+          part.startsWith(".env") ||
+          /^env(?:$|\.(?:local|prod|production|dev|development|test|staging|secret|secrets)(?:\.|$))/.test(
+            part,
+          ) ||
+          [
+            ".auth",
+            ".git",
+            "node_modules",
+            "playwright-report",
+            "test-results",
+            "reports",
+            "artifacts",
+          ].includes(part),
+      )
+    ) {
+      throw new Error(`unsafe source.included entry: ${entry}`);
+    }
+  }
+  return included;
+}
 
-/** Source-only directory trees copied recursively into an immutable test pack. */
-export const MARACUYA_SOURCE_DIRS = ["src", "tests"];
+async function assertRegularPath(root, relative, directory = false) {
+  const parts = relative.split("/");
+  for (let index = 0; index < parts.length; index += 1) {
+    const info = await lstat(path.join(root, ...parts.slice(0, index + 1)));
+    const expectDirectory = directory || index < parts.length - 1;
+    if (
+      info.isSymbolicLink() ||
+      (expectDirectory ? !info.isDirectory() : !info.isFile())
+    ) {
+      throw new Error(
+        `source-only payload contains a non-regular entry: ${relative}`,
+      );
+    }
+  }
+}
 
 function posixPath(value) {
   return value.split(path.sep).join("/");
@@ -43,18 +91,31 @@ async function walkFiles(root, dir = root) {
 }
 
 /** Deterministic list of files that belong to the source-only pack payload. */
-export async function sourcePayloadFiles(sourceDir) {
-  const files = [...MARACUYA_SOURCE_FILES];
-  for (const dir of MARACUYA_SOURCE_DIRS) {
-    const full = path.join(sourceDir, dir);
-    for (const file of await walkFiles(sourceDir, full)) files.push(file);
+export async function sourcePayloadFiles(sourceDir, included) {
+  validateSourceIncludes(included);
+  const rootInfo = await lstat(sourceDir);
+  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
+    throw new Error("source-only root must be a regular directory");
   }
+  const files = [];
+  for (const entry of included) {
+    if (entry.endsWith("/**")) {
+      const dir = entry.slice(0, -3);
+      await assertRegularPath(sourceDir, dir, true);
+      files.push(...(await walkFiles(sourceDir, path.join(sourceDir, dir))));
+    } else {
+      await assertRegularPath(sourceDir, entry);
+      files.push(entry);
+    }
+  }
+  // A recursive include cannot smuggle runtime output or credentials into a pack.
+  validateSourceIncludes(files);
   return [...new Set(files)].sort();
 }
 
 /** Reject files/symlinks outside the explicit source-only allowlist. */
-export async function assertSourcePayloadShape(sourceDir) {
-  const expected = await sourcePayloadFiles(sourceDir);
+export async function assertSourcePayloadShape(sourceDir, included) {
+  const expected = await sourcePayloadFiles(sourceDir, included);
   const actual = (await walkFiles(sourceDir)).sort();
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     const expectedSet = new Set(expected);
@@ -68,26 +129,16 @@ export async function assertSourcePayloadShape(sourceDir) {
   return expected;
 }
 
-const SENSITIVE_SOURCE_PATTERNS = [
-  ["private key", /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/],
-  ["OpenRouter key", /\bsk-or-v1-[A-Za-z0-9_-]{20,}/],
-  ["credentialed Mongo URI", /mongodb:\/\/[^/\s"'`]+:[^/@\s"'`]+@/],
-  ["private macOS path", /\/Users\/[A-Za-z][^/\s"'`]*/],
-  [
-    "private Linux path",
-    /\/home\/[A-Za-z][A-Za-z0-9_-]*\/(?:Downloads|Desktop|Documents)\//,
-  ],
-  ["inline long password argument", /(?:^|[\s"'`])-p\s+[A-Za-z0-9]{16,}/m],
-];
-
 /** Fail closed before a source snapshot can import credentials/private paths. */
-export async function assertNoSensitivePayload(sourceDir) {
-  for (const file of await sourcePayloadFiles(sourceDir)) {
+export async function assertNoSensitivePayload(sourceDir, included) {
+  for (const file of await sourcePayloadFiles(sourceDir, included)) {
     const content = await readFile(path.join(sourceDir, file), "utf8");
-    for (const [label, pattern] of SENSITIVE_SOURCE_PATTERNS) {
-      if (pattern.test(content)) {
-        throw new Error(`sensitive ${label} found in source payload: ${file}`);
-      }
+    const findings = scanText(file, content);
+    if (findings.length) {
+      const finding = findings[0];
+      throw new Error(
+        `sensitive source payload: ${finding.rule} ${file}:${finding.line}`,
+      );
     }
   }
 }
@@ -98,8 +149,8 @@ export async function assertNoSensitivePayload(sourceDir) {
  * Each line is `<file sha256>  <relative POSIX path>\n`; the final digest is
  * SHA-256 of the sorted lines.
  */
-export async function sourcePayloadChecksum(sourceDir) {
-  const files = await sourcePayloadFiles(sourceDir);
+export async function sourcePayloadChecksum(sourceDir, included) {
+  const files = await sourcePayloadFiles(sourceDir, included);
   const lines = [];
   for (const file of files) {
     const digest = createHash("sha256")
@@ -157,9 +208,37 @@ export function collectJson(child) {
   });
 }
 
-function inventoryFile(specFile) {
-  const normalized = posixPath(specFile).replace(/^\.?\//, "");
-  return normalized.startsWith("tests/") ? normalized : `tests/${normalized}`;
+function insideDirectory(directory, file) {
+  const relative = path.relative(directory, file);
+  return (
+    relative !== "" &&
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+/** JSON reporter files are relative to config.rootDir, not always to tests/. */
+function inventoryFile(specFile, project, locations) {
+  if (
+    typeof specFile !== "string" ||
+    !specFile ||
+    specFile.includes("\\") ||
+    /[\u0000-\u001f\u007f]/.test(specFile)
+  )
+    throw new Error("inventory contains an invalid source file");
+  const absolute = path.resolve(locations.rootDir, specFile);
+  const testDir = locations.projectTestDirs.get(project);
+  if (
+    !testDir ||
+    !insideDirectory(locations.sourceDir, absolute) ||
+    !insideDirectory(testDir, absolute)
+  ) {
+    throw new Error(
+      "inventory source file is outside its pack/project test directory",
+    );
+  }
+  return posixPath(path.relative(locations.sourceDir, absolute));
 }
 
 /**
@@ -173,15 +252,19 @@ export function stableTestId(project, file, titlePath) {
   return `${projectPart}/${filePart}#${titlePart}`;
 }
 
-function walkSuite(suite, parents, file, out) {
+function walkSuite(suite, parents, file, out, locations) {
   const ownTitle =
     suite.title && suite.title !== suite.file ? String(suite.title) : "";
   const titleParents = ownTitle ? [...parents, ownTitle] : parents;
   for (const spec of suite.specs ?? []) {
-    const normalizedFile = inventoryFile(spec.file || file || "");
     const titlePath = [...titleParents, String(spec.title)].filter(Boolean);
     for (const test of spec.tests ?? []) {
       const project = String(test.projectName || test.projectId || "");
+      const normalizedFile = inventoryFile(
+        spec.file || file || "",
+        project,
+        locations,
+      );
       out.push({
         id: stableTestId(project, normalizedFile, titlePath),
         project,
@@ -196,7 +279,7 @@ function walkSuite(suite, parents, file, out) {
     }
   }
   for (const child of suite.suites ?? []) {
-    walkSuite(child, titleParents, suite.file || file, out);
+    walkSuite(child, titleParents, suite.file || file, out, locations);
   }
 }
 
@@ -212,6 +295,16 @@ export async function buildPlaywrightInventory({
   projects,
   sourceChecksum,
 }) {
+  if (
+    !Array.isArray(projects) ||
+    projects.length === 0 ||
+    projects.some(
+      (project) => typeof project !== "string" || !project.trim(),
+    ) ||
+    new Set(projects).size !== projects.length
+  ) {
+    throw new Error("inventory requires a non-empty, unique project selection");
+  }
   const cli = resolvePlaywrightCli(repoRoot);
   const child = spawn(
     process.execPath,
@@ -235,9 +328,38 @@ export async function buildPlaywrightInventory({
     },
   );
   const report = await collectJson(child);
+  const rootDir = report.config?.rootDir;
+  if (typeof rootDir !== "string" || !path.isAbsolute(rootDir))
+    throw new Error("Playwright report requires an absolute config.rootDir");
+  const absoluteSource = path.resolve(sourceDir);
+  if (rootDir !== absoluteSource && !insideDirectory(absoluteSource, rootDir))
+    throw new Error("Playwright rootDir is outside the source pack");
+  const projectTestDirs = new Map();
+  for (const project of projects) {
+    const configs = (report.config?.projects ?? []).filter(
+      (config) => config.name === project || config.id === project,
+    );
+    if (
+      configs.length !== 1 ||
+      typeof configs[0].testDir !== "string" ||
+      !path.isAbsolute(configs[0].testDir)
+    )
+      throw new Error(
+        "Playwright report requires one testDir for each selected project",
+      );
+    const testDir = configs[0].testDir;
+    if (testDir !== absoluteSource && !insideDirectory(absoluteSource, testDir))
+      throw new Error("Playwright project testDir is outside the source pack");
+    projectTestDirs.set(project, testDir);
+  }
+  const locations = { sourceDir: absoluteSource, rootDir, projectTestDirs };
   const tests = [];
   for (const suite of report.suites ?? []) {
-    walkSuite(suite, [], suite.file || "", tests);
+    walkSuite(suite, [], suite.file || "", tests, locations);
+  }
+  // Verify real paths too: collection cannot certify missing files or symlinks.
+  for (const file of new Set(tests.map((test) => test.file))) {
+    await assertRegularPath(absoluteSource, file);
   }
   const projectOrder = new Map(
     projects.map((project, index) => [project, index]),
@@ -251,6 +373,9 @@ export async function buildPlaywrightInventory({
       a.titlePath.join("\u0000").localeCompare(b.titlePath.join("\u0000")),
   );
 
+  if (tests.some((test) => !projects.includes(test.project))) {
+    throw new Error("inventory contains an unrequested project");
+  }
   const ids = new Set();
   for (const item of tests) {
     if (ids.has(item.id)) {

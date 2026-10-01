@@ -3,7 +3,7 @@
  *
  * Интерфейс намеренно узкий (`complete`) — чтобы юнит-тесты подменяли его fake-ом
  * без сети. Реальная реализация ходит в OpenAI-совместимый vLLM
- * (`/chat/completions`, см. packages/e2e/.env: plus1/pro1.maracuya.ru).
+ * through the explicitly configured `/chat/completions` endpoint.
  */
 
 import type { LlmConfig } from "../config.js";

@@ -47,194 +47,54 @@ export interface TestPackManifest {
   }>;
 }
 
-const MARACUYA_STEP_TYPES = new Set([
-  "upload_file",
-  "login_email_code",
-  "logout",
-  "chat_ask",
-  "chat_expect_reply",
-  "select_model",
-  "rename_chat",
-  "delete_chat",
-  "regenerate",
-  "reply_message",
-  "delete_message",
-  "create_agent",
-  "delete_agent",
-]);
-
-const coreStepTypes = STEP_TEMPLATES.map((template) => template.type).filter(
-  (type) => !MARACUYA_STEP_TYPES.has(type),
-);
-
 export const GENERIC_WEB_PACK: TestPackManifest = {
   id: "generic-web",
   version: "1",
-  title: "Универсальные web-тесты",
+  title: "Universal web tests",
   playwrightProjects: ["custom-guest", "custom-auth"],
   endpointRequirements: ["web"],
   credentialSlots: [],
   safetyCapabilities: ["advanced-js"],
-  stepTypes: coreStepTypes,
+  stepTypes: STEP_TEMPLATES.map((template) => template.type),
 };
 
-/** Historical runtime retained so snapshots/repeats stamped with v8 still resolve. */
-export const MARACUYA_PACK_V8: TestPackManifest = {
-  id: "maracuya",
-  version: "2026-07-29-full-v8",
-  title: "Maracuya acceptance (v8 historical)",
-  playwrightProjects: [
-    "unit",
-    "web-guest",
-    "web-auth",
-    "web-free",
-    "web-air",
-    "web-plus",
-    "web-pro",
-    "admin",
-    "telegram",
-  ],
-  endpointRequirements: ["web", "api"],
-  credentialSlots: [
-    "user",
-    "admin",
-    "tier.free",
-    "tier.air",
-    "tier.plus",
-    "tier.pro",
-    "telegram",
-    "social",
-  ],
-  safetyCapabilities: ["spend", "destructive", "sms"],
-  stepTypes: [...MARACUYA_STEP_TYPES],
+/** Original, local-only demonstration of immutable source packs. */
+export const ATLAS_DEMO_PACK: TestPackManifest = {
+  id: "atlas-demo",
+  version: "v1",
+  title: "Atlas Store local demo",
+  playwrightProjects: ["atlas"],
+  endpointRequirements: ["web"],
+  credentialSlots: [],
+  safetyCapabilities: [],
+  stepTypes: [],
   runtime: {
-    sourceDir: "packs/maracuya/source-v8",
+    sourceDir: "packs/atlas-demo/source-v1",
+    inventoryPath: "packs/atlas-demo/inventory-v1.json",
   },
   source: {
-    suiteVersion: "2026-07-29-full-v8",
+    suiteVersion: "v1",
     checksum:
-      "52e172ac6f77bfd8e81c7b1494f29681eaeafc7b3d92b481ccc1e4d4746888c5",
-    acceptanceTests: 197,
-    acceptanceFiles: 78,
-    setupTests: 1,
-    setupFiles: 1,
-    nonAcceptance: 13,
+      "9b521584681aca328c1ef2614379bf517c7507269b5774a1201b6f9e9f93cc2c",
+    acceptanceTests: 3,
+    acceptanceFiles: 1,
+    setupTests: 0,
+    setupFiles: 0,
+    nonAcceptance: 0,
   },
-};
-
-/** Historical runtime retained for runs created before the v20 import. */
-export const MARACUYA_PACK_V9: TestPackManifest = {
-  ...MARACUYA_PACK_V8,
-  version: "2026-07-29-full-v9",
-  title: "Maracuya acceptance (v9 historical)",
-  runtime: {
-    sourceDir: "packs/maracuya/source-v9",
-    inventoryPath: "packs/maracuya/inventory-v9.json",
-  },
-  source: {
-    suiteVersion: "2026-07-29-full-v9",
-    checksum:
-      "673e8285bf51b7d2f115276bbf6c52c9521621311cd61cfebdc473e23f8c1553",
-    acceptanceTests: 197,
-    acceptanceFiles: 78,
-    setupTests: 1,
-    setupFiles: 1,
-    nonAcceptance: 13,
-  },
-};
-
-/** Historical runtime retained for runs created before the v21 import. */
-export const MARACUYA_PACK_V20: TestPackManifest = {
-  ...MARACUYA_PACK_V9,
-  version: "2026-08-03-full-v20",
-  title: "Maracuya acceptance (v20 historical)",
-  runtime: {
-    sourceDir: "packs/maracuya/source-v20",
-    inventoryPath: "packs/maracuya/inventory-v20.json",
-  },
-  source: {
-    suiteVersion: "2026-08-03-full-v20",
-    checksum:
-      "4e6aa28779005b013333755d00679a4fa24806b2f2acf79147b3d0cbeabca561",
-    acceptanceTests: 203,
-    acceptanceFiles: 82,
-    setupTests: 1,
-    setupFiles: 1,
-    nonAcceptance: 13,
-  },
-};
-
-/** Current Maracuya runtime and inventory. */
-export const MARACUYA_PACK: TestPackManifest = {
-  ...MARACUYA_PACK_V20,
-  version: "2026-08-04-full-v21",
-  title: "Maracuya acceptance",
-  runtime: {
-    sourceDir: "packs/maracuya/source-v21",
-    inventoryPath: "packs/maracuya/inventory-v21.json",
-  },
-  source: {
-    suiteVersion: "2026-08-04-full-v21",
-    checksum:
-      "8f42e359c830b34c3a9d7231ebf50701d03e142d5ca1a09d811fb8d1efaaa7f5",
-    commit: "50beefa6a49bd333efdf7dc96b3b855d10f4cabd",
-    acceptanceTests: 229,
-    acceptanceFiles: 92,
-    setupTests: 1,
-    setupFiles: 1,
-    nonAcceptance: 16,
-  },
-  knownProductGaps: [
-    {
-      id: "edit-own-last-message",
-      sourcePath: "tests/web/auth/chat-ops/edit-own-message.spec.ts",
-      line: 73,
-      reason:
-        "В продукте пока нельзя редактировать последнее сообщение пользователя.",
-    },
-    {
-      id: "regenerate-after-deleting-answer",
-      sourcePath: "tests/web/auth/chat-ops/regenerate-after-delete.spec.ts",
-      line: 74,
-      reason:
-        "После удаления ответа ассистента «Перегенерировать» недоступно by design.",
-    },
-    {
-      id: "next-chat-after-delete",
-      sourcePath: "tests/web/auth/chat-list/chat-delete.spec.ts",
-      line: 184,
-      reason:
-        "После удаления открытого чата продукт создаёт черновик нового чата вместо открытия следующего.",
-    },
-    {
-      id: "new-chat-autofocus",
-      sourcePath: "tests/web/auth/chat-ops/new-chat-focus.spec.ts",
-      line: 34,
-      reason: "Прод-бандл ещё не содержит autofocus нового чата.",
-    },
-  ],
-  heavyFixtures: [
-    {
-      sourcePath: "tests/web/auth/folders/folder-upload-limits.spec.ts",
-      line: 113,
-      tempFilePrefix: "e2e-nb-oversize-",
-      bytes: 101 * 1024 * 1024,
-      reason: "Тест создаёт временный файл 101 MiB и удаляет его в finally.",
-    },
-  ],
 };
 
 const currentRegistry = new Map(
-  [GENERIC_WEB_PACK, MARACUYA_PACK].map((manifest) => [manifest.id, manifest]),
+  [GENERIC_WEB_PACK, ATLAS_DEMO_PACK].map((manifest) => [
+    manifest.id,
+    manifest,
+  ]),
 );
 const versionRegistry = new Map(
-  [
-    GENERIC_WEB_PACK,
-    MARACUYA_PACK_V8,
-    MARACUYA_PACK_V9,
-    MARACUYA_PACK_V20,
-    MARACUYA_PACK,
-  ].map((manifest) => [`${manifest.id}@${manifest.version}`, manifest]),
+  [GENERIC_WEB_PACK, ATLAS_DEMO_PACK].map((manifest) => [
+    `${manifest.id}@${manifest.version}`,
+    manifest,
+  ]),
 );
 
 function cloneManifest(manifest: TestPackManifest): TestPackManifest {

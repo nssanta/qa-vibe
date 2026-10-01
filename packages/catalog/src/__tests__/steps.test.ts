@@ -15,7 +15,7 @@ import {
 } from "../customScenario.js";
 
 test("StepSchema: валидный open_page проходит", () => {
-  const r = StepSchema.safeParse({ type: "open_page", path: "/chat" });
+  const r = StepSchema.safeParse({ type: "open_page", path: "/details" });
   assert.equal(r.success, true);
 });
 
@@ -71,31 +71,8 @@ test("StepSchema: wait ограничен 10 секундами", () => {
   );
 });
 
-test("StepSchema: chat_expect_reply с containsAny/minLength", () => {
-  assert.equal(
-    StepSchema.safeParse({
-      type: "chat_expect_reply",
-      containsAny: ["4"],
-      minLength: 1,
-    }).success,
-    true,
-  );
-});
-
 test("StepsSchema: пустой массив шагов отклоняется", () => {
   assert.equal(StepsSchema.safeParse([]).success, false);
-});
-
-test("StepSchema: select_model требует непустой model", () => {
-  assert.equal(
-    StepSchema.safeParse({ type: "select_model", model: "Pro" }).success,
-    true,
-  );
-  assert.equal(
-    StepSchema.safeParse({ type: "select_model", model: "" }).success,
-    false,
-  );
-  assert.equal(StepSchema.safeParse({ type: "select_model" }).success, false);
 });
 
 test("StepSchema: expect_download требует extension, minSize опционален и неотрицателен", () => {
@@ -178,13 +155,13 @@ test("StepSchema: expect_single_window без параметров", () => {
 
 test("StepSchema: visual_check требует name, maxDiffRatio в 0..1", () => {
   assert.equal(
-    StepSchema.safeParse({ type: "visual_check", name: "chat-empty" }).success,
+    StepSchema.safeParse({ type: "visual_check", name: "page-empty" }).success,
     true,
   );
   assert.equal(
     StepSchema.safeParse({
       type: "visual_check",
-      name: "chat-empty",
+      name: "page-empty",
       maxDiffRatio: 0.1,
     }).success,
     true,
@@ -192,7 +169,7 @@ test("StepSchema: visual_check требует name, maxDiffRatio в 0..1", () =>
   assert.equal(
     StepSchema.safeParse({
       type: "visual_check",
-      name: "chat-empty",
+      name: "page-empty",
       maxDiffRatio: 1.5,
     }).success,
     false,
@@ -293,10 +270,7 @@ test("STEP_TEMPLATES: покрывают все type из StepSchema", () => {
     "fill",
     "expect_text",
     "expect_no_errors",
-    "chat_ask",
-    "chat_expect_reply",
     "wait",
-    "select_model",
     "expect_download",
     "expect_single_window",
     "visual_check",
@@ -307,18 +281,8 @@ test("STEP_TEMPLATES: покрывают все type из StepSchema", () => {
     "expect_hidden",
     "expect_count",
     "expect_attribute",
-    "rename_chat",
-    "delete_chat",
-    "regenerate",
-    "reply_message",
-    "delete_message",
-    "create_agent",
-    "delete_agent",
-    "upload_file",
     "upload_asset",
     "expect_image_output",
-    "login_email_code",
-    "logout",
     "eval_js",
   ];
   for (const t of knownTypes) assert.equal(templateTypes.has(t as never), true);
@@ -332,10 +296,6 @@ test("describeStep: даёт человекочитаемое описание",
     /click: Кнопка/,
   );
   assert.match(
-    describeStep({ type: "select_model", model: "Pro" }),
-    /select_model: Pro/,
-  );
-  assert.match(
     describeStep({ type: "expect_download", extension: ".xlsx" }),
     /expect_download.*\.xlsx/,
   );
@@ -344,8 +304,8 @@ test("describeStep: даёт человекочитаемое описание",
     /expect_single_window/,
   );
   assert.match(
-    describeStep({ type: "visual_check", name: "chat-empty" }),
-    /visual_check: chat-empty/,
+    describeStep({ type: "visual_check", name: "page-empty" }),
+    /visual_check: page-empty/,
   );
   assert.match(
     describeStep({ type: "expect_not_frozen" }),
@@ -368,7 +328,7 @@ test("describeStep: даёт человекочитаемое описание",
 test("CustomScenarioInputSchema: дефолтит suites и envPolicy", () => {
   const r = CustomScenarioInputSchema.safeParse({
     title: "Тест",
-    steps: [{ type: "open_page", path: "/chat" }],
+    steps: [{ type: "open_page", path: "/details" }],
   });
   assert.equal(r.success, true);
   if (r.success) {
@@ -379,7 +339,7 @@ test("CustomScenarioInputSchema: дефолтит suites и envPolicy", () => {
 
 test("CustomScenarioInputSchema: без title отклоняется", () => {
   const r = CustomScenarioInputSchema.safeParse({
-    steps: [{ type: "open_page", path: "/chat" }],
+    steps: [{ type: "open_page", path: "/details" }],
   });
   assert.equal(r.success, false);
 });
@@ -389,8 +349,29 @@ test("CustomScenarioFileSchema: массив записей id/title/steps", () 
     {
       id: "custom.demo",
       title: "Demo",
-      steps: [{ type: "open_page", path: "/chat" }],
+      steps: [{ type: "open_page", path: "/details" }],
     },
   ]);
   assert.equal(r.success, true);
+});
+
+// Removed domain actions must never be silently interpreted as generic actions.
+test("StepSchema rejects removed domain actions", () => {
+  for (const type of [
+    "chat_ask",
+    "chat_expect_reply",
+    "select_model",
+    "rename_chat",
+    "delete_chat",
+    "regenerate",
+    "reply_message",
+    "delete_message",
+    "create_agent",
+    "delete_agent",
+    "upload_file",
+    "login_email_code",
+    "logout",
+  ]) {
+    assert.equal(StepSchema.safeParse({ type }).success, false, type);
+  }
 });

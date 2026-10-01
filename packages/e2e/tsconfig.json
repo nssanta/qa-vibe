@@ -12,5 +12,10 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["src", "tests", "tests-local", "playwright.config.ts", "playwright.local.config.ts"]
+  "include": [
+    "src",
+    "tests",
+    "playwright.config.ts",
+    "playwright.local.config.ts"
+  ]
 }

@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { ObjectId } from "mongodb";
 import type { Store } from "../store/mongo.js";
 import type { Runner } from "../runner/runner.js";
+import { managedPlatformsError } from "../runner/managedPlatforms.js";
 import type { HitlBroker } from "../hitl/broker.js";
 import type { Vault } from "../vault/vault.js";
 import type {
@@ -19,11 +20,6 @@ import type {
   VaultPlan,
   VaultRole,
 } from "../store/types.js";
-import { gatewayTargetFromActiveProject } from "../vault/gatewayTarget.js";
-import {
-  buildGatewayCookieHeader,
-  probeSessionAlive,
-} from "../vault/gatewayProbe.js";
 import {
   activeProjectListFilter,
   activeProjectStamp,
@@ -96,6 +92,13 @@ const HITL_KINDS: readonly HitlKind[] = [
 
 /** Допустимые роли аккаунтов (валидация тела PUT /vault/accounts). */
 const VAULT_ROLES: readonly VaultRole[] = ["user", "admin"];
+const VAULT_AUTH_METHODS = [
+  "password",
+  "otp",
+  "paste-token",
+  "oauth",
+  "guest",
+] as const;
 
 type FeatureAwareLlmClient = LlmClient & {
   forFeature?: (feature: "draft" | "agent" | "diagnose") => LlmClient;
@@ -231,7 +234,7 @@ export function apiRouter(deps: {
   testAssetGenerator?: TestAssetGenerator;
   /** Менеджер cron-расписаний (для перерегистрации при CRUD /schedules). */
   scheduleManager?: ScheduleManager;
-  /** Реализация fetch для серверного пробинга сессии (тесты — стаб; default — глобальный fetch). */
+  /** Injectable HTTP client for resolving the target's log source. */
   fetchImpl?: typeof fetch;
 }): Router {
   const r = Router();
@@ -539,6 +542,11 @@ export function apiRouter(deps: {
    * revalidated by Runner immediately before execution.
    */
   r.post("/projects/active/test-packs/:id/runs", async (req, res) => {
+    const matrixError = managedPlatformsError(req.body?.platforms);
+    if (matrixError) {
+      res.status(400).json({ error: matrixError });
+      return;
+    }
     const body = req.body as {
       version?: unknown;
       selection?: unknown;
@@ -653,7 +661,7 @@ export function apiRouter(deps: {
     try {
       const scopeFilter = await activeProjectListFilter(deps.store);
       // Рабочая библиотека содержит только редактируемые тесты QA. Старый
-      // Maracuya catalog.json — отдельная legacy-витрина, не immutable pack;
+      // catalog.json is a scenario index, not an immutable execution pack;
       // его нельзя смешивать с подключённым pack и выдавать за тесты проекта.
       const custom = await deps.store.customScenarios
         .find({ archived: false, ...scopeFilter })
@@ -923,6 +931,11 @@ export function apiRouter(deps: {
 
   // ── Прогоны ────────────────────────────────────────────────────────────────
   r.post("/runs", async (req, res) => {
+    const matrixError = managedPlatformsError(req.body?.platforms);
+    if (matrixError) {
+      res.status(400).json({ error: matrixError });
+      return;
+    }
     const {
       suite,
       env,
@@ -1704,6 +1717,21 @@ export function apiRouter(deps: {
         .json({ error: "env, email и role (user|admin) обязательны" });
       return;
     }
+    if (authMethod !== undefined && !VAULT_AUTH_METHODS.includes(authMethod)) {
+      res.status(400).json({ error: "unsupported authMethod" });
+      return;
+    }
+    for (const [field, value] of Object.entries({ plan, oauthProvider })) {
+      if (
+        value !== undefined &&
+        (typeof value !== "string" || value.length > 80)
+      ) {
+        res.status(400).json({
+          error: `${field} must be a string of at most 80 characters`,
+        });
+        return;
+      }
+    }
     await deps.vault.upsertAccount({
       env,
       role: role as VaultRole,
@@ -1774,6 +1802,10 @@ export function apiRouter(deps: {
         .json({ error: "env, email и role (user|admin) обязательны" });
       return;
     }
+    if (authMethod !== undefined && !VAULT_AUTH_METHODS.includes(authMethod)) {
+      res.status(400).json({ error: "unsupported authMethod" });
+      return;
+    }
     if (storageState === undefined || storageState === null) {
       res.status(400).json({ error: "storageState обязателен" });
       return;
@@ -1798,46 +1830,6 @@ export function apiRouter(deps: {
       },
     );
     res.status(201).json({ id });
-  });
-
-  // ── Пробинг живости именованной сессии (серверный fetch к private-API шлюза) ──
-  r.post("/vault/sessions/:id/probe", async (req, res) => {
-    const meta = await deps.vault.getSessionStorageById(req.params.id);
-    if (!meta) {
-      res.status(404).json({ error: "session not found" });
-      return;
-    }
-    const target = await gatewayTargetFromActiveProject(deps.store, meta.env);
-    if (!target) {
-      res
-        .status(503)
-        .json({ error: `шлюз для окружения '${meta.env}' не сконфигурирован` });
-      return;
-    }
-    // Собираем Cookie из ВСЕХ домен-подходящих кук storageState (а не по одному
-    // угаданному имени — см. buildGatewayCookieHeader). Нет подходящих кук —
-    // пробировать нечем, сессия нерабочая.
-    const cookieHeader = buildGatewayCookieHeader(meta.storageState, target);
-    if (cookieHeader === null) {
-      await deps.vault.markSessionInvalid(req.params.id);
-      res.json({ alive: false });
-      return;
-    }
-    try {
-      const result = await probeSessionAlive(
-        target,
-        cookieHeader,
-        deps.fetchImpl,
-      );
-      if (result.alive) {
-        await deps.vault.markSessionProbeOk(req.params.id);
-      } else {
-        await deps.vault.markSessionInvalid(req.params.id);
-      }
-      res.json(result);
-    } catch (err) {
-      res.status(502).json({ error: `probe failed: ${String(err)}` });
-    }
   });
 
   r.delete("/vault/sessions/:id", async (req, res) => {

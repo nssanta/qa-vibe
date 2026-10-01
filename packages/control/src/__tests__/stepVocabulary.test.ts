@@ -82,7 +82,7 @@ test("draftScenario: системный промпт содержит eval_js и
   assert.ok(instructions.includes(EVAL_JS_GUIDANCE));
 });
 
-test("draftScenario: generic pack не показывает модели Maracuya chat DSL", async () => {
+test("draftScenario: generic pack exposes only application-independent steps", async () => {
   const llm = fakeLlm(['[{"type":"open_page","path":"/"}]']);
   await draftScenario(llm, "открой главную", {
     packRefs: [{ id: "generic-web", version: "1" }],
@@ -198,7 +198,7 @@ test("GET /test-packs: legacy-store получает только generic-web", 
       true,
     );
     assert.equal(
-      body.packs.find((pack) => pack.id === "maracuya")?.active,
+      body.packs.find((pack) => pack.id === "atlas-demo")?.active,
       false,
     );
   } finally {

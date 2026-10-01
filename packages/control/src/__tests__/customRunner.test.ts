@@ -304,6 +304,7 @@ test("generic custom stages suppress product setup and explicitly override inher
   assert.equal(env.QA_LOAD_ENV, "0");
   assert.equal(env.QA_CUSTOM_STORAGE_STATE, "");
   assert.equal(env.QA_CUSTOM_AUTH_MODE, "guest");
+  assert.ok(stage.args.includes("--project=custom-guest"));
   const guestWithOldCapture = buildCustomStage(
     "/tmp/scenarios.json",
     "/checkout/.auth/guest.json",
@@ -335,5 +336,23 @@ test("generic custom stages suppress product setup and explicitly override inher
         "login",
       ),
     /storageState/,
+  );
+});
+
+test("guest run storage explicitly clears inherited account state for imported runtimes", async () => {
+  const { sessionStorageEnv } = await import("../runner/sessionMaterialize.js");
+  assert.deepEqual(
+    {
+      ...{ QA_AUTH_STORAGE_STATE: "/ambient/session.json" },
+      ...sessionStorageEnv(null),
+    },
+    { QA_AUTH_STORAGE_STATE: "" },
+  );
+  assert.deepEqual(
+    {
+      ...{ QA_AUTH_STORAGE_STATE: "/ambient/session.json" },
+      ...sessionStorageEnv("/selected/session.json"),
+    },
+    { QA_AUTH_STORAGE_STATE: "/selected/session.json" },
   );
 });

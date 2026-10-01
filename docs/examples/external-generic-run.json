@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "mode": "functional-only",
+  "capturedAt": "2026-10-01T11:28:31.419Z",
+  "target": {
+    "name": "Public practice · The Internet",
+    "env": "demo",
+    "riskClass": "safe",
+    "webUrl": "https://the-internet.herokuapp.com",
+    "testedPage": "https://the-internet.herokuapp.com/dynamic_controls"
+  },
+  "upstreamPurpose": "Public automation-practice application; https://github.com/saucelabs/the-internet",
+  "execution": {
+    "engine": "QA Vibe control-plane API → real Playwright custom scenario runner",
+    "seq": 1,
+    "status": "passed",
+    "stats": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "scenarioTitle": "The Internet · functional control lifecycle",
+    "scenarioStepCount": 31,
+    "namedStepEvents": 31,
+    "totalStepEndEvents": 40,
+    "testAttempts": 1,
+    "retryCount": 0,
+    "configuredMaxRetries": 1,
+    "durationMs": 15921,
+    "browserProject": "custom-guest",
+    "htmlReportAvailable": true,
+    "savedHtmlReport": "artifacts/run-1/html-report/index.html",
+    "chromiumVersion": "151.0.7922.173",
+    "attachmentKinds": ["video"],
+    "exactTargetSnapshotVerified": true,
+    "scenarioSnapshotVerified": true,
+    "syntheticHistory": false,
+    "assertionStepCount": 21
+  },
+  "screenshots": [
+    {
+      "file": "../screenshots/external-generic-run-detail.png",
+      "provenance": "Actual QA Vibe result after generic-platform replacement",
+      "sha256": "49b51f75e34af19b2ac46db25b4d686a3d40ad1e0a35d3a669e4277391d02f25"
+    }
+  ],
+  "consoleHealth": "Excluded from functional scope; see preserved strict-health scenario and its observed third-party Optimizely CORS failure",
+  "scope": "Async checkbox remove/restore, check/uncheck, input enable/fill/disable, reload reset, single window checks. Synthetic text stays in the isolated page; no form submission, authentication, uploads, payments or shared-data mutations.",
+  "revisionScope": "Generic-platform replacement; original and independent earlier reference runs are retained separately."
+}

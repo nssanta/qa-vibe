@@ -37,10 +37,7 @@ export {
 } from "./steps.js";
 export {
   GENERIC_WEB_PACK,
-  MARACUYA_PACK,
-  MARACUYA_PACK_V8,
-  MARACUYA_PACK_V9,
-  MARACUYA_PACK_V20,
+  ATLAS_DEMO_PACK,
   listTestPacks,
   resolveTestPack,
   resolveTestPacks,

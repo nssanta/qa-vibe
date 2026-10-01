@@ -58,7 +58,7 @@ test("diagnoseTest: валидный JSON с первой попытки → с�
   const llm = fakeLlm([
     JSON.stringify({
       cause: "LLM-оркестратор не ответил вовремя",
-      failedStep: "chat_expect_reply",
+      failedStep: "element_visible",
       suggestion: "Проверить логи llm-orchestrator за это время",
       confidence: "high",
       likelyKnownIssue: false,
@@ -70,7 +70,7 @@ test("diagnoseTest: валидный JSON с первой попытки → с�
   assert.equal(llm.calls.length, 1, "ретрай не нужен");
   assert.equal(result.structured, true);
   assert.equal(result.cause, "LLM-оркестратор не ответил вовремя");
-  assert.equal(result.failedStep, "chat_expect_reply");
+  assert.equal(result.failedStep, "element_visible");
   assert.equal(result.confidence, "high");
   assert.equal(result.likelyKnownIssue, false);
   assert.ok(result.summary.includes("LLM-оркестратор"));

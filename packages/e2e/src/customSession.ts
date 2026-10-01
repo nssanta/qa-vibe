@@ -2,7 +2,7 @@ import type { BrowserContextOptions } from "@playwright/test";
 
 type EnvVars = Record<string, string | undefined>;
 
-/** Generic runs use only the snapshot selected for this run, never product auth. */
+/** Generic runs use only the snapshot selected for this run, never an ambient saved session. */
 export function customStorageState(
   env: EnvVars = process.env,
 ): NonNullable<BrowserContextOptions["storageState"]> {

@@ -264,14 +264,14 @@ test("POST /ai/draft: fake LLM → валидные шаги", async () => {
   const llm = fakeLlm([
     JSON.stringify([
       { type: "open_page", path: "/chat" },
-      { type: "chat_ask", message: "2+2?" },
-      { type: "chat_expect_reply", minLength: 1 },
+      { type: "fill", name: "Search", selector: "#search", value: "orders" },
+      { type: "element_visible", name: "Order result", text: "Order found" },
     ]),
   ]);
   const api = await startApi(store, llm);
   try {
     const { status, json } = await postJson(`${api.url}/api/v1/qa/ai/draft`, {
-      description: "открыть чат и спросить 2+2",
+      description: "открыть поиск заказов",
     });
     assert.equal(status, 200);
     const steps = json.steps as { type: string }[];
@@ -333,18 +333,23 @@ test("POST /ai/draft: без LLM → 503", async () => {
 test("editScenario: fake LLM → применяет правку, возвращает полный массив", async () => {
   const current = [
     { type: "open_page" as const, path: "/chat" },
-    { type: "chat_ask" as const, message: "2+2?" },
+    {
+      type: "fill" as const,
+      name: "Search",
+      selector: "#search",
+      value: "orders",
+    },
   ];
   const llm = fakeLlm([
     JSON.stringify([
       { type: "open_page", path: "/chat" },
-      { type: "chat_ask", message: "2+2?" },
-      { type: "chat_expect_reply", minLength: 1 },
+      { type: "fill", name: "Search", selector: "#search", value: "orders" },
+      { type: "element_visible", name: "Order result", text: "Order found" },
     ]),
   ]);
   const result = await editScenario(llm, current, "добавь проверку ответа");
   assert.equal(result.steps.length, 3);
-  assert.equal(result.steps[2]?.type, "chat_expect_reply");
+  assert.equal(result.steps[2]?.type, "element_visible");
   // Промпт должен содержать текущие шаги и инструкцию.
   const userMsg = llm.calls[0]?.messages.find((m) => m.role === "user");
   assert.ok(userMsg?.content.includes("open_page"));
@@ -366,19 +371,19 @@ test("POST /ai/draft: currentSteps+instruction → режим правки (edit
   const llm = fakeLlm([
     JSON.stringify([
       { type: "open_page", path: "/chat" },
-      { type: "select_model", model: "Pro" },
+      { type: "click", name: "Orders", text: "Orders" },
     ]),
   ]);
   const api = await startApi(store, llm);
   try {
     const { status, json } = await postJson(`${api.url}/api/v1/qa/ai/draft`, {
       currentSteps: [{ type: "open_page", path: "/chat" }],
-      instruction: "поменяй модель на Pro",
+      instruction: "открой список заказов",
     });
     assert.equal(status, 200);
     const steps = json.steps as { type: string }[];
     assert.equal(steps.length, 2);
-    assert.equal(steps[1]?.type, "select_model");
+    assert.equal(steps[1]?.type, "click");
   } finally {
     await api.close();
   }

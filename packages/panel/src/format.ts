@@ -145,71 +145,15 @@ export function pluralizeRu(
   return forms[2];
 }
 
-/**
- * Честный подсчёт числа сценариев, которые РЕАЛЬНО отработают под данным набором
- * (suite), — ровно так, как их резолвит раннер control-plane. Разные наборы
- * резолвятся по-разному, поэтому и считаем по-разному:
- *
- *  - `web-guest` / `web-auth` / `admin` / `telegram` — это Playwright-ПРОЕКТЫ
- *    (см. `packages/e2e/playwright.config.ts`), а не suites из каталога. Проект
- *    отбирает спеки по testDir, поэтому и мы считаем по префиксу `sourceFile`
- *    (а НЕ по `scenario.suites` — там этих наборов нет, отсюда прежние «—»):
- *      web-guest → tests/web/** кроме tests/web/auth/**
- *      web-auth  → tests/web/auth/**
- *      admin     → tests/admin/**
- *      telegram  → tests/telegram/**
- *  - `daily` / `smoke` / `regression` — именованные suites из каталога, раннер
- *    резолвит их через `scenario.suites` → считаем по членству в suite.
- *  - `all` — прогоняет все 4 базовых проекта (union) → считаем их объединение.
- *  - Любой другой (свой suite/grep) — честно посчитать нельзя → null (счётчик прячем).
- *
- * Ручные сценарии (`kind==="manual"`, без `sourceFile`) не исполняются раннером —
- * они исключены из всех подсчётов (как и в `suiteArgs`/`scenarioStages` раннера).
- *
- * @param suiteId Идентификатор набора (как на карточке пресета).
- * @param scenarios Сценарии каталога.
- * @returns Число сценариев набора или null, если честный подсчёт невозможен.
- */
+/** Count generic executable catalogue members; custom scenarios do not need source files. */
 export function suiteScenarioCount(
   suiteId: string,
   scenarios: { kind: string; suites?: string[]; sourceFile?: string }[],
 ): number | null {
-  const inProject = (sf: string, project: string): boolean => {
-    switch (project) {
-      case "web-guest":
-        return sf.startsWith("tests/web/") && !sf.startsWith("tests/web/auth/");
-      case "web-auth":
-        return sf.startsWith("tests/web/auth/");
-      case "admin":
-        return sf.startsWith("tests/admin/");
-      case "telegram":
-        return sf.startsWith("tests/telegram/");
-      default:
-        return false;
-    }
-  };
-  const auto = scenarios.filter((s) => s.kind !== "manual" && s.sourceFile);
-  switch (suiteId) {
-    case "all":
-      return auto.filter((s) =>
-        ["web-guest", "web-auth", "admin", "telegram"].some((p) =>
-          inProject(s.sourceFile!, p),
-        ),
-      ).length;
-    case "web-guest":
-    case "web-auth":
-    case "admin":
-    case "telegram":
-      return auto.filter((s) => inProject(s.sourceFile!, suiteId)).length;
-    case "daily":
-    case "smoke":
-    case "regression":
-      return scenarios.filter(
-        (s) => s.kind !== "manual" && (s.suites ?? []).includes(suiteId),
-      ).length;
-    default:
-      return null;
-  }
+  return scenarios.filter(
+    (scenario) =>
+      scenario.kind !== "manual" && (scenario.suites ?? []).includes(suiteId),
+  ).length;
 }
 
 /**

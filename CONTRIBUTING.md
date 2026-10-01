@@ -12,19 +12,19 @@ npm run install:browsers --workspace @qa/e2e
 npm run demo
 ```
 
-The demo gives you a real local panel and fixture target without product credentials. For a persistent MongoDB-backed workspace, follow [the local development setup](README.md#persistent-local-development).
+The demo gives you a real local panel and fixture target without application credentials. For a persistent MongoDB-backed workspace, follow [the local development setup](README.md#persistent-local-development).
 
 ## Keep changes focused
 
 - Put shared schemas and step contracts in `packages/catalog`; keep executors in `packages/e2e`
 - Keep the panel a client of the control-plane API; do not put service tokens or provider keys in frontend code
-- Put product-specific behavior in the relevant domain or test pack, rather than expanding generic assumptions
+- Keep the shared step vocabulary application-independent; add reviewed application checks as scenarios or explicit source packs
 - Preserve a run's captured project, target, scenario, and account context; do not resolve an old run against the current active project
 - Validate request input at the boundary and cover both allowed and rejected cases
 - Handle loading, empty, error, and keyboard-focus states for new UI
 - Update both `README.md` and `README_RU.md` when public setup or feature descriptions change
 
-Avoid broad reformatting in a focused change. The formatter scripts cover existing workspace globs and may expose unrelated legacy formatting; inspect the diff before applying repository-wide formatting.
+Avoid broad reformatting in a focused change. The formatter scripts cover existing workspace globs and may expose unrelated existing formatting; inspect the diff before applying repository-wide formatting.
 
 ## Verify
 
@@ -33,9 +33,9 @@ npm run check
 npm run test:platform
 ```
 
-Run focused tests while iterating, then the relevant aggregate checks against your final code. Explain any failed or unrun checks. Changes to remote providers or product-specific tests may need separate validation; local tests are not a substitute for those results.
+Run focused tests while iterating, then the relevant aggregate checks against your final code. Explain any failed or unrun checks. Changes to remote providers or application-specific checks may need separate validation; local tests are not a substitute for those results.
 
-Do not run an external product suite simply to validate a panel or helper change. Product tests require explicit target configuration and authorization and may incur costs or modify data.
+Use the Atlas fixture to validate panel or runner changes. Tests of another application require explicit target configuration and authorization and may incur costs or modify data.
 
 ## Pull-request checklist
 
@@ -47,7 +47,7 @@ Do not run an external product suite simply to validate a panel or helper change
 - Keep credentials, `.env`, `.auth`, databases, logs, reports, and private artifacts out of the diff
 - Review dependency and lockfile changes together
 
-Do not add a license or change licensing terms without the repository owner's decision. Before publishing, follow the [public-release checklist](docs/PUBLISHING.md). Coding agents should also read [AGENTS.md](AGENTS.md).
+QA Vibe uses the [MIT License](LICENSE). Preserve the project copyright and all required third-party notices. Before publishing, follow the [public-release checklist](docs/PUBLISHING.md). Coding agents should also read [AGENTS.md](AGENTS.md).
 
 When changing panel runtime dependencies, run `npm run licenses:panel` and include the updated notices; `npm run check:licenses` verifies that they match the installed lockfile.
 

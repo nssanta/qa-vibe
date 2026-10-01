@@ -1,4 +1,19 @@
 import { apiFetch, type RunBrowserStateInput } from "../api";
+import type { ProjectPackRef } from "./projects";
+
+/** Exact versions advertised by the server's installed registry. */
+export interface RegisteredTestPack extends ProjectPackRef {
+  title: string;
+  runtime?: { sourceDir: string; inventoryPath?: string };
+}
+
+export function listTestPacks(signal?: AbortSignal): Promise<{
+  packs: RegisteredTestPack[];
+  activeRefs: ProjectPackRef[];
+  activeProjectId: string | null;
+}> {
+  return apiFetch("/test-packs", { signal });
+}
 
 /** Immutable inventory acceptance-тестов одного подключённого test pack. */
 export interface TestPackInventory {
@@ -142,7 +157,6 @@ export function runActiveProjectTestPack(
     env: string;
     targetId?: string;
     safetyMode?: "safe" | "confirmed";
-    platforms?: string;
     actor?: string;
     live?: boolean;
     accountId?: string;

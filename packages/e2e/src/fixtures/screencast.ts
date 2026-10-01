@@ -21,7 +21,7 @@ import type { CDPSession, Page } from "@playwright/test";
  * заставляло Playwright резолвить `page` для КАЖДОГО теста проекта, даже без
  * `QA_LIVE` и даже для спеков, которые вообще не берут `page` из фикстуры) —
  * а хелпером `withScreencast`, встроенным ВНУТРЬ уже существующего оверрайда
- * `page` в `web.ts`/`admin.ts`/`telegram.ts`, сразу после подготовки страницы
+ * `page` в `web.ts`, сразу после подготовки страницы
  * (cookie-consent/blockAnalytics и т.п.) и перед `use(page)`. Так фикстура
  * `page` по-прежнему резолвится только когда тест её реально запрашивает —
  * честный ноль оверхеда на обычных прогонах и на спеках, которые обходятся
@@ -505,7 +505,7 @@ export async function attachScreencast(
 }
 
 /**
- * Обвязка для оверрайда `page` в web.ts/admin.ts/telegram.ts: цепляет live
+ * Обвязка для оверрайда `page` в web.ts: цепляет live
  * screencast к уже подготовленной странице ПЕРЕД тем, как отдать её тесту
  * через `use`, и отцепляет ПОСЛЕ. No-op вне `QA_LIVE=1`/Chromium — обычный
  * прогон не платит за CDP-сессию ничего сверх самого вызова `attachScreencast`

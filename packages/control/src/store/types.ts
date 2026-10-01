@@ -209,7 +209,7 @@ export interface RunDoc {
    * Если задан и непуст — раннер игнорирует suite и резолвит стадии по нему.
    */
   scenarios?: string[];
-  /** Доп. платформы (QA_PLATFORMS) или пусто. */
+  /** Historical CLI matrix metadata. Managed execution requires an empty value. */
   platforms: string;
   /**
    * Живой прогон (CDP screencast, вариант A: наблюдение вместо видео
@@ -462,20 +462,13 @@ export type VaultRole = "user" | "admin";
  * все методы дают один артефакт storageState). См. дизайн менеджера сессий.
  */
 export type VaultAuthMethod =
-  | "password"
-  | "otp"
-  | "paste-token"
-  | "oauth"
-  | "tier-seed"
-  | "admin-token"
-  | "guest";
+  "password" | "otp" | "paste-token" | "oauth" | "guest";
 
 /** OAuth-провайдер (только при authMethod="oauth"). */
-export type VaultOAuthProvider =
-  "yandex" | "google" | "vk" | "ok" | "mail" | "telegram";
+export type VaultOAuthProvider = string;
 
 /** Тариф/подписка аккаунта. */
-export type VaultPlan = "free" | "air" | "plus" | "pro";
+export type VaultPlan = string;
 
 /**
  * Тестовый аккаунт (qa_db.vault_accounts). Пароль хранится зашифрованным.
@@ -492,7 +485,7 @@ export interface VaultAccountDoc {
   note?: string;
   updatedAt: Date;
   // ── Расширение (менеджер сессий; всё опционально, обратносовместимо) ──
-  /** Сервис/поверхность аккаунта (напр. "maracuya-web"). Пусто ⇒ "maracuya-web". */
+  /** Optional application/service label, without an implicit default. */
   service?: string;
   /** Тариф/подписка. */
   plan?: VaultPlan;
@@ -543,10 +536,8 @@ export interface VaultSessionDoc {
   service?: string;
   /** Момент захвата (= createdAt по смыслу; явное имя из ТЗ). */
   capturedAt?: Date;
-  /** Предполагаемое протухание (если известно; иначе — пробинг). */
+  /** Предполагаемое протухание (если известно). */
   expiresAt?: Date;
-  /** Последняя проверка живости (пробинг). */
-  lastProbeAt?: Date;
   /** Домены, присутствующие в storageState (для UI «кросс-сервис»). */
   domains?: string[];
   /**
@@ -760,6 +751,8 @@ export interface ScheduleDoc {
   cron: string;
   suite?: string;
   env: string;
+  /** Legacy matrix requests are rejected; new schedules omit this or use empty. */
+  platforms?: string;
   scenarios?: string[];
   accountId?: string;
   accountRole?: VaultRole;
@@ -871,8 +864,8 @@ export interface ScenarioGroupDoc {
  * смешать в ОДНОМ Playwright-прогоне (один storageState/одна эмуляция сети на
  * процесс), поэтому сценарии с различающимся ЭФФЕКТИВНЫМ конфигом по этим
  * полям разносятся fan-out'ом по разным прогонам (см. `runFanOut` в
- * http/routes/scenarioGroups.ts). `platforms` — туда же (тоже per-run env,
- * см. `RunDoc.platforms`/QA_PLATFORMS).
+ * http/routes/scenarioGroups.ts). Legacy `platforms` values are retained for
+ * readback but non-empty matrices cannot be saved or executed.
  *
  * `timeouts` переопределяет process-level `QA_TIMEOUT_*` e2e (см.
  * packages/e2e/src/config.ts) для дочернего процесса, в который попал этот
@@ -897,7 +890,6 @@ export interface OverrideConfig {
     navigation?: number;
     expect?: number;
     element?: number;
-    chatReply?: number;
     download?: number;
   };
 }
@@ -1085,12 +1077,6 @@ export interface LogSourceConfig {
   datasourceUid?: string;
   /** Имя лейбла сервиса в LogQL-селекторе; пусто ⇒ дефолт `"service_name"`. */
   serviceLabel?: string;
-  /**
-   * Имя контейнера api-gateway стенда (справочно/для будущих провайдеров —
-   * напр. чтения логов напрямую из docker без Loki вовсе); текущими
-   * провайдерами (`grafana-loki`/`loki`) не используется.
-   */
-  gatewayContainer?: string;
   /** Доп. статические лейблы LogQL-селектора (`{k="v", ...}`), помимо сервиса. */
   extraLabels?: Record<string, string>;
   /**
@@ -1104,9 +1090,8 @@ export interface LogSourceConfig {
 }
 
 /**
- * Профиль цели (стенда) проекта: адреса шлюза/фронтенда/админки + метаданные
- * куки сессии. Раньше это был хардкод BUILTIN в vault/gatewayTarget.ts —
- * теперь данные, привязанные к проекту (см. {@link ProjectDoc.targets}).
+ * Generic project target: explicit application URLs, optional endpoints and
+ * operator-supplied metadata. No application targets are inferred or seeded.
  */
 export interface TargetProfile {
   /** Стабильный id цели в рамках проекта (не Mongo _id — плоская строка). */
@@ -1128,7 +1113,7 @@ export interface TargetProfile {
   apiUrl?: string;
   /** URL админки стенда (опционально). */
   adminUrl?: string;
-  /** Имя сессионной куки (опционально; см. vault/gatewayProbe.ts). */
+  /** Optional operator-supplied session-cookie metadata. */
   sessionCookieName?: string;
   /** Домен сессионной куки (опционально). */
   sessionCookieDomain?: string;

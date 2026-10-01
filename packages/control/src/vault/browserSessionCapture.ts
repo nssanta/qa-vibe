@@ -29,6 +29,8 @@ export interface BrowserSessionCaptureSnapshot {
 }
 
 export interface BrowserSessionCaptureStartInput {
+  /** Immutable server-selected owner; never inferred again at save time. */
+  projectId: string;
   target: { id: string; name: string; env: string; webUrl: string };
   /** Server-only identity captured at start; never appears in the public snapshot. */
   account: { env: string; role: "user" | "admin"; email: string };
@@ -57,7 +59,12 @@ export interface BrowserSessionCaptureRegistryLike {
   /** Server-only capture identity; never send this result to the browser. */
   identity(
     id: string,
-  ): { env: string; role: "user" | "admin"; email: string } | undefined;
+  ):
+    | { projectId: string; env: string; role: "user" | "admin"; email: string }
+    | undefined;
+  /** Synchronous claim before any asynchronous read/write. */
+  beginSave(id: string): boolean;
+  releaseSave(id: string): void;
   /** Returns the opaque storage state only to the route that immediately seals it in Vault. */
   takeStorageState(id: string): Promise<unknown>;
   markSaved(
@@ -80,7 +87,7 @@ function safeLocation(
   }
 }
 
-class PlaywrightCaptureRuntime implements BrowserSessionCaptureRuntime {
+export class PlaywrightCaptureRuntime implements BrowserSessionCaptureRuntime {
   private page: Page;
 
   constructor(
@@ -129,7 +136,7 @@ class PlaywrightCaptureRuntime implements BrowserSessionCaptureRuntime {
   }
 
   async storageState(): Promise<unknown> {
-    return this.context.storageState();
+    return this.context.storageState({ indexedDB: true });
   }
 
   location(): { origin: string; path: string } | undefined {
@@ -165,6 +172,8 @@ export class PlaywrightBrowserSessionCaptureAdapter implements BrowserSessionCap
 }
 
 interface CaptureRecord {
+  projectId: string;
+  inputBusy?: boolean;
   snapshot: BrowserSessionCaptureSnapshot;
   account: BrowserSessionCaptureStartInput["account"];
   runtime: BrowserSessionCaptureRuntime;
@@ -204,6 +213,7 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
     }, this.ttlMs);
     timer.unref?.();
     this.captures.set(id, {
+      projectId: input.projectId,
       snapshot,
       account: { ...input.account },
       runtime,
@@ -223,10 +233,18 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
     cmd: LiveInputCmd,
   ): Promise<BrowserSessionCaptureSnapshot> {
     const record = this.requireActive(id);
-    await record.runtime.input(cmd);
-    this.updateLocation(record);
-    await this.refreshFrame(id);
-    return this.copy(record.snapshot);
+    if (record.inputBusy) throw new Error("capture input already in progress");
+    record.inputBusy = true;
+    try {
+      await record.runtime.input(cmd);
+      if (record.snapshot.status === "waiting_for_login") {
+        this.updateLocation(record);
+        await this.refreshFrame(id);
+      }
+      return this.copy(record.snapshot);
+    } finally {
+      record.inputBusy = false;
+    }
   }
 
   async frame(
@@ -239,18 +257,47 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
 
   identity(
     id: string,
-  ): { env: string; role: "user" | "admin"; email: string } | undefined {
-    const account = this.captures.get(id)?.account;
-    return account ? { ...account } : undefined;
+  ):
+    | { projectId: string; env: string; role: "user" | "admin"; email: string }
+    | undefined {
+    const record = this.captures.get(id);
+    return record
+      ? { projectId: record.projectId, ...record.account }
+      : undefined;
+  }
+
+  beginSave(id: string): boolean {
+    const record = this.captures.get(id);
+    if (
+      !record ||
+      record.snapshot.status !== "waiting_for_login" ||
+      record.inputBusy
+    )
+      return false;
+    record.snapshot.status = "saving";
+    clearTimeout(record.timer);
+    return true;
+  }
+
+  releaseSave(id: string): void {
+    const record = this.captures.get(id);
+    if (!record || record.snapshot.status !== "saving") return;
+    record.snapshot.status = "waiting_for_login";
+    const remaining = Math.max(
+      0,
+      Date.parse(record.snapshot.expiresAt) - Date.now(),
+    );
+    record.timer = setTimeout(() => {
+      void this.expire(id);
+    }, remaining);
+    record.timer.unref?.();
   }
 
   async takeStorageState(id: string): Promise<unknown> {
-    const record = this.requireActive(id);
-    try {
-      return await record.runtime.storageState();
-    } catch (error) {
-      throw error;
-    }
+    const record = this.captures.get(id);
+    if (!record || record.snapshot.status !== "saving")
+      throw new Error("capture is not claimed for saving");
+    return record.runtime.storageState();
   }
 
   async markSaved(
@@ -258,8 +305,7 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
     sessionId: string,
   ): Promise<BrowserSessionCaptureSnapshot | undefined> {
     const record = this.captures.get(id);
-    if (!record || record.snapshot.status !== "waiting_for_login")
-      return undefined;
+    if (!record || record.snapshot.status !== "saving") return undefined;
     record.snapshot.status = "saved";
     record.snapshot.sessionId = sessionId;
     await this.closeRuntime(record);
@@ -275,6 +321,7 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
     const record = this.captures.get(id);
     if (!record) return false;
     if (
+      record.snapshot.status === "saving" ||
       record.snapshot.status === "saved" ||
       record.snapshot.status === "cancelled" ||
       record.snapshot.status === "expired"

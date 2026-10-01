@@ -32,7 +32,6 @@ import { InfoTip } from "../components/InfoTip";
 import { LiveDot } from "../components/LiveDot";
 import { PassRateDonut } from "../components/PassRateDonut";
 import { PassRateTrend } from "../components/PassRateTrend";
-import { PlatformChips } from "../components/PlatformChips";
 import { Select, type SelectOption } from "../components/Select";
 import { SkeletonRows, SkeletonStatCards } from "../components/Skeleton";
 import { StatCard } from "../components/StatCard";
@@ -43,8 +42,8 @@ import { pushErrorToast, pushSuccessToast } from "../components/Toast";
 import { confirmDialog } from "../components/ConfirmModal";
 import {
   KNOWN_ENVS,
-  KNOWN_SUITES,
-  SUITE_PRESETS,
+  catalogSuitePresets,
+  catalogSuiteScenarioIds,
   type SuitePreset,
 } from "../constants";
 import {
@@ -224,12 +223,11 @@ export function DashboardSection({
   const activePackMetadata =
     activePackResponse?.kind === "runnable" ? activePackResponse.pack : null;
 
-  const [suiteSelect, setSuiteSelect] = useState(KNOWN_SUITES[0] ?? "daily");
+  const [suiteSelect, setSuiteSelect] = useState("");
   const [suiteCustom, setSuiteCustom] = useState("");
   const suiteManuallySelected = useRef(false);
   const [env, setEnv] = useSelectedEnv();
   const [selectedTargetId, setSelectedTargetId] = useState("");
-  const [platforms, setPlatforms] = useState<Set<string>>(new Set());
   const [live, setLive] = useState(false);
   const [account] = useSelectedAccount();
   const [sessionName] = useSelectedSession();
@@ -295,22 +293,10 @@ export function DashboardSection({
     ? "⚠️ Live-цель: перед запуском будет показан точный адрес и запрошено подтверждение."
     : undefined;
   const parsedAccount = parseAccountKeyForRun(account);
-  // Аккаунт сохранён в vault для другого env, чем выбран для прогона — сессия
-  // резолвится раннером по env+role самого прогона (см. api.ts,
-  // parseAccountKeyForRun), поэтому в этом случае реально применится сессия
-  // другого аккаунта той же роли на env прогона (если она вообще есть), а не
-  // выбранная здесь. Предупреждаем, чтобы не удивлялись молча.
+  // Warn when the selected account belongs to a different target environment;
+  // the backend must reject the mismatch rather than pick another session.
   const accountEnvMismatch =
     parsedAccount !== null && parsedAccount.env !== env;
-
-  const togglePlatform = (p: string): void => {
-    setPlatforms((prev) => {
-      const next = new Set(prev);
-      if (next.has(p)) next.delete(p);
-      else next.add(p);
-      return next;
-    });
-  };
 
   /** Запустить набор сценариев («Мои наборы») одним кликом — env берётся из формы выше. */
   const runGroup = async (group: {
@@ -318,6 +304,12 @@ export function DashboardSection({
     title: string;
     scenarioIds: string[];
   }): Promise<void> => {
+    if (accountEnvMismatch) {
+      pushErrorToast(
+        "Выберите аккаунт с сохранённой сессией для текущего окружения перед запуском.",
+      );
+      return;
+    }
     if (needsTarget) {
       pushErrorToast("Сначала добавь цель сайта в разделе «Проекты».");
       navigate({ name: "projects" });
@@ -369,7 +361,17 @@ export function DashboardSection({
 
   const onSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
-    if (selectedPresetEmpty) {
+    if (accountEnvMismatch) {
+      setSubmitError(
+        "Выберите аккаунт с сохранённой сессией для текущего окружения перед запуском.",
+      );
+      return;
+    }
+    const scenarioIds = catalogSuiteScenarioIds(
+      effectiveSuite,
+      catalogQuery.data?.scenarios ?? [],
+    );
+    if (selectedPresetEmpty || (!activePackRef && scenarioIds.length === 0)) {
       setSubmitError(
         "В выбранном наборе нет сценариев. Выберите другой набор или создайте тест.",
       );
@@ -440,8 +442,6 @@ export function DashboardSection({
         env,
         ...(selectedTarget ? { targetId: selectedTarget.id } : {}),
         ...(isLiveTarget ? { safetyMode: "confirmed" as const } : {}),
-        platforms:
-          platforms.size > 0 ? Array.from(platforms).join(",") : undefined,
         actor: "panel",
         live: live ? true : undefined,
         ...(parsedAccount !== null
@@ -467,7 +467,10 @@ export function DashboardSection({
                   ? { kind: "all" as const }
                   : { kind: "project" as const, project: suiteSelect },
           })
-        : await createRun({ ...commonRunInput, suite: effectiveSuite });
+        : await createRun({
+            ...commonRunInput,
+            scenarios: scenarioIds,
+          });
       pushSuccessToast(
         `Прогон #${res.seq} поставлен в очередь — открыть →`,
         () => navigate({ name: "run-detail", seq: res.seq }),
@@ -539,7 +542,7 @@ export function DashboardSection({
           desc: `точный Playwright-проект из источника ${activePackRef.id}`,
         })),
       ]
-    : SUITE_PRESETS;
+    : catalogSuitePresets(scenarios);
   const inventorySuiteCount = (suiteId: string): number | null => {
     if (!activePackInventory) return null;
     if (suiteId === "recommended") {
@@ -558,14 +561,16 @@ export function DashboardSection({
   };
 
   // Переключение проекта может убрать источник автотестов вместе с его projects. Не
-  // оставляем в состоянии скрытый `web-pro`, который generic runner прочёл бы
+  // оставляем в состоянии скрытый проект прежнего источника, который раннер прочёл бы
   // как бессмысленный grep: возвращаемся к безопасному обычному запуску.
   useEffect(() => {
     if (
       suiteCustom.trim() === "" &&
       !suitePresets.some((preset) => preset.id === suiteSelect)
     ) {
-      setSuiteSelect(activePackRef ? "recommended" : "daily");
+      setSuiteSelect(
+        activePackRef ? "recommended" : (suitePresets[0]?.id ?? ""),
+      );
     }
   }, [activePackRef, suiteCustom, suiteSelect, suitePresets]);
 
@@ -583,7 +588,7 @@ export function DashboardSection({
     // falls back to the generic catalog. Wait for a known preset first.
     if (currentCount === null) return;
     if (currentCount > 0) return;
-    const available = SUITE_PRESETS.find(
+    const available = suitePresets.find(
       (preset) => (suiteScenarioCount(preset.id, scenarios) ?? 0) > 0,
     );
     if (available) setSuiteSelect(available.id);
@@ -931,7 +936,7 @@ export function DashboardSection({
                     key={g.name}
                     className="mission-card mission-card--group"
                     title={`Запустить набор «${g.title}» (${g.scenarioIds.length} сцен.)`}
-                    disabled={runningGroupName !== null}
+                    disabled={runningGroupName !== null || accountEnvMismatch}
                     onClick={() => void runGroup(g)}
                   >
                     <span className="mission-card__group-tag">🧩 набор</span>
@@ -965,12 +970,12 @@ export function DashboardSection({
             ) : (
               <label>
                 <span className="field-label-row">
-                  Точный набор или путь
-                  <InfoTip text="Переопределяет выбор выше. Используй, если точно знаешь suite или путь к spec-файлу; обычно достаточно карточек выше." />
+                  Имя набора из каталога
+                  <InfoTip text="Переопределяет выбор выше. Запускаются только сценарии этого набора в каталоге активного проекта." />
                 </span>
                 <input
                   type="text"
-                  placeholder="например, web.chat-guest.smoke"
+                  placeholder="например, smoke"
                   value={suiteCustom}
                   onChange={(e) => {
                     suiteManuallySelected.current = true;
@@ -1021,25 +1026,23 @@ export function DashboardSection({
                 )}
               </label>
             )}
-            <label>
-              <span className="field-label-row">
-                Платформы
-                <InfoTip text="Доп. браузеры/устройства в дополнение к базовому chromium. Пусто — только chromium. Каждая добавленная платформа кратно увеличивает время прогона (и расход, если сценарии платные — LLM-проверки и т.п.)." />
-              </span>
-              <PlatformChips selected={platforms} onToggle={togglePlatform} />
-            </label>
+            <p className="hint">
+              Для сравнения браузеров создайте отдельные прогоны с разными
+              профилями.
+              {activePackRef &&
+                " Состав исходных тестов задан inventory пакета."}
+            </p>
             <label>
               <span className="field-label-row">
                 Под каким аккаунтом
-                <InfoTip text="Запустить тест от имени сохранённого в разделе «Аккаунты» пользователя — иначе бот увидит гостя и может упереться в гостевой лимит сообщений. Общий выбор для всей панели." />
+                <InfoTip text="Выберите сохранённую сессию аккаунта для текущего проекта и окружения. Без аккаунта тест запускается в гостевом контексте. Общий выбор для всей панели." />
               </span>
               <AccountPicker ariaLabel="Аккаунт запуска" />
               {accountEnvMismatch && (
                 <span className="env-selector__warning">
                   аккаунт сохранён для env «{parsedAccount!.env}», а прогон — на
-                  «{env}»: применится сессия для роли {parsedAccount!.role} на
-                  env «{env}» (если она есть в vault), не обязательно этого
-                  аккаунта
+                  «{env}». Выберите аккаунт с сохранённой сессией для этого
+                  окружения или переключите окружение перед запуском.
                 </span>
               )}
               {activePackRef &&
@@ -1089,7 +1092,12 @@ export function DashboardSection({
               type="submit"
               className="launch-btn"
               data-augmented-ui="br-clip border"
-              disabled={submitting || needsTarget || selectedPresetEmpty}
+              disabled={
+                submitting ||
+                needsTarget ||
+                selectedPresetEmpty ||
+                accountEnvMismatch
+              }
             >
               <span className="launch-btn__text">
                 {submitting

@@ -106,7 +106,7 @@ test("PUT /vault/accounts: пробрасывает расширенные по�
       role: "user",
       email: "u@x.io",
       secret: "p@ss",
-      service: "maracuya-web",
+      service: "example-web",
       plan: "pro",
       groupId: "507f1f77bcf86cd799439011",
       label: "Основной QA",
@@ -116,7 +116,7 @@ test("PUT /vault/accounts: пробрасывает расширенные по�
     });
     assert.equal(res.status, 200);
     const doc = accounts.docs[0];
-    assert.equal(doc?.service, "maracuya-web");
+    assert.equal(doc?.service, "example-web");
     assert.equal(doc?.plan, "pro");
     assert.equal(doc?.groupId, "507f1f77bcf86cd799439011");
     assert.equal(doc?.label, "Основной QA");
@@ -140,20 +140,20 @@ test("POST /vault/sessions: пробрасывает name/label/authMethod/servi
       name: "second",
       label: "Второй аккаунт",
       authMethod: "otp",
-      service: "maracuya-web",
+      service: "example-web",
       expiresAt: "2030-01-01T00:00:00.000Z",
-      domains: ["chat.maracuya.dev", "admin-panel.maracuya.dev"],
+      domains: ["chat.atlas.example.test", "admin-panel.atlas.example.test"],
     });
     assert.equal(res.status, 201);
     const doc = sessions.docs[0];
     assert.equal(doc?.name, "second");
     assert.equal(doc?.label, "Второй аккаунт");
     assert.equal(doc?.authMethod, "otp");
-    assert.equal(doc?.service, "maracuya-web");
+    assert.equal(doc?.service, "example-web");
     assert.ok(doc?.expiresAt instanceof Date);
     assert.deepEqual(doc?.domains, [
-      "chat.maracuya.dev",
-      "admin-panel.maracuya.dev",
+      "chat.atlas.example.test",
+      "admin-panel.atlas.example.test",
     ]);
   } finally {
     await api.close();
@@ -362,6 +362,70 @@ test("POST /vault/accounts/:id/copy: несуществующий аккаунт
       { toProjectId: String(targetProjectId) },
     );
     assert.equal(res.status, 404);
+  } finally {
+    await api.close();
+  }
+});
+
+test("account metadata supports arbitrary bounded plan/provider labels and rejects unsupported methods", async () => {
+  const { store, vault, accounts } = makeStoreWithVault();
+  const api = await startApi(store, vault);
+  const base = { env: "staging", role: "user", email: "fixture@example.test" };
+  try {
+    const valid = await req(`${api.url}/api/v1/qa/vault/accounts`, "PUT", {
+      ...base,
+      plan: "Enterprise sandbox",
+      oauthProvider: "Example SSO",
+      authMethod: "oauth",
+    });
+    assert.equal(valid.status, 200);
+    assert.equal(accounts.docs[0]?.plan, "Enterprise sandbox");
+    assert.equal(accounts.docs[0]?.oauthProvider, "Example SSO");
+    for (const bad of [
+      { plan: "x".repeat(81) },
+      { oauthProvider: 42 },
+      { authMethod: "unsupported-method" },
+    ]) {
+      const result = await req(`${api.url}/api/v1/qa/vault/accounts`, "PUT", {
+        ...base,
+        ...bad,
+      });
+      assert.equal(result.status, 400);
+    }
+    const result = await req(`${api.url}/api/v1/qa/vault/sessions`, "POST", {
+      ...base,
+      authMethod: "unsupported-method",
+      storageState: { cookies: [], origins: [] },
+    });
+    assert.equal(result.status, 400);
+  } finally {
+    await api.close();
+  }
+});
+
+test("removed session probe endpoint cannot transmit cookies or mutate a saved session", async () => {
+  const { store, vault, sessions } = makeStoreWithVault();
+  const id = await vault.saveSession(
+    "local",
+    "user",
+    "fixture@example.test",
+    JSON.stringify({
+      cookies: [
+        { name: "fixture", value: "synthetic", domain: "example.test" },
+      ],
+      origins: [],
+    }),
+  );
+  const before = JSON.stringify(sessions.docs);
+  const api = await startApi(store, vault);
+  try {
+    const result = await req(
+      `${api.url}/api/v1/qa/vault/sessions/${id}/probe`,
+      "POST",
+      {},
+    );
+    assert.equal(result.status, 404);
+    assert.equal(JSON.stringify(sessions.docs), before);
   } finally {
     await api.close();
   }

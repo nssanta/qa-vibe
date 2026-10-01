@@ -147,18 +147,18 @@ test("vault: сессии — save/get/list/invalidate/delete", async () => {
   assert.equal(sessions.docs.length, 0);
 });
 
-test("vault: getSessionStorageById/markSessionProbeOk — пробинг живости сессии", async () => {
+test("vault: getSessionStorageById — scoped decryption and metadata", async () => {
   const { vault, sessions } = makeVault(KEY);
   const state = JSON.stringify({
-    cookies: [{ name: "maracuya_session", value: "t" }],
+    cookies: [{ name: "example_session", value: "t" }],
   });
   const id = await vault.saveSession("dev", "user", "u@x.io", state, {
     name: "second",
     label: "Второй",
     authMethod: "password",
-    service: "maracuya-web",
+    service: "example-web",
     expiresAt: new Date("2030-01-01"),
-    domains: ["chat.maracuya.dev"],
+    domains: ["chat.atlas.example.test"],
   });
 
   // Расшифрованный storageState + метаданные по id.
@@ -176,19 +176,8 @@ test("vault: getSessionStorageById/markSessionProbeOk — пробинг жив�
   assert.equal(listed[0]?.name, "second");
   assert.equal(listed[0]?.label, "Второй");
   assert.equal(listed[0]?.authMethod, "password");
-  assert.equal(listed[0]?.service, "maracuya-web");
-  assert.deepEqual(listed[0]?.domains, ["chat.maracuya.dev"]);
-
-  // Успешный пробинг — обновляет lastProbeAt/lastOkAt, снимает invalid.
-  await vault.markSessionInvalid(id);
-  assert.equal(sessions.docs[0]?.invalid, true);
-  assert.equal(await vault.markSessionProbeOk(id), true);
-  assert.equal(sessions.docs[0]?.invalid, false);
-  assert.ok(sessions.docs[0]?.lastProbeAt instanceof Date);
-  assert.ok(sessions.docs[0]?.lastOkAt instanceof Date);
-
-  // Невалидный id → false, ничего не трогает.
-  assert.equal(await vault.markSessionProbeOk("not-an-id"), false);
+  assert.equal(listed[0]?.service, "example-web");
+  assert.deepEqual(listed[0]?.domains, ["chat.atlas.example.test"]);
 });
 
 test("vault: upsertAccount пробрасывает расширенные поля менеджера сессий", async () => {
@@ -198,7 +187,7 @@ test("vault: upsertAccount пробрасывает расширенные по�
     role: "user",
     email: "u@x.io",
     secret: "p@ss",
-    service: "maracuya-web",
+    service: "example-web",
     plan: "pro",
     groupId: "507f1f77bcf86cd799439011",
     label: "Основной QA",
@@ -206,7 +195,7 @@ test("vault: upsertAccount пробрасывает расширенные по�
     status: "active",
   });
   const doc = accounts.docs[0];
-  assert.equal(doc?.service, "maracuya-web");
+  assert.equal(doc?.service, "example-web");
   assert.equal(doc?.plan, "pro");
   assert.equal(doc?.groupId, "507f1f77bcf86cd799439011");
   assert.equal(doc?.label, "Основной QA");
@@ -578,7 +567,7 @@ test("copyAccountToProject: дублирует аккаунт + все его с
   if (!notFound.ok) assert.equal(notFound.error, "not-found");
 });
 
-test("vault session ID reads, probe mutations, and deletions are project-scoped", async () => {
+test("vault session ID reads, invalidation, and deletions are project-scoped", async () => {
   const { store, sessions, projects } = makeProjectStore();
   const def = await ensureDefaultProject(store);
   const vault = new Vault(store, KEY);
@@ -596,15 +585,12 @@ test("vault session ID reads, probe mutations, and deletions are project-scoped"
   await activateProject(store, String(otherId));
   assert.equal(await vault.getSessionStorageById(id), null);
   assert.equal(await vault.markSessionInvalid(id), false);
-  assert.equal(await vault.markSessionProbeOk(id), false);
   assert.equal(await vault.deleteSession(id), false);
   assert.equal(sessions.docs.length, 1);
   assert.equal(sessions.docs[0]?.invalid, false);
-  assert.equal(sessions.docs[0]?.lastProbeAt, undefined);
   await activateProject(store, String(def._id));
   assert.ok(await vault.getSessionStorageById(id));
   assert.equal(await vault.markSessionInvalid(id), true);
-  assert.equal(await vault.markSessionProbeOk(id), true);
   assert.equal(await vault.deleteSession(id), true);
 });
 

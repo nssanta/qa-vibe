@@ -13,11 +13,9 @@
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test:unit",
-    "fmt": "prettier --write \"packages/*/src/**/*.ts\" \"packages/*/tests/**/*.ts\" \"packages/*/tests-local/**/*.ts\"",
-    "fmt:check": "prettier --check \"packages/*/src/**/*.ts\" \"packages/*/tests/**/*.ts\" \"packages/*/tests-local/**/*.ts\"",
+    "fmt": "prettier --write \"packages/*/src/**/*.ts\" \"packages/*/tests/**/*.ts\"",
+    "fmt:check": "prettier --check \"packages/*/src/**/*.ts\" \"packages/*/tests/**/*.ts\"",
     "catalog": "npm run build --workspace @qa/catalog --if-present",
-    "sync:maracuya-pack": "node scripts/sync-maracuya-pack.mjs",
-    "audit:maracuya-pack": "node scripts/audit-maracuya-pack.mjs",
     "check:secrets": "bash scripts/check-secrets.sh",
     "test:unit": "npm run test --workspace @qa/catalog && npm run test --workspace @qa/control && npm run test:unit --workspace @qa/e2e && npm run test --workspace @qa/panel && npm run test:tooling",
     "test:e2e": "npm run test --workspace @qa/e2e --",
@@ -29,10 +27,13 @@
     "example:external": "npm run catalog && npm run build --workspace @qa/panel && node scripts/example-external.mjs",
     "test:tooling": "node --test scripts/lib/*.test.mjs",
     "licenses:panel": "node scripts/panel-notices.mjs",
-    "check:licenses": "node scripts/panel-notices.mjs --check"
+    "check:licenses": "node scripts/panel-notices.mjs --check",
+    "sync:pack": "node scripts/sync-pack.mjs",
+    "audit:pack": "node scripts/audit-pack.mjs --manifest packs/atlas-demo/manifest.json"
   },
   "devDependencies": {
     "mongodb-memory-server-core": "^11.3.0",
     "prettier": "^3.4.2"
-  }
+  },
+  "license": "MIT"
 }

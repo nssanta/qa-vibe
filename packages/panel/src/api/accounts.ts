@@ -4,12 +4,12 @@ import { apiFetch, apiUrl } from "../api";
  * API-модуль раздела «Аккаунты» (vault) — менеджер сессий: аккаунты с
  * метаданными (сервис/тариф/метод входа/папка/статус), папки-группы аккаунтов,
  * сохранённые Playwright-сессии (в т.ч. МНОЖЕСТВЕННЫЕ именованные на аккаунт) и
- * пробинг их живости.
+ * явная инвалидация и удаление.
  *
  * Контракт бэка — packages/control/src/http/api.ts и routes/accountGroups.ts
  * (сверено с реализацией, не угадано): GET/PUT/DELETE /vault/accounts,
  * GET/POST/DELETE /vault/sessions, PATCH /vault/sessions/:id/invalidate,
- * POST /vault/sessions/:id/probe, GET/POST/PUT/DELETE /account-groups,
+ * GET/POST/PUT/DELETE /account-groups,
  * POST /account-groups/move.
  */
 
@@ -17,24 +17,17 @@ import { apiFetch, apiUrl } from "../api";
 export type VaultRole = "user" | "admin";
 
 /** Тариф/подписка аккаунта (см. VaultPlan на бэке). */
-export type VaultPlan = "free" | "air" | "plus" | "pro";
+export type VaultPlan = string;
 
 /**
  * Способ получения сессии аккаунта (аудит/UX; на хранение не влияет —
  * все методы дают один артефакт storageState). См. VaultAuthMethod на бэке.
  */
 export type VaultAuthMethod =
-  | "password"
-  | "otp"
-  | "paste-token"
-  | "oauth"
-  | "tier-seed"
-  | "admin-token"
-  | "guest";
+  "password" | "otp" | "paste-token" | "oauth" | "guest";
 
 /** OAuth-провайдер (только при authMethod="oauth"). */
-export type VaultOAuthProvider =
-  "yandex" | "google" | "vk" | "ok" | "mail" | "telegram";
+export type VaultOAuthProvider = string;
 
 /** Статус аккаунта: логическое отключение без удаления. */
 export type VaultAccountStatus = "active" | "disabled";
@@ -45,38 +38,15 @@ export const ROLE_OPTIONS: { value: VaultRole; label: string }[] = [
   { value: "admin", label: "admin — администратор" },
 ];
 
-/** Опции тарифа для select. */
-export const PLAN_OPTIONS: { value: VaultPlan; label: string }[] = [
-  { value: "free", label: "free — бесплатный" },
-  { value: "air", label: "air" },
-  { value: "plus", label: "plus" },
-  { value: "pro", label: "pro" },
-];
-
 /** Опции метода входа для select (человекочитаемые подписи). */
 export const AUTH_METHOD_OPTIONS: { value: VaultAuthMethod; label: string }[] =
   [
-    { value: "password", label: "Пароль (API/invite)" },
+    { value: "password", label: "Пароль (метаданные)" },
     { value: "otp", label: "Email-код (OTP)" },
     { value: "paste-token", label: "Готовый токен/cookie" },
     { value: "oauth", label: "OAuth (соцпровайдер)" },
-    { value: "tier-seed", label: "Тарифный сидинг" },
-    { value: "admin-token", label: "Admin-токен" },
     { value: "guest", label: "Гость (без входа)" },
   ];
-
-/** Опции OAuth-провайдера (для authMethod="oauth"). */
-export const OAUTH_PROVIDER_OPTIONS: {
-  value: VaultOAuthProvider;
-  label: string;
-}[] = [
-  { value: "yandex", label: "Яндекс" },
-  { value: "google", label: "Google" },
-  { value: "vk", label: "VK" },
-  { value: "ok", label: "OK" },
-  { value: "mail", label: "Mail.ru" },
-  { value: "telegram", label: "Telegram" },
-];
 
 /** Аккаунт vault с замаскированным секретом (ответ GET /vault/accounts). */
 export interface VaultAccount {
@@ -100,7 +70,7 @@ export interface VaultAccount {
   plan?: VaultPlan;
   /** Id папки-группы (AccountGroup._id) или пусто/отсутствие = корень. */
   groupId?: string;
-  /** Человекочитаемая метка ("Яндекс-аккаунт QA #3"). */
+  /** Человекочитаемая метка ("Тестовый аккаунт QA #3"). */
   label?: string;
   authMethod?: VaultAuthMethod;
   /** Только при authMethod="oauth". */
@@ -140,8 +110,6 @@ export interface VaultSession {
   capturedAt?: string;
   /** Предполагаемое протухание (ISO), если известно. */
   expiresAt?: string;
-  /** Последняя проверка живости пробингом (ISO). */
-  lastProbeAt?: string;
   /** Домены, присутствующие в storageState (для UI «кросс-сервис»). */
   domains?: string[];
 }
@@ -404,14 +372,7 @@ export function listSessions(
   return apiFetch<{ sessions: VaultSession[] }>("/vault/sessions", { signal });
 }
 
-/**
- * POST /vault/sessions — сохранить сессию (storageState Playwright). Применяется
- * для метода «вставить готовый токен/cookie» прямо из панели: собираем
- * минимальный storageState и отправляем. Прочие методы (headed-capture, otp,
- * tier-seed, admin, guest) захватываются локальным e2e и попадают в vault оттуда.
- *
- * `name` не задан ⇒ "" (основная сессия аккаунта). Возвращает id созданной сессии.
- */
+/** Import a Playwright storageState explicitly; local CLI capture never uploads automatically. */
 export function createSession(body: {
   env: string;
   role: VaultRole;
@@ -445,27 +406,5 @@ export function invalidateSession(id: string): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>(
     `/vault/sessions/${encodeURIComponent(id)}/invalidate`,
     { method: "PATCH" },
-  );
-}
-
-/** Результат серверного пробинга живости сессии (POST /vault/sessions/:id/probe). */
-export interface ProbeResult {
-  /** Жива ли сессия (роль определена и не гость). */
-  alive: boolean;
-  /** Роль пользователя из ответа шлюза (если распознана). */
-  role?: string;
-}
-
-/**
- * POST /vault/sessions/:id/probe — серверная проверка живости сессии (control
- * дёргает private-API шлюза с cookie сессии). Обновляет статус сессии на бэке.
- *
- * Может ответить 503 (стенд окружения не сконфигурирован) или 502 (ошибка
- * запроса к шлюзу) — вызывающий код трактует их как «проверить не удалось».
- */
-export function probeSession(id: string): Promise<ProbeResult> {
-  return apiFetch<ProbeResult>(
-    `/vault/sessions/${encodeURIComponent(id)}/probe`,
-    { method: "POST" },
   );
 }

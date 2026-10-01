@@ -246,67 +246,39 @@ test("publication guard and fixtures themselves have no selected patterns", asyn
   }
 });
 
-test("importer requires an explicit source before reading any manifest or source", async (t) => {
+test("importer requires explicit source and manifest before accessing files", async (t) => {
   const dir = await fixture(t);
-  const env = { ...process.env };
-  delete env.MARACUYA_E2E_SOURCE;
-  const importer = path.join(root, "scripts/sync-maracuya-pack.mjs");
-  for (const value of [undefined, "", "   "]) {
-    if (value !== undefined) env.MARACUYA_E2E_SOURCE = value;
-    const result = spawnSync(process.execPath, [importer], {
+  const importer = path.join(root, "scripts/sync-pack.mjs");
+  for (const args of [
+    [],
+    ["--manifest", "missing.json"],
+    ["--source", "   "],
+  ]) {
+    const result = spawnSync(process.execPath, [importer, ...args], {
       cwd: dir,
-      env,
       encoding: "utf8",
     });
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
-    assert.match(result.stderr, /^MARACUYA_E2E_SOURCE is required\./);
+    assert.match(result.stderr, /--source/);
     assert.equal(result.stderr.includes("ENOENT"), false);
     assert.equal(result.stderr.includes("at "), false);
   }
+  const result = spawnSync(
+    process.execPath,
+    [importer, "--source", "explicit"],
+    { cwd: dir, encoding: "utf8" },
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^--manifest is required\./);
 });
 
-test("explicit importer source is used instead of any manifest-machine path", async (t) => {
-  const dir = await fixture(t);
-  const source = path.join(dir, "explicit upstream ");
-  await mkdir(path.join(source, "scripts"), { recursive: true });
-  await mkdir(path.join(dir, "packs/maracuya"), { recursive: true });
-  await writeFile(
-    path.join(source, "scripts/suite-meta.mjs"),
-    'export const suiteVersion = "explicit-source-version";',
-  );
-  await writeFile(
-    path.join(dir, "packs/maracuya/manifest.json"),
-    JSON.stringify({
-      source: { path: "unused-machine-path", suiteVersion: "expected-version" },
-      runtime: { sourceDir: "snapshot", inventoryPath: "inventory.json" },
-    }),
-  );
-  for (const selected of [source, path.relative(dir, source)]) {
-    const result = spawnSync(
-      process.execPath,
-      [path.join(root, "scripts/sync-maracuya-pack.mjs")],
-      {
-        cwd: dir,
-        env: { ...process.env, MARACUYA_E2E_SOURCE: selected },
-        encoding: "utf8",
-      },
-    );
-    assert.equal(result.status, 1);
-    assert.match(
-      result.stderr,
-      /upstream suite version differs: expected expected-version, got explicit-source-version/,
-    );
-    assert.equal(result.stderr.includes("ENOENT"), false);
-  }
-});
-
-test("public manifest retains immutable provenance without a machine path", async () => {
+test("public demo manifest has reproducible source provenance without a machine path", async () => {
   const manifest = JSON.parse(
-    await readFile(path.join(root, "packs/maracuya/manifest.json"), "utf8"),
+    await readFile(path.join(root, "packs/atlas-demo/manifest.json"), "utf8"),
   );
   assert.equal(Object.hasOwn(manifest.source, "path"), false);
-  assert.match(manifest.source.commit, /^[a-f0-9]{40}$/);
   assert.match(manifest.source.sourceOnlyChecksum, /^[a-f0-9]{64}$/);
   assert.equal(manifest.source.checksumAlgorithm, "sha256-file-list-v1");
+  assert.ok(manifest.source.included.includes("tests/**"));
 });

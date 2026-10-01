@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "pack": {
+    "id": "atlas-demo",
+    "version": "v1"
+  },
+  "source": {
+    "checksum": "9b521584681aca328c1ef2614379bf517c7507269b5774a1201b6f9e9f93cc2c"
+  },
+  "totals": {
+    "tests": 3,
+    "files": 1,
+    "projects": 1
+  },
+  "projects": [
+    {
+      "id": "atlas",
+      "tests": 3,
+      "files": 1
+    }
+  ],
+  "tests": [
+    {
+      "id": "atlas/tests/atlas.spec.ts#Atlas%20landing%20page%20is%20ready",
+      "project": "atlas",
+      "file": "tests/atlas.spec.ts",
+      "line": 4,
+      "column": 1,
+      "title": "Atlas landing page is ready",
+      "titlePath": [
+        "Atlas landing page is ready"
+      ],
+      "tags": [],
+      "expectedStatus": "passed"
+    },
+    {
+      "id": "atlas/tests/atlas.spec.ts#Demo%20order%20survives%20a%20reload",
+      "project": "atlas",
+      "file": "tests/atlas.spec.ts",
+      "line": 13,
+      "column": 1,
+      "title": "Demo order survives a reload",
+      "titlePath": [
+        "Demo order survives a reload"
+      ],
+      "tags": [],
+      "expectedStatus": "passed"
+    },
+    {
+      "id": "atlas/tests/atlas.spec.ts#Details%20navigation%20returns%20to%20the%20store",
+      "project": "atlas",
+      "file": "tests/atlas.spec.ts",
+      "line": 26,
+      "column": 1,
+      "title": "Details navigation returns to the store",
+      "titlePath": [
+        "Details navigation returns to the store"
+      ],
+      "tags": [],
+      "expectedStatus": "passed"
+    }
+  ]
+}

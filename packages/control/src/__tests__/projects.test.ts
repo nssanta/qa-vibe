@@ -1,8 +1,8 @@
 /**
  * Юнит-тесты фундамента «Проекты» + «Профиль цели» (мульти-проектность, БЕЗ
- * привязки к maracuya): CRUD /projects*, добавление/активация целей, сид
+ * привязки к приложению): CRUD /projects*, добавление/активация целей, сид
  * дефолтного проекта и сид шаблонов галереи для новых проектов, резолв
- * gatewayTarget ИЗ активного проекта (де-хардкод BUILTIN) и скоуп
+ * цель ИЗ активного проекта и скоуп
  * runs/custom-scenarios/scenario-groups по активному проекту (с фолбэком
  * «доки без projectId → дефолтный проект», обратная совместимость).
  */
@@ -25,13 +25,11 @@ import { LiveHub } from "../live/hub.js";
 import { FakeCollection, type Doc } from "./fakeMongo.js";
 import {
   DEFAULT_PROJECT_NAME,
-  LEGACY_MARACUYA_PROJECT_NAME,
   activeProjectStamp,
   dedupeDefaultProjects,
   ensureDefaultProject,
   resolveProjectScope,
 } from "../store/projects.js";
-import { gatewayTargetFromActiveProject } from "../vault/gatewayTarget.js";
 
 /**
  * FakeCollection с эмуляцией partial-unique индекса `{isDefault:1}` (см.
@@ -178,103 +176,6 @@ test("ensureDefaultProject: на чистой БД сеет нейтральны
 
   const active = await settings.findOne({ _id: "active" });
   assert.equal(active?.projectId, String(project._id));
-});
-
-test("ensureDefaultProject: старый default Maracuya становится обычным, а legacy-данные закрепляются за ним", async () => {
-  const projects = new FakeCollection();
-  const settings = new FakeCollection();
-  const scoped = Object.fromEntries(
-    [
-      "runs",
-      "overrides",
-      "vaultAccounts",
-      "vaultSessions",
-      "knownIssues",
-      "customScenarios",
-      "testAssets",
-      "schedules",
-      "visualBaselines",
-      "catalogGroups",
-      "scenarioGroups",
-      "browserProfiles",
-      "aiAgentSessions",
-      "llmConnections",
-      "llmPolicies",
-    ].map((name) => [name, new FakeCollection()]),
-  ) as Record<string, FakeCollection>;
-  const store = { projects, settings, ...scoped } as unknown as Store;
-  const legacyId = new ObjectId();
-  projects.docs.push({
-    _id: legacyId,
-    name: LEGACY_MARACUYA_PROJECT_NAME,
-    createdAt: new Date("2026-01-01"),
-    targets: [
-      {
-        id: "dev-target",
-        name: "dev",
-        env: "dev",
-        webUrl: "https://chat.maracuya.dev",
-        apiUrl: "https://api.maracuya.dev/gateway/api/v1",
-      },
-    ],
-    activeTargetId: "dev-target",
-    packRefs: [{ id: "maracuya", version: "old-pack" }],
-    isDefault: true,
-  });
-  settings.docs.push({
-    _id: "active" as never,
-    projectId: String(legacyId),
-  });
-  for (const [name, collection] of Object.entries(scoped)) {
-    if (name === "llmConnections" || name === "llmPolicies") {
-      collection.docs.push({ _id: new ObjectId(), scope: "project" });
-      collection.docs.push({ _id: new ObjectId(), scope: "platform" });
-    } else {
-      collection.docs.push({ _id: new ObjectId(), marker: name });
-    }
-  }
-
-  const neutral = await ensureDefaultProject(store);
-  assert.equal(neutral.name, DEFAULT_PROJECT_NAME);
-  assert.equal(neutral.isDefault, true);
-  assert.deepEqual(neutral.targets, []);
-  assert.deepEqual(neutral.packRefs, [{ id: "generic-web", version: "1" }]);
-
-  const migratedLegacy = projects.docs.find(
-    (doc) => String(doc._id) === String(legacyId),
-  )!;
-  assert.equal(migratedLegacy.isDefault, undefined);
-  assert.equal(migratedLegacy.activeTargetId, "dev-target");
-  assert.equal(
-    (migratedLegacy.targets as Array<{ id: string }>)[0]?.id,
-    "dev-target",
-  );
-  assert.ok(
-    (migratedLegacy.packRefs as Array<{ id: string }>).some(
-      (ref) => ref.id === "maracuya",
-    ),
-  );
-  assert.equal(
-    (migratedLegacy.packRefs as Array<{ id: string; version: string }>).find(
-      (ref) => ref.id === "maracuya",
-    )?.version,
-    "old-pack",
-  );
-  assert.equal(settings.docs[0]?.projectId, String(legacyId));
-
-  for (const [name, collection] of Object.entries(scoped)) {
-    const docs = collection.docs;
-    if (name === "llmConnections" || name === "llmPolicies") {
-      assert.equal(docs[0]?.projectId, String(legacyId), name);
-      assert.equal(docs[1]?.projectId, undefined, name);
-    } else {
-      assert.equal(docs[0]?.projectId, String(legacyId), name);
-    }
-  }
-
-  const again = await ensureDefaultProject(store);
-  assert.equal(String(again._id), String(neutral._id));
-  assert.equal(projects.docs.length, 2);
 });
 
 test("GET /projects: сеет дефолтный проект при первом обращении, если проектов ещё нет", async () => {
@@ -429,13 +330,13 @@ test("POST /projects: пустое имя → 400", async () => {
   }
 });
 
-test("POST /projects: создаёт чистый generic-проект без Maracuya-шаблонов", async () => {
+test("POST /projects: создаёт чистый generic-проект без шаблонов конкретного приложения", async () => {
   const { store, customScenarios } = makeStore();
   const api = await startApi(store);
   try {
     const created = await req(`${api.url}/api/v1/qa/projects`, "POST", {
       name: "Другая платформа",
-      note: "не maracuya",
+      note: "generic workspace",
     });
     assert.equal(created.status, 201);
     const project = created.json.project as {
@@ -681,66 +582,6 @@ test("targets: activate/delete + POST /projects/:id/activate + GET /projects/act
   } finally {
     await api.close();
   }
-});
-
-// ── gatewayTarget из активного проекта (де-хардкод) ──────────────────────────
-
-test("gatewayTargetFromActiveProject: пустой нейтральный проект не использует продуктовые fallback URL", async () => {
-  const { store } = makeStore();
-  await ensureDefaultProject(store);
-  const dev = await gatewayTargetFromActiveProject(store, "dev");
-  assert.equal(dev, null);
-});
-
-test("gatewayTargetFromActiveProject: env есть в целях активного проекта — источник ИМЕННО проект, не BUILTIN", async () => {
-  const { store, projects, settings } = makeStore();
-  const id = new ObjectId();
-  projects.docs.push({
-    _id: id,
-    name: "Прочее",
-    createdAt: new Date(),
-    targets: [
-      {
-        id: "t1",
-        name: "X",
-        env: "staging",
-        webUrl: "https://s.example",
-        apiUrl: "https://s.example/api/v1",
-      },
-    ],
-    activeTargetId: "t1",
-  });
-  await settings.updateOne(
-    { _id: "active" },
-    { $set: { projectId: String(id) } },
-    { upsert: true },
-  );
-
-  // "staging" — есть в целях активного проекта (не в BUILTIN вовсе).
-  const staging = await gatewayTargetFromActiveProject(store, "staging", {});
-  assert.deepEqual(staging, {
-    apiUrl: "https://s.example/api/v1",
-    webUrl: "https://s.example",
-  });
-
-  // Missing target never falls back to another product.
-  const prodFallback = await gatewayTargetFromActiveProject(store, "prod", {});
-  assert.equal(prodFallback, null);
-
-  // Ни в проекте, ни в BUILTIN, ни в env-оверрайде — null.
-  const none = await gatewayTargetFromActiveProject(store, "qa-custom", {});
-  assert.equal(none, null);
-});
-
-test("gatewayTargetFromActiveProject: неполный стор (нет коллекций projects/settings) → тихий фолбэк на BUILTIN", async () => {
-  const bareStore = {} as unknown as Store;
-  const dev = await gatewayTargetFromActiveProject(bareStore, "dev", {});
-  assert.deepEqual(dev, {
-    apiUrl: "https://api.maracuya.dev/gateway/api/v1",
-    webUrl: "https://chat.maracuya.dev",
-  });
-  const unknown = await gatewayTargetFromActiveProject(bareStore, "nope", {});
-  assert.equal(unknown, null);
 });
 
 // ── Скоуп LIST-эндпоинтов по активному проекту ──────────────────────────────
@@ -1379,31 +1220,6 @@ test("target edits preserve safety classification and trusted origins unless exp
   }
 });
 
-test("gateway probe resolution refuses ambiguous targets and propagates database errors", async () => {
-  const { store, projects } = makeStore();
-  const project = await ensureDefaultProject(store);
-  const target = {
-    id: "one",
-    name: "Local",
-    env: "local",
-    webUrl: "https://example.test",
-    apiUrl: "https://api.example.test",
-  };
-  await projects.updateOne(
-    { _id: project._id },
-    { $set: { targets: [target, { ...target, id: "two" }] } },
-  );
-  assert.equal(await gatewayTargetFromActiveProject(store, "local", {}), null);
-  const broken = {
-    projects: new FlakyFindOneCollection(),
-    settings: new FakeCollection(),
-  } as unknown as Store;
-  await assert.rejects(
-    () => gatewayTargetFromActiveProject(broken, "prod", {}),
-    /connection reset/,
-  );
-});
-
 test("project API normalizes legacy production risk for every target response without rewriting stored data", async () => {
   const { store, projects } = makeStore();
   const project = await ensureDefaultProject(store);
@@ -1446,6 +1262,186 @@ test("project API normalizes legacy production risk for every target response wi
       (persisted?.targets as { riskClass?: string }[])[0]?.riskClass,
       undefined,
     );
+  } finally {
+    await api.close();
+  }
+});
+
+test("existing default project keeps retired pack identity and owned records unchanged", async () => {
+  const { store, projects, settings, runs } = makeStore();
+  const id = new ObjectId();
+  const existing = {
+    _id: id,
+    name: "Retired product workspace",
+    createdAt: new Date("2026-01-01"),
+    isDefault: true,
+    targets: [
+      {
+        id: "saved-target",
+        name: "Saved",
+        env: "local",
+        webUrl: "https://retired.example.test",
+      },
+    ],
+    activeTargetId: "saved-target",
+    packRefs: [{ id: "retired-pack", version: "old-version" }],
+  };
+  projects.docs.push(existing);
+  settings.docs.push({ _id: "active", projectId: String(id) } as never);
+  runs.docs.push({ _id: new ObjectId(), seq: 1, projectId: String(id) });
+  const before = JSON.stringify({
+    projects: projects.docs,
+    runs: runs.docs,
+    settings: settings.docs,
+  });
+  const resolved = await ensureDefaultProject(store);
+  assert.equal(String(resolved._id), String(id));
+  assert.equal(
+    JSON.stringify({
+      projects: projects.docs,
+      runs: runs.docs,
+      settings: settings.docs,
+    }),
+    before,
+  );
+});
+
+test("project pack references attach with exact-version readback and can be explicitly cleared", async () => {
+  const { store, projects } = makeStore();
+  const project = await ensureDefaultProject(store);
+  const api = await startApi(store);
+  const refs = [
+    { id: "generic-web", version: "1" },
+    { id: "atlas-demo", version: "v1" },
+  ];
+  try {
+    const updated = await req(
+      `${api.url}/api/v1/qa/projects/${project._id}`,
+      "PUT",
+      { packRefs: refs },
+    );
+    assert.equal(updated.status, 200);
+    assert.deepEqual(
+      (updated.json.project as { packRefs: unknown }).packRefs,
+      refs,
+    );
+    const active = await req(`${api.url}/api/v1/qa/projects/active`, "GET");
+    assert.deepEqual(
+      (active.json.project as { packRefs: unknown }).packRefs,
+      refs,
+    );
+    const renamed = await req(
+      `${api.url}/api/v1/qa/projects/${project._id}`,
+      "PUT",
+      { name: "Updated workspace" },
+    );
+    assert.equal(renamed.status, 200);
+    assert.deepEqual(
+      (renamed.json.project as { packRefs: unknown }).packRefs,
+      refs,
+    );
+    const cleared = await req(
+      `${api.url}/api/v1/qa/projects/${project._id}`,
+      "PUT",
+      { packRefs: [] },
+    );
+    assert.equal(cleared.status, 200);
+    assert.deepEqual(
+      (cleared.json.project as { packRefs: unknown }).packRefs,
+      [],
+    );
+    assert.deepEqual(projects.docs[0]?.packRefs, []);
+  } finally {
+    await api.close();
+  }
+});
+
+test("retired project references are repairable without altering saved execution history", async () => {
+  const { store, projects, runs } = makeStore();
+  const project = await ensureDefaultProject(store);
+  const retired = [{ id: "retired-pack", version: "old-version" }];
+  await projects.updateOne(
+    { _id: project._id },
+    { $set: { packRefs: retired } },
+  );
+  const history = {
+    seq: 1,
+    executionContext: {
+      projectId: String(project._id),
+      targetId: "original",
+      packRefs: structuredClone(retired),
+    },
+  };
+  runs.docs.push(history);
+  const before = JSON.stringify(runs.docs);
+  const api = await startApi(store);
+  try {
+    const rename = await req(
+      `${api.url}/api/v1/qa/projects/${project._id}`,
+      "PUT",
+      { name: "Preserved workspace" },
+    );
+    assert.equal(rename.status, 200);
+    assert.deepEqual(
+      (rename.json.project as { packRefs: unknown }).packRefs,
+      retired,
+    );
+    const repaired = await req(
+      `${api.url}/api/v1/qa/projects/${project._id}`,
+      "PUT",
+      { packRefs: [{ id: "generic-web", version: "1" }] },
+    );
+    assert.equal(repaired.status, 200);
+    assert.deepEqual(
+      (repaired.json.project as { packRefs: unknown }).packRefs,
+      [{ id: "generic-web", version: "1" }],
+    );
+    const active = await req(`${api.url}/api/v1/qa/projects/active`, "GET");
+    assert.deepEqual((active.json.project as { packRefs: unknown }).packRefs, [
+      { id: "generic-web", version: "1" },
+    ]);
+    assert.equal(JSON.stringify(runs.docs), before);
+  } finally {
+    await api.close();
+  }
+});
+
+test("invalid pack updates reject all mutations including accompanying name/note changes", async () => {
+  const { store, projects } = makeStore();
+  const project = await ensureDefaultProject(store);
+  const before = JSON.stringify(projects.docs);
+  const api = await startApi(store);
+  const invalid = [
+    null,
+    {},
+    "atlas-demo",
+    [null],
+    ["atlas-demo"],
+    [{ id: "atlas-demo" }],
+    [{ id: "atlas-demo", version: 1 }],
+    [{ id: "atlas-demo", version: "unknown" }],
+    [{ id: "retired-pack", version: "old-version" }],
+    [
+      { id: "generic-web", version: "1" },
+      { id: "generic-web", version: "1" },
+    ],
+    [{ id: "atlas-demo", version: "v1", sourceDir: "untrusted" }],
+    [{ id: " atlas-demo", version: "v1" }],
+    [{ id: "atlas-demo", version: "" }],
+    [{ id: "x".repeat(81), version: "v1" }],
+    [{ id: "atlas-demo", version: "x".repeat(129) }],
+    Array.from({ length: 33 }, () => ({ id: "generic-web", version: "1" })),
+  ];
+  try {
+    for (const packRefs of invalid) {
+      const result = await req(
+        `${api.url}/api/v1/qa/projects/${project._id}`,
+        "PUT",
+        { name: "Must not change", note: "Must not persist", packRefs },
+      );
+      assert.equal(result.status, 400);
+      assert.equal(JSON.stringify(projects.docs), before);
+    }
   } finally {
     await api.close();
   }

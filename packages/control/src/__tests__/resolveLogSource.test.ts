@@ -16,7 +16,7 @@ import {
 import { FakeCollection } from "./fakeMongo.js";
 
 const ENV_DEV = {
-  QA_GRAFANA_URL_DEV: "https://grafana.maracuya.dev",
+  QA_GRAFANA_URL_DEV: "https://grafana.atlas.example.test",
   QA_GRAFANA_USER_DEV: "admin",
   QA_GRAFANA_PASSWORD_DEV: "pass",
   QA_LOKI_UID: "P8E80F9AEF21F6940",

@@ -46,3 +46,15 @@ Output defaults to `platform-results/external` or `platform-results/external-str
 - `external-target-preview.png`: separate read-only browser view of the same real external page; it is not a screenshot from the scenario's browser context
 
 The functional and strict-health summaries preserve separate outcomes. The normal demo screenshots elsewhere in this repository use explicitly labeled synthetic historical metrics and must not be confused with these external runs.
+
+## Generic-runner verification
+
+After the generic-platform replacement, the same functional scenario was run
+again through the real API and Playwright runner on 2026-10-01. It passed all
+31 workflow steps (21 assertions), first attempt, zero retries, in 15.921s.
+The original strict console-health failure and earlier independent result
+remain separate evidence; no console filtering was relaxed.
+
+[Current recorded result](../external-generic-run.json)
+
+![Actual result from the generic runner](../../screenshots/external-generic-run-detail.png)

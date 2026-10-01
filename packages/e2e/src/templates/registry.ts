@@ -1,35 +1,15 @@
-/**
- * Реестр исполнителей (executor-ов) шаблонных шагов кастомных сценариев.
- *
- * Схемы и метаданные шагов — общий источник истины в `@qa/catalog` (`steps.ts`).
- * Здесь живёт ТОЛЬКО исполнение: маппинг `type` → заранее написанная функция на
- * Playwright. Произвольный код из БД не исполняется — это белый список.
- *
- * Переиспользуем page-object слой (`src/pages/*`): чат-шаги ходят через Composer
- * и MessageList, а не дублируют селекторы.
- */
+/** Executes the shared, product-independent browser scenario DSL. */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isAbsolute, relative, resolve } from "node:path";
 import { expect, type Download, type Page } from "@playwright/test";
 import { PNG } from "pngjs";
 import type { Step } from "@qa/catalog";
-import { LoginPage } from "../pages/LoginPage";
-import { AttachmentPicker } from "../pages/components/AttachmentPicker";
-import { retrieveVerificationCode } from "../auth/codeRetriever";
-import { auth, profile, timeouts, urls } from "../config";
+import { profile, timeouts } from "../config";
 import { assertStepAllowed } from "../env/safety";
 import { postVisualCheck, resolveVisualCheckEnv } from "./visualCheck";
 import { assertEvalResult, describeEvalResult, withTimeout } from "./evalJs";
-// Исполнители шагов чата/агентов maracuya (chat_ask, chat_expect_reply,
-// select_model, rename_chat, delete_chat, regenerate, reply_message,
-// delete_message, create_agent, delete_agent) — доменные, не ядро, см.
-// заголовок `../domains/maracuya/chatSteps.ts`. Ядро (этот файл) исполняет
-// core-шаги само, а для этих типов — делегирует туда.
-import { executeMaracuyaChatStep } from "../domains/maracuya/chatSteps";
-
 /**
  * Контекст исполнения одного сценария: собирает ошибки консоли/pageerror для
  * шага `expect_no_errors` и скачивания для шага `expect_download`. Заводится
@@ -69,20 +49,6 @@ export function createStepContext(page: Page): StepContext {
 
 /** Порог diff-ratio визуальной проверки по умолчанию (см. шаг `visual_check`). */
 const DEFAULT_VISUAL_MAX_DIFF_RATIO = 0.05;
-
-/**
- * Каталог встроенных файлов-примеров для шага `upload_file` — общий с
- * RAG-волной тестов (`tests/web/auth/rag/fixtures`, см. `support.ts` /
- * `file-in-chat.spec.ts`). Ассеты не дублируются: шаг ссылается на тот же
- * файл, что уже используется живым тестом вложений.
- */
-const UPLOAD_ASSETS_DIR = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../tests/web/auth/rag/fixtures",
-);
-
-/** Ассет по умолчанию для `upload_file`, если `fileName` не задан. */
-const DEFAULT_UPLOAD_ASSET = "qa-facts.txt";
 
 interface TestAssetManifestEntry {
   id: string;
@@ -179,7 +145,7 @@ function framesEqual(a: Buffer, b: Buffer): boolean {
 /**
  * Исполняет один шаг сценария на странице.
  *
- * @param page Playwright-страница (проект web-guest, baseURL = веб-фронт).
+ * @param page Playwright-страница с URL выбранного target.
  * @param step Валидный шаг из белого списка.
  * @param ctx  Контекст исполнения сценария (ошибки для expect_no_errors).
  */
@@ -234,12 +200,6 @@ export async function executeStep(
         `на странице возникли ошибки: ${ctx.errors.join(" | ")}`,
       ).toEqual([]);
       return;
-    }
-    case "chat_ask":
-    case "chat_expect_reply":
-    case "select_model": {
-      // maracuya-доменные шаги чата — см. `../domains/maracuya/chatSteps.ts`.
-      return executeMaracuyaChatStep(page, step, ctx);
     }
     case "wait": {
       await page.waitForTimeout(step.seconds * 1000);
@@ -430,7 +390,7 @@ export async function executeStep(
         image,
         `${step.name}: результат-изображение не появился`,
       ).toBeVisible({
-        timeout: step.timeoutMs ?? timeouts.chatReply,
+        timeout: step.timeoutMs ?? timeouts.element,
       });
       if (step.expectedColor) {
         const shot = await image.screenshot({ type: "png" });
@@ -441,80 +401,6 @@ export async function executeStep(
           `${step.name}: доля цвета ${step.expectedColor} = ${ratio.toFixed(3)}, ожидалось ≥ ${min}`,
         ).toBeGreaterThanOrEqual(min);
       }
-      return;
-    }
-    case "rename_chat":
-    case "delete_chat":
-    case "regenerate":
-    case "reply_message":
-    case "delete_message":
-    case "create_agent":
-    case "delete_agent": {
-      // maracuya-доменные шаги чата/агентов — см. `../domains/maracuya/chatSteps.ts`.
-      return executeMaracuyaChatStep(page, step, ctx);
-    }
-    case "upload_file": {
-      const fileName = step.fileName ?? DEFAULT_UPLOAD_ASSET;
-      const filePath = resolve(UPLOAD_ASSETS_DIR, fileName);
-      // Белый список: fileName приходит из БД/LLM-черновика — не даём ему
-      // выйти за пределы каталога встроенных ассетов (../../etc/passwd и т.п.).
-      const rel = relative(UPLOAD_ASSETS_DIR, filePath);
-      const withinAssetsDir =
-        rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
-      expect(
-        withinAssetsDir,
-        `fileName «${fileName}» должен указывать на встроенный ассет внутри каталога примеров, без выхода за его пределы`,
-      ).toBeTruthy();
-      expect(
-        existsSync(filePath),
-        `встроенный ассет «${fileName}» не найден в ${UPLOAD_ASSETS_DIR}`,
-      ).toBeTruthy();
-      const attachments = new AttachmentPicker(page);
-      await attachments.attach(filePath);
-      await attachments.waitUploaded(fileName);
-      return;
-    }
-    case "login_email_code": {
-      const email = step.email ?? auth.userEmail;
-      const login = new LoginPage(page);
-      await login.open();
-      await login.identifierInput().fill(email);
-      // Сабмит формы отправляет реальный код на почту и переводит на OTP-шаг.
-      await login.submitButton().click();
-      // 20с-бюджет входа переиспользует QA_TIMEOUT_DOWNLOAD (тот же дефолт 20000,
-      // см. config.timeouts.download) — отдельного QA_TIMEOUT_LOGIN пока нет.
-      await expect(login.otpStep()).toBeVisible({ timeout: timeouts.download });
-      const code = await retrieveVerificationCode(email);
-      expect(
-        code,
-        `не удалось получить код входа (codeRetrieval=${auth.codeStrategy}); на проде включи HITL или задай E2E_VERIFICATION_CODE`,
-      ).toBeTruthy();
-      const inputs = login.otpInputs();
-      const count = await inputs.count();
-      const digits = code!.replace(/\D/g, "");
-      if (count <= 1) {
-        await inputs.first().fill(digits);
-      } else {
-        // Пофрагментно: по одной цифре в каждое из 6 полей кода.
-        for (let i = 0; i < Math.min(count, digits.length); i++) {
-          await inputs.nth(i).fill(digits[i]!);
-        }
-      }
-      // Успешный вход уводит с /auth/login на /chat (тот же 20с-бюджет входа).
-      await expect(page).toHaveURL(/\/chat/, { timeout: timeouts.download });
-      return;
-    }
-    case "logout": {
-      // Сбрасываем сессию на бэке (cookie контекста уходит с запросом) и локально,
-      // затем убеждаемся, что снова виден гостевой CTA «Войти».
-      await page.request
-        .post(`${urls.api}/users/logout`)
-        .catch(() => undefined);
-      await page.context().clearCookies();
-      await page.goto("/chat", { waitUntil: "domcontentloaded" });
-      await expect(
-        page.getByRole("button", { name: "Войти" }).first(),
-      ).toBeVisible({ timeout: timeouts.element });
       return;
     }
     case "eval_js": {
@@ -554,6 +440,12 @@ export async function executeStep(
       const assertion = assertEvalResult(step, result);
       expect(assertion.ok, assertion.message).toBeTruthy();
       return;
+    }
+    default: {
+      const unsupported: never = step;
+      throw new Error(
+        `Unsupported scenario step: ${(unsupported as { type?: string }).type ?? "unknown"}`,
+      );
     }
   }
 }

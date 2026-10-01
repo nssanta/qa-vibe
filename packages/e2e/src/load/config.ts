@@ -1,22 +1,5 @@
-/**
- * Конфиг и предохранители HTTP-нагрузочного раннера (задача #34).
- *
- * `readLoadConfig` — единственная точка входа: читает `process.env` (или
- * переданный словарь — для юнит-тестов), валидирует и возвращает типизированный
- * конфиг. Здесь же — защитные предохранители, без которых опечатка в целевом
- * URL превращает нагрузочный тест в атаку на прод (реальный инцидент, реальные
- * потраченные кредиты — см. описание задачи #34):
- *
- *  1. `QA_LOAD_URL` обязателен и НЕ имеет дефолта — нет «дефолтного хоста»,
- *     который можно случайно засыпать запросами.
- *  2. Если хост цели похож на прод maracuya (`*.maracuya.ru` либо сам apex-
- *     домен) — прогон ОТКАЗЫВАЕТ, пока явно не выставлен `QA_LOAD_ALLOW_PROD=1`.
- *     Матчим намеренно узко (только maracuya.ru), а не общей эвристикой
- *     «похоже на прод» — общие эвристики (без localhost/без dev и т.п.) легко
- *     дают ложные срабатывания на dev/local и приучают всех обходить guard.
- *  3. Конкурентность ограничена `MAX_CONCURRENCY` — защита от случайного DoS
- *     (в т.ч. по своим же стендам).
- */
+/** Generic HTTP load configuration; remote targets always require explicit opt-in. */
+import { isLoopbackHost } from "../env/safety";
 
 /** Тип словаря env-переменных (совместим с `process.env`). */
 export type EnvVars = Record<string, string | undefined>;
@@ -46,52 +29,37 @@ export interface CliLoadConfig extends LoadConfig {
 /** Максимально допустимая конкурентность — предохранитель от случайного DoS. */
 export const MAX_CONCURRENCY = 200;
 
-/** Апекс-хосты, которые считаются продом maracuya (сам домен, без поддомена). */
-const PROD_EXACT_HOSTS: readonly string[] = ["maracuya.ru"];
-
-/** Суффиксы хостов, которые считаются продом maracuya (любой поддомен). */
-const PROD_HOST_SUFFIXES: readonly string[] = [".maracuya.ru"];
-
 /** Прочитать непустую строковую переменную либо вернуть undefined. */
 function read(env: EnvVars, name: string): string | undefined {
   const v = env[name];
   return v === undefined || v === "" ? undefined : v;
 }
 
-/**
- * Проверяет, похож ли хост на прод maracuya (`*.maracuya.ru` либо сам apex).
- * Сравнение регистронезависимое.
- *
- * @param hostname - хост из URL (например `chat.maracuya.ru`).
- * @returns true, если хост — прод maracuya.
- */
-export function isProdHost(hostname: string): boolean {
-  const h = hostname.toLowerCase();
-  if (PROD_EXACT_HOSTS.includes(h)) return true;
-  return PROD_HOST_SUFFIXES.some((suffix) => h.endsWith(suffix));
+/** Every non-loopback host is remote, regardless of a dev-looking name. */
+export function isRemoteHost(hostname: string): boolean {
+  return !isLoopbackHost(hostname);
 }
 
-/**
- * Предохранитель безопасности: бросает понятную ошибку, если целевой URL
- * похож на прод maracuya, а явное разрешение не выставлено.
- *
- * @param url - целевой URL нагрузочного теста (полный, с протоколом).
- * @param allowProd - явное разрешение бить по проду (`QA_LOAD_ALLOW_PROD=1`).
- * @throws Error - если `url` невалиден, либо хост похож на прод и `allowProd` не true.
- */
-export function assertProdSafety(url: string, allowProd: boolean): void {
+/** This is an opt-in guard, not proof of target ownership or DNS isolation. */
+export function assertTargetSafety(url: string, allowRemote: boolean): void {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    throw new Error(`load/config: QA_LOAD_URL — невалидный URL: '${url}'.`);
+    throw new Error("load/config: QA_LOAD_URL must be an absolute HTTP(S) URL");
   }
-  if (isProdHost(parsed.hostname) && !allowProd) {
+  if (
+    !["http:", "https:"].includes(parsed.protocol) ||
+    parsed.username ||
+    parsed.password
+  ) {
     throw new Error(
-      `load/config: ОТКАЗ ЗАПУСКА. QA_LOAD_URL='${url}' указывает на ПРОД ` +
-        `maracuya (хост '${parsed.hostname}'). Нагрузочный тест на прод может ` +
-        "расходовать реальные деньги/квоту и влиять на доступность сервиса. " +
-        "Если это осознанное решение — явно выставь QA_LOAD_ALLOW_PROD=1.",
+      "load/config: QA_LOAD_URL must use HTTP(S) without embedded credentials",
+    );
+  }
+  if (isRemoteHost(parsed.hostname) && !allowRemote) {
+    throw new Error(
+      "load/config: Remote load targets require QA_LOAD_ALLOW_REMOTE=1 and authorization for that target and load",
     );
   }
 }
@@ -179,7 +147,7 @@ function parseNonNegativeFloat(raw: string, name: string): number {
  *  - `QA_LOAD_ITERATIONS` (без дефолта) — если задан, ПЕРЕКРЫВАЕТ длительность.
  *  - `QA_LOAD_WARMUP` (default `0`).
  *  - `QA_LOAD_TIMEOUT_MS` (default `15000`).
- *  - `QA_LOAD_ALLOW_PROD` (`1` — разрешить бить по проду, см. `assertProdSafety`).
+ *  - `QA_LOAD_ALLOW_REMOTE` (`1` — разрешить удалённую цель, см. `assertTargetSafety`).
  *  - `QA_LOAD_MAX_ERROR_RATE` (без дефолта) — порог для кода возврата CLI.
  *
  * @param env - словарь env-переменных (по умолчанию `process.env`).
@@ -195,8 +163,8 @@ export function readLoadConfig(env: EnvVars = process.env): CliLoadConfig {
     );
   }
 
-  const allowProd = read(env, "QA_LOAD_ALLOW_PROD") === "1";
-  assertProdSafety(url, allowProd);
+  const allowRemote = read(env, "QA_LOAD_ALLOW_REMOTE") === "1";
+  assertTargetSafety(url, allowRemote);
 
   const concurrency = parseConcurrency(read(env, "QA_LOAD_CONCURRENCY") ?? "5");
 

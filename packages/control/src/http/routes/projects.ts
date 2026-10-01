@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { ObjectId } from "mongodb";
+import { resolveTestPack } from "@qa/catalog";
 import type { Store } from "../../store/mongo.js";
 import type { ProjectDoc, TargetProfile } from "../../store/types.js";
 import {
@@ -65,13 +66,52 @@ export function redactProject(
   };
 }
 
+/** Validate a complete explicit replacement without altering saved run snapshots. */
+function validateProjectPackRefs(
+  value: unknown,
+): Array<{ id: string; version: string }> {
+  if (!Array.isArray(value) || value.length > 32) {
+    throw new Error("packRefs must be an array of at most 32 exact references");
+  }
+  const seen = new Set<string>();
+  return value.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new Error("each pack reference requires an exact id and version");
+    }
+    const ref = item as Record<string, unknown>;
+    if (
+      Object.keys(ref).some((key) => key !== "id" && key !== "version") ||
+      typeof ref.id !== "string" ||
+      ref.id.length === 0 ||
+      ref.id.length > 80 ||
+      ref.id !== ref.id.trim() ||
+      typeof ref.version !== "string" ||
+      ref.version.length === 0 ||
+      ref.version.length > 128 ||
+      ref.version !== ref.version.trim()
+    ) {
+      throw new Error("each pack reference requires an exact id and version");
+    }
+    if (seen.has(ref.id)) throw new Error("duplicate pack ids are not allowed");
+    seen.add(ref.id);
+    // Explicit versions only: resolving a current/default version is not a
+    // valid substitute for the revision the operator chose.
+    try {
+      resolveTestPack({ id: ref.id, version: ref.version });
+    } catch {
+      throw new Error("packRefs contains an unavailable pack or version");
+    }
+    return { id: ref.id, version: ref.version };
+  });
+}
+
 /**
  * CRUD «Проектов» + профилей целей (мульти-проектный фундамент — платформа
- * НЕ привязана к maracuya). Проект держит НЕСКОЛЬКО {@link TargetProfile}
+ * не привязана к конкретному приложению). Проект держит НЕСКОЛЬКО {@link TargetProfile}
  * (адреса стенда), одна из которых активна; активный ПРОЕКТ — синглтон-
  * настройка (см. store/projects.ts).
  *
- * Дефолтный проект «maracuya» сеется автоматически при первом обращении
+ * Нейтральный дефолтный проект сеется автоматически при первом обращении
  * (см. ensureDefaultProject) — этот роутер его не создаёт напрямую, только
  * гарантирует сид перед своими операциями (список/создание).
  *
@@ -134,7 +174,11 @@ export function projectsRouter(deps: {
       res.status(404).json({ error: "project not found" });
       return;
     }
-    const { name, note } = req.body as { name?: string; note?: string };
+    const { name, note, packRefs } = req.body as {
+      name?: string;
+      note?: string;
+      packRefs?: unknown;
+    };
     const update: Record<string, unknown> = {};
     if (name !== undefined) {
       const trimmed = typeof name === "string" ? name.trim() : "";
@@ -145,6 +189,16 @@ export function projectsRouter(deps: {
       update.name = trimmed;
     }
     if (note !== undefined) update.note = note;
+    if (packRefs !== undefined) {
+      try {
+        update.packRefs = validateProjectPackRefs(packRefs);
+      } catch (error) {
+        res.status(400).json({
+          error: error instanceof Error ? error.message : "invalid packRefs",
+        });
+        return;
+      }
+    }
     if (Object.keys(update).length > 0) {
       await deps.store.projects.updateOne({ _id }, { $set: update });
     }

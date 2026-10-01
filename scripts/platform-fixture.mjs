@@ -13,20 +13,25 @@ export async function startFixture(port = 0) {
     }
     if (req.url?.startsWith("/api/")) {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          ok: true,
-          access_token: "local-fixture-only",
-          user: { role: "guest" },
-        }),
-      );
+      res.end(JSON.stringify({ ok: true }));
       return;
     }
     res.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
     });
-    res.end(html);
+    if (req.url?.split("?")[0] === "/details") {
+      res.end(
+        html
+          .replace(
+            /<main>[\s\S]*?<\/main>/,
+            `<main><p class="tag">QA VIBE / LOCAL FIXTURE / NO REAL ORDERS</p><h1>Demo product details</h1><p>This imaginary item exists only for browser-automation practice.</p><ul><li>No checkout or payment</li><li>Orders stay in this browser's local storage</li><li>Safe to reset and test again</li></ul><a href="/">Back to store</a></main>`,
+          )
+          .replace(/<script>[\s\S]*?<\/script>/, ""),
+      );
+    } else {
+      res.end(html);
+    }
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);

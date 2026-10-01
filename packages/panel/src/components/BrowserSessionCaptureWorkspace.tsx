@@ -53,12 +53,14 @@ function ManagedCaptureWorkspace({
   onCreated,
   onClose,
   onCaptureActiveChange,
+  onSavingChange,
 }: {
   initial: BrowserSessionCapture;
   account: CaptureAccount;
   onCreated: () => void;
   onClose: () => void;
   onCaptureActiveChange: (id: string | null) => void;
+  onSavingChange: (saving: boolean) => void;
 }): JSX.Element {
   const [capture, setCapture] = useState(initial);
   const [revision, setRevision] = useState(1);
@@ -68,6 +70,11 @@ function ManagedCaptureWorkspace({
   const [label, setLabel] = useState(account.label ?? "");
   const imageRef = useRef<HTMLImageElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const saveInFlight = useRef(false);
+
+  useEffect(() => {
+    onSavingChange(busy === "save" || capture.status === "saving");
+  }, [busy, capture.status, onSavingChange]);
 
   const update = async (): Promise<void> => {
     const current = await getBrowserSessionCapture(capture.id);
@@ -78,11 +85,13 @@ function ManagedCaptureWorkspace({
   useEffect(() => {
     let alive = true;
     const poll = async (): Promise<void> => {
+      if (saveInFlight.current) return;
       try {
         await update();
-        if (alive) setError(null);
+        if (alive && !saveInFlight.current) setError(null);
       } catch (cause) {
-        if (alive) setError(cause instanceof Error ? cause.message : String(cause));
+        if (alive && !saveInFlight.current)
+          setError(cause instanceof Error ? cause.message : String(cause));
       }
     };
     const interval = window.setInterval(() => void poll(), 1_000);
@@ -92,7 +101,10 @@ function ManagedCaptureWorkspace({
     };
   }, [capture.id]);
 
-  const act = async (kind: string, action: () => Promise<unknown>): Promise<void> => {
+  const act = async (
+    kind: string,
+    action: () => Promise<unknown>,
+  ): Promise<void> => {
     setBusy(kind);
     setError(null);
     try {
@@ -124,14 +136,25 @@ function ManagedCaptureWorkspace({
   const sendKey = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     if (busy !== null || capture.status !== "waiting_for_login") return;
     if (event.key === "Tab") event.preventDefault();
-    if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) {
+    if (
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      event.key.length === 1
+    ) {
       void act("input", () =>
-        sendBrowserSessionCaptureInput(capture.id, { type: "key", text: event.key }),
+        sendBrowserSessionCaptureInput(capture.id, {
+          type: "key",
+          text: event.key,
+        }),
       );
       return;
     }
     void act("input", () =>
-      sendBrowserSessionCaptureInput(capture.id, { type: "key", key: event.key }),
+      sendBrowserSessionCaptureInput(capture.id, {
+        type: "key",
+        key: event.key,
+      }),
     );
   };
 
@@ -152,28 +175,45 @@ function ManagedCaptureWorkspace({
     );
   };
 
-  const save = (): void => {
-    void act("save", async () => {
-      await saveBrowserSessionCapture(capture.id, {
+  const save = async (): Promise<void> => {
+    if (
+      saveInFlight.current ||
+      busy !== null ||
+      capture.status !== "waiting_for_login"
+    )
+      return;
+    saveInFlight.current = true;
+    // Notify the parent synchronously, before the request or a React re-render:
+    // Escape/Back cannot turn an explicit save into an apparent cancellation.
+    onSavingChange(true);
+    setBusy("save");
+    setError(null);
+    try {
+      const saved = await saveBrowserSessionCapture(capture.id, {
         confirmed: true,
         ...(name.trim() ? { name: name.trim() } : {}),
         ...(label.trim() ? { label: label.trim() } : {}),
         ...(account.service ? { service: account.service } : {}),
         ...(account.authMethod ? { authMethod: account.authMethod } : {}),
       });
+      setCapture(saved.capture);
       onCaptureActiveChange(null);
+      onSavingChange(false);
       pushSuccessToast(`Сессия для «${account.email}» сохранена в Vault`);
       onCreated();
       onClose();
-    });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      saveInFlight.current = false;
+      setBusy(null);
+      onSavingChange(false);
+    }
   };
 
   const cancel = (): void => {
-    void act("cancel", async () => {
-      await cancelBrowserSessionCapture(capture.id);
-      onCaptureActiveChange(null);
-      onClose();
-    });
+    // The wizard owns cancellation, including not-found dismissal and 409 errors.
+    if (busy === null) onClose();
   };
 
   const active = capture.status === "waiting_for_login";
@@ -182,12 +222,14 @@ function ManagedCaptureWorkspace({
   return (
     <div className="acc-wizard-stage browser-capture">
       <p className="modal__body">
-        Временный чистый Chromium открыт для <strong>{capture.target.name}</strong>. Это не ваш Chrome/Yandex:
-        профиль, вкладки и существующие cookie не читаются. Войди вручную ниже, затем явно сохрани QA-сессию.
+        Временный чистый Chromium открыт для{" "}
+        <strong>{capture.target.name}</strong>. Это не ваш обычный браузер:
+        профиль, вкладки и существующие cookie не читаются. Войди вручную ниже,
+        затем явно сохрани QA-сессию.
       </p>
       <p className="hint">
-        Экран — последний эфемерный кадр, не видео и не артефакт прогона. Он исчезнет при отмене, сохранении или через
-        15 минут.
+        Экран — последний эфемерный кадр, не видео и не артефакт прогона. Он
+        исчезнет при отмене, сохранении или через 15 минут.
       </p>
 
       <div
@@ -206,30 +248,53 @@ function ManagedCaptureWorkspace({
       </div>
       {active && (
         <p className="hint">
-          Кликни по кадру, прокручивай колесом и вводи с клавиатуры. Ввод не попадает в журнал панели или ИИ.
+          Кликни по кадру, прокручивай колесом и вводи с клавиатуры. Ввод не
+          попадает в журнал панели или ИИ.
         </p>
       )}
       {capture.location && (
-        <p className="hint">Открыто: {capture.location.origin}{capture.location.path}</p>
+        <p className="hint">
+          Открыто: {capture.location.origin}
+          {capture.location.path}
+        </p>
       )}
       {error && <div className="banner banner--error">{error}</div>}
 
       <div className="acc-wizard-fields-row">
         <label>
           Имя сессии
-          <input value={name} onChange={(event) => setName(event.target.value)} placeholder="основная — оставь пустым" />
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="основная — оставь пустым"
+          />
         </label>
         <label>
           Метка
-          <input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="например: Яндекс QA" />
+          <input
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+            placeholder="например: QA staging"
+          />
         </label>
       </div>
       <div className="modal__actions">
-        <button type="button" className="modal__btn-ghost" disabled={busy !== null} onClick={cancel}>
-          {busy === "cancel" ? "Закрываю…" : "Отменить без сохранения"}
+        <button
+          type="button"
+          className="modal__btn-ghost"
+          disabled={busy !== null}
+          onClick={cancel}
+        >
+          Отменить без сохранения
         </button>
-        <button type="button" disabled={!active || busy !== null} onClick={save}>
-          {busy === "save" ? "Шифрую и сохраняю…" : "Я закончил вход — сохранить сессию"}
+        <button
+          type="button"
+          disabled={!active || busy !== null}
+          onClick={() => void save()}
+        >
+          {busy === "save"
+            ? "Шифрую и сохраняю…"
+            : "Я закончил вход — сохранить сессию"}
         </button>
       </div>
     </div>
@@ -242,28 +307,53 @@ export function BrowserSessionCaptureWorkspace({
   onCreated,
   onClose,
   onCaptureActiveChange,
+  onSavingChange,
 }: {
   account: CaptureAccount;
   onCreated: () => void;
   onClose: () => void;
   /** Parent uses this id to cancel on Escape, overlay close or back navigation. */
   onCaptureActiveChange: (id: string | null) => void;
+  /** Locks wizard dismissal while an explicit Vault save is in flight. */
+  onSavingChange: (saving: boolean) => void;
 }): JSX.Element {
   const active = useFetch((signal) => getActiveProject(signal));
-  const targets = (active.data?.project.targets ?? []).filter((target) => target.env === account.env);
+  const targets = (active.data?.project.targets ?? []).filter(
+    (target) => target.env === account.env,
+  );
   const [targetId, setTargetId] = useState("");
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [capture, setCapture] = useState<BrowserSessionCapture | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (targetId !== "" || targets.length === 0) return;
     const activeTarget = active.data?.target;
-    setTargetId(activeTarget && activeTarget.env === account.env ? activeTarget.id : targets[0]!.id);
+    setTargetId(
+      activeTarget && activeTarget.env === account.env
+        ? activeTarget.id
+        : targets[0]!.id,
+    );
   }, [account.env, active.data?.target, targetId, targets]);
 
   if (capture) {
-    return <ManagedCaptureWorkspace initial={capture} account={account} onCreated={onCreated} onClose={onClose} onCaptureActiveChange={onCaptureActiveChange} />;
+    return (
+      <ManagedCaptureWorkspace
+        initial={capture}
+        account={account}
+        onCreated={onCreated}
+        onClose={onClose}
+        onCaptureActiveChange={onCaptureActiveChange}
+        onSavingChange={onSavingChange}
+      />
+    );
   }
 
   const open = async (): Promise<void> => {
@@ -277,26 +367,35 @@ export function BrowserSessionCaptureWorkspace({
         email: account.email,
         targetId,
       });
+      if (!mounted.current) {
+        // Closing/back during startup must not leave a newly opened browser alive.
+        await cancelBrowserSessionCapture(started.capture.id);
+        return;
+      }
       setCapture(started.capture);
       onCaptureActiveChange(started.capture.id);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (mounted.current)
+        setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setOpening(false);
+      if (mounted.current) setOpening(false);
     }
   };
 
   return (
     <div className="acc-wizard-stage">
       <p className="modal__body">
-        Откроем отдельный временный Playwright-браузер. Он стартует на выбранной цели проекта и не использует ваш
-        профиль Chrome/Yandex. Сессия попадёт в Vault только после вашей явной команды «сохранить».
+        Откроем отдельный временный Playwright-браузер. Он стартует на выбранной
+        цели проекта и не использует ваш профиль обычный браузер. Сессия попадёт
+        в Vault только после вашей явной команды «сохранить».
       </p>
-      {active.loading && <p className="hint">Загружаю цели активного проекта…</p>}
+      {active.loading && (
+        <p className="hint">Загружаю цели активного проекта…</p>
+      )}
       {!active.loading && targets.length === 0 && (
         <div className="banner banner--error">
-          В активном проекте нет цели с окружением «{account.env}». Сначала добавь её в «Проекты» или выбери QA-аккаунт
-          для нужного окружения.
+          В активном проекте нет цели с окружением «{account.env}». Сначала
+          добавь её в «Проекты» или выбери QA-аккаунт для нужного окружения.
         </div>
       )}
       {targets.length > 0 && (
@@ -305,14 +404,21 @@ export function BrowserSessionCaptureWorkspace({
           <Select
             value={targetId}
             onChange={setTargetId}
-            options={targets.map((target) => ({ value: target.id, label: targetLabel(target) }))}
+            options={targets.map((target) => ({
+              value: target.id,
+              label: targetLabel(target),
+            }))}
             ariaLabel="Цель для управляемого входа"
           />
         </label>
       )}
       {error && <div className="banner banner--error">{error}</div>}
       <div className="modal__actions">
-        <button type="button" disabled={!targetId || opening} onClick={() => void open()}>
+        <button
+          type="button"
+          disabled={!targetId || opening}
+          onClick={() => void open()}
+        >
           {opening ? "Открываю временный браузер…" : "Открыть окно входа"}
         </button>
       </div>

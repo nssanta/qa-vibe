@@ -53,9 +53,6 @@ export function stepsReference(
 function systemPrompt(
   packRefs?: Array<{ id: string; version?: string }>,
 ): string {
-  const hasChatDsl = allStepTemplates(packRefs).some(
-    (template) => template.type === "chat_ask",
-  );
   return [
     "Ты — конструктор автотестов веб-приложения. По описанию на русском языке",
     "составь последовательность шагов теста СТРОГО из белого списка ниже.",
@@ -69,13 +66,6 @@ function systemPrompt(
     "Требования к ответу:",
     "- Верни ТОЛЬКО JSON-массив шагов (steps[]), без пояснений и markdown-обёрток.",
     '- Каждый элемент: объект с полем "type" и его параметрами.',
-    ...(hasChatDsl
-      ? [
-          "- Для проверки ответа бота используй пару chat_ask + chat_expect_reply.",
-          "- Поле ввода сообщения чата НЕ проверяй отдельным element_visible с",
-          "  селектором input/textarea — шаг chat_ask сам находит и проверяет его.",
-        ]
-      : []),
     "- В element_visible предпочитай параметр text (видимая надпись), а не",
     "  общие CSS-селекторы вроде input/div — они цепляются не за то.",
     "- Первым шагом обычно open_page с нужным путём (например /chat).",
@@ -148,9 +138,6 @@ export function formatIssues(err: import("zod").ZodError): string {
 function editSystemPrompt(
   packRefs?: Array<{ id: string; version?: string }>,
 ): string {
-  const hasChatDsl = allStepTemplates(packRefs).some(
-    (template) => template.type === "chat_ask",
-  );
   return [
     "Ты — редактор автотестов веб-приложения. Тебе дан ТЕКУЩИЙ сценарий",
     "(JSON-массив шагов) и инструкция на русском языке, что в нём изменить.",
@@ -167,13 +154,6 @@ function editSystemPrompt(
     "- Верни ТОЛЬКО JSON-массив шагов (steps[]), без пояснений и markdown-обёрток.",
     '- Каждый элемент: объект с полем "type" и его параметрами.',
     "- Шаги, которых инструкция не касается, оставь как есть (в исходном порядке).",
-    ...(hasChatDsl
-      ? [
-          "- Для проверки ответа бота используй пару chat_ask + chat_expect_reply.",
-          "- Поле ввода сообщения чата НЕ проверяй отдельным element_visible с",
-          "  селектором input/textarea — шаг chat_ask сам находит и проверяет его.",
-        ]
-      : []),
     "- В element_visible предпочитай параметр text (видимая надпись), а не",
     "  общие CSS-селекторы вроде input/div — они цепляются не за то.",
     "- Не более 12 шагов.",

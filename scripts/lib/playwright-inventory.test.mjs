@@ -41,3 +41,29 @@ test("Playwright failure diagnostics preserve split UTF-8 stderr", async () => {
     message: "playwright --list failed (1): Ошибка проверки 🥭",
   });
 });
+
+test("stable test identity excludes location and preserves project/file/title boundaries", async () => {
+  const { stableTestId } = await import("./playwright-inventory.mjs");
+  assert.equal(
+    stableTestId("demo web", "tests/example.spec.ts", [
+      "Group / one",
+      "Проверка",
+    ]),
+    "demo%20web/tests/example.spec.ts#Group%20%2F%20one/%D0%9F%D1%80%D0%BE%D0%B2%D0%B5%D1%80%D0%BA%D0%B0",
+  );
+  assert.notEqual(
+    stableTestId("a", "tests/x", ["one/two"]),
+    stableTestId("a", "tests/x", ["one", "two"]),
+  );
+});
+
+test("inventory refuses an implicit all-projects selection", async () => {
+  const { buildPlaywrightInventory } =
+    await import("./playwright-inventory.mjs");
+  for (const projects of [[], ["atlas", "atlas"], [""]]) {
+    await assert.rejects(
+      buildPlaywrightInventory({ projects }),
+      /unique project selection/,
+    );
+  }
+});

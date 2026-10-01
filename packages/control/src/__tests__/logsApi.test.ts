@@ -24,7 +24,7 @@ import { LiveHub } from "../live/hub.js";
 import { FakeCollection } from "./fakeMongo.js";
 
 const ENV_DEV = {
-  QA_GRAFANA_URL_DEV: "https://grafana.maracuya.dev",
+  QA_GRAFANA_URL_DEV: "https://grafana.atlas.example.test",
   QA_GRAFANA_USER_DEV: "admin",
   QA_GRAFANA_PASSWORD_DEV: "pass",
   QA_LOKI_UID: "P8E80F9AEF21F6940",
@@ -169,7 +169,7 @@ test("GET /logs: БЕЗ per-target конфига, env сконфигуриро�
       assert.equal(lines[0]?.service, "llm-orchestrator-dev"); // суффикс стенда как раньше
       assert.ok(
         seenUrl.startsWith(
-          "https://grafana.maracuya.dev/api/datasources/proxy/uid/P8E80F9AEF21F6940/loki/api/v1/query_range?",
+          "https://grafana.atlas.example.test/api/datasources/proxy/uid/P8E80F9AEF21F6940/loki/api/v1/query_range?",
         ),
       );
     } finally {

@@ -61,7 +61,7 @@ interface Example {
 
 /**
  * Галерея примеров под полем описания. Тексты написаны так, чтобы ИИ реально
- * собрал из них валидные шаги белого списка (open_page / chat_* / click /
+ * собрал из них валидные шаги белого списка (open_page / fill / click /
  * expect_text / element_visible).
  */
 const EXAMPLES: Example[] = [
@@ -94,7 +94,10 @@ const CAPABILITIES: Capability[] = [
   { glyph: stepGlyph("open_page"), text: "открыть страницу" },
   { glyph: stepGlyph("expect_text"), text: "проверить элемент или текст" },
   { glyph: stepGlyph("click"), text: "кликнуть или ввести значение" },
-  { glyph: stepGlyph("chat_ask"), text: "спросить бота и проверить ответ" },
+  {
+    glyph: stepGlyph("expect_url"),
+    text: "проверить переход и адрес страницы",
+  },
   { glyph: stepGlyph("wait"), text: "подождать паузу" },
 ];
 
@@ -603,7 +606,7 @@ export function CreateSection({
         );
       } else if (err instanceof ApiError && err.status === 422) {
         setDraftError(
-          `ИИ не смог разложить это на шаги: ${err.message}. Опиши сценарий проще и по порядку — что открыть, что проверить, что спросить у бота.`,
+          `ИИ не смог разложить это на шаги: ${err.message}. Опиши сценарий проще и по порядку — что открыть, что проверить, что ввести в форму.`,
         );
       } else {
         setDraftError(err instanceof Error ? err.message : String(err));
@@ -1036,7 +1039,7 @@ export function CreateSection({
                 <label className="wizard-desc">
                   <span className="field-label-row">
                     Опиши тест по-русски
-                    <InfoTip text="Обычными словами: что открыть, что проверить, что спросить у бота. ИИ разложит это на шаги из белого списка (открыть страницу, кликнуть, проверить текст, спросить бота и т.п.)." />
+                    <InfoTip text="Обычными словами: что открыть, что проверить, что ввести в форму. ИИ разложит это на шаги из белого списка (открыть страницу, кликнуть, проверить текст, заполнить поле и т.п.)." />
                   </span>
                   <textarea
                     className="wizard-desc__input"

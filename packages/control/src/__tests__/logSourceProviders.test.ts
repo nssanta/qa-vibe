@@ -307,14 +307,14 @@ test("createLogProvider: реестр возвращает провайдер п
 test("lokiTargetFromEnv: не сконфигурировано → null; сконфигурировано → LokiTarget как раньше", () => {
   assert.equal(lokiTargetFromEnv("dev", {}), null);
   const target = lokiTargetFromEnv("dev", {
-    QA_GRAFANA_URL_DEV: "https://grafana.maracuya.dev",
+    QA_GRAFANA_URL_DEV: "https://grafana.atlas.example.test",
     QA_GRAFANA_USER_DEV: "admin",
     QA_GRAFANA_PASSWORD_DEV: "pass",
     QA_LOKI_UID: "P8E80F9AEF21F6940",
     QA_LOKI_SUFFIX_DEV: "-dev",
   });
   assert.deepEqual(target, {
-    grafanaUrl: "https://grafana.maracuya.dev",
+    grafanaUrl: "https://grafana.atlas.example.test",
     user: "admin",
     password: "pass",
     datasourceUid: "P8E80F9AEF21F6940",
@@ -335,7 +335,7 @@ test("queryLoki: URL/суффикс/лейбл — поведение НЕ из�
   }) as unknown as typeof fetch;
   const lines = await queryLoki(
     {
-      grafanaUrl: "https://grafana.maracuya.dev",
+      grafanaUrl: "https://grafana.atlas.example.test",
       datasourceUid: "UID",
       user: "admin",
       password: "pw",
@@ -346,7 +346,7 @@ test("queryLoki: URL/суффикс/лейбл — поведение НЕ из�
   );
   assert.ok(
     seenUrl.startsWith(
-      "https://grafana.maracuya.dev/api/datasources/proxy/uid/UID/loki/api/v1/query_range?",
+      "https://grafana.atlas.example.test/api/datasources/proxy/uid/UID/loki/api/v1/query_range?",
     ),
   );
   assert.equal(

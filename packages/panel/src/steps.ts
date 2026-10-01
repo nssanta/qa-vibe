@@ -20,30 +20,19 @@ export const STEP_TYPE_LABEL: Record<string, string> = {
   fill: "Заполнить поле",
   expect_text: "Проверить: есть текст",
   expect_no_errors: "Проверить: нет ошибок",
-  chat_ask: "Спросить бота (чат)",
-  chat_expect_reply: "Дождаться ответа бота",
   wait: "Пауза",
-  // Шаги генерации/визуалки (добавлены ранее).
-  select_model: "Выбрать модель",
+  // Проверки загрузки и визуального состояния.
   expect_download: "Проверить: скачан файл",
   expect_single_window: "Проверить: одно окно",
   visual_check: "Визуальная проверка",
   expect_not_frozen: "Проверить: не завис",
-  // Расширенный набор (generic UI + чат-домен + агенты + файл).
+  // Универсальные действия и проверки интерфейса.
   reload_page: "Перезагрузить страницу",
   press_key: "Нажать клавишу",
   expect_url: "Проверить: URL",
   expect_hidden: "Проверить: элемент скрыт",
   expect_count: "Проверить: количество",
   expect_attribute: "Проверить: атрибут",
-  rename_chat: "Переименовать чат",
-  delete_chat: "Удалить чат",
-  regenerate: "Перегенерировать ответ",
-  reply_message: "Ответить на сообщение",
-  delete_message: "Удалить сообщение",
-  create_agent: "Создать агента",
-  delete_agent: "Удалить агента",
-  upload_file: "Приложить файл",
   upload_asset: "Приложить тестовый файл",
   expect_image_output: "Проверить изображение-результат",
   // Крайний инструмент — произвольный JS в контексте страницы (задача #40).
@@ -67,10 +56,7 @@ export const STEP_GLYPH: Record<string, string> = {
   fill: "✎",
   expect_text: "≡",
   expect_no_errors: "⊘",
-  chat_ask: "✉",
-  chat_expect_reply: "↩",
   wait: "⏱",
-  select_model: "⚙",
   expect_download: "⇩",
   expect_single_window: "▢",
   visual_check: "◲",
@@ -81,14 +67,6 @@ export const STEP_GLYPH: Record<string, string> = {
   expect_hidden: "⊗",
   expect_count: "#",
   expect_attribute: "▦",
-  rename_chat: "✏",
-  delete_chat: "✕",
-  regenerate: "↺",
-  reply_message: "↰",
-  delete_message: "⌦",
-  create_agent: "✚",
-  delete_agent: "⊟",
-  upload_file: "⊕",
   upload_asset: "⇧",
   expect_image_output: "▣",
   eval_js: "λ",
@@ -104,7 +82,7 @@ export function isArrayParam(param: StepParamDoc): boolean {
   return param.type.endsWith("[]");
 }
 
-/** Параметр шага — число (например `seconds`, `minLength`)? */
+/** Параметр шага — число (например `seconds`, `count`)? */
 export function isNumberParam(param: StepParamDoc): boolean {
   return param.type === "number";
 }
@@ -271,17 +249,6 @@ export function validateDraftStep(
     }
   }
 
-  // chat_expect_reply.minLength — положительное целое (если задано).
-  if (step.type === "chat_expect_reply") {
-    const raw = step.minLength;
-    if (raw !== "" && raw !== undefined && raw !== null) {
-      const n = Number(raw);
-      if (Number.isNaN(n) || n <= 0 || !Number.isInteger(n)) {
-        errors.push("minLength — целое число больше 0.");
-      }
-    }
-  }
-
   return errors;
 }
 
@@ -348,8 +315,7 @@ export function normalizeSteps(
 
 /**
  * Короткое человекочитаемое резюме шага (для свёрнутой карточки таймлайна и
- * сводки перед сохранением). Тон — как в живой речи: «Открыть /chat»,
- * «Спросить бота: „…"», без технических подписей типа.
+ * сводки перед сохранением): действие и его цель без технической подписи типа.
  */
 export function describeDraftStep(step: DraftStep): string {
   const s = (name: string): string => readStringField(step, name);
@@ -370,14 +336,8 @@ export function describeDraftStep(step: DraftStep): string {
       return `Проверить текст: ${q(s("contains"))}`;
     case "expect_no_errors":
       return "Проверить: нет ошибок на странице";
-    case "chat_ask":
-      return `Спросить бота: ${q(s("message"))}`;
-    case "chat_expect_reply":
-      return "Дождаться ответа бота";
     case "wait":
       return `Пауза ${s("seconds") || "?"} с`;
-    case "select_model":
-      return `Выбрать модель ${q(s("model"))}`;
     case "expect_download":
       return `Проверить: скачан файл ${s("extension") || "—"}`;
     case "expect_single_window":
@@ -398,22 +358,10 @@ export function describeDraftStep(step: DraftStep): string {
       return `Проверить количество ${s("selector") || "—"}: ${s("comparison") || "eq"} ${s("count") || "?"}`;
     case "expect_attribute":
       return `Проверить атрибут ${s("attribute") || "—"} у ${s("selector") || "элемента"}`;
-    case "rename_chat":
-      return `Переименовать чат в ${q(s("title"))}`;
-    case "delete_chat":
-      return "Удалить текущий чат";
-    case "regenerate":
-      return "Перегенерировать ответ";
-    case "reply_message":
-      return `Ответить на сообщение: ${q(s("message"))}`;
-    case "delete_message":
-      return "Удалить сообщение";
-    case "create_agent":
-      return `Создать агента ${q(s("name"))}`;
-    case "delete_agent":
-      return `Удалить агента ${q(s("name"))}`;
-    case "upload_file":
-      return `Приложить файл ${s("fileName") ? q(s("fileName")) : "по умолчанию"}`;
+    case "upload_asset":
+      return `Приложить тестовый файл ${q(s("name") || s("assetId"))}`;
+    case "expect_image_output":
+      return `Проверить изображение ${q(s("name") || s("selector"))}`;
     case "eval_js":
       return s("label")
         ? q(s("label"))

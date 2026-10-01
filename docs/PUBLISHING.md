@@ -45,18 +45,19 @@ explicit approval; it cannot revoke a credential or erase copies others hold.
 Repeat the scan after remediation. No scanner can prove that all sensitive
 material has been found.
 
-## Confirm licenses and provenance
+## Preserve licenses and provenance
 
-- Choose an explicit project license only after the owner confirms the rights
-  to the code. This repository currently has no repository-level `LICENSE`
-- Review product-specific code and `packs/maracuya` separately. Source commits
-  and checksums establish identity, not redistribution permission
+- Include the repository's [MIT License](../LICENSE), copyright 2026 nssanta,
+  when distributing QA Vibe's original source, Atlas fixture, or demo pack
 - Keep upstream copyright and license notices. See
   [third-party notices](../THIRD_PARTY_NOTICES.md), including the fonts shipped
   with the panel. Regenerate notices when dependencies change
+- Review the provenance and license of any new dependency or source pack before
+  adding it. A checksum establishes payload identity, not redistribution rights
 - Keep screenshots genuinely attributable: synthetic local demo history,
-  executed local results and external practice-site evidence are labelled in
-  the READMEs and [example guide](examples/the-internet/README.md)
+  executed local results, the separate Atlas website preview, and external
+  practice-site evidence have different meanings. Preserve their captions and
+  the [external example guide](examples/the-internet/README.md)
 
 ## Verify the version being shared
 
@@ -70,5 +71,6 @@ npm audit
 Inspect both README languages, relative links, actual screenshots, and the
 public configuration examples. Record the tested commit and the integrations
 that were not exercised. The [verification matrix](VERIFICATION.md) explains
-the current coverage boundaries. Publish only after outstanding credential,
-privacy, provenance and license decisions are resolved by the maintainer.
+the current coverage boundaries. Resolve any credential, privacy, or third-party-notice findings before sharing.
+Publishing or changing repository visibility still requires the maintainer's
+explicit direction.

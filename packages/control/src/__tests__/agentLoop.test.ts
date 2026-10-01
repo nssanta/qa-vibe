@@ -49,7 +49,7 @@ function fakeLlm(replies: string[]): LlmClient & { calls: LlmCompleteOpts[] } {
 /** Fake web_fetch: всегда сконфигурирован, отдаёт заданный markdown. */
 function fakeWebFetch(
   result: WebFetchResult = {
-    markdown: '# Chat\n<textarea placeholder="Помаракуем?">',
+    markdown: '# Orders\n<input placeholder="Search orders">',
   },
 ): WebFetchClient & { calls: string[] } {
   const calls: string[] = [];
@@ -128,8 +128,8 @@ function collectEvents(): {
 
 const VALID_STEPS = [
   { type: "open_page", path: "/chat" },
-  { type: "chat_ask", message: "2+2?" },
-  { type: "chat_expect_reply", minLength: 1 },
+  { type: "fill", name: "Search", selector: "#search", value: "orders" },
+  { type: "element_visible", name: "Completion", text: "Done" },
 ];
 
 // ── (a) Полный успешный проход: web_fetch → inspect → dry_run → done ───────
@@ -272,6 +272,60 @@ test("runAgentSession: browser_inspect получает выбранную QA-с
 });
 
 // ── (b) dry_run с невалидными шагами → zod-ошибка модели, прогон НЕ стартует ─
+
+test("agent matrix requests fail before model calls or dry-run writes", async () => {
+  const { store, customScenarios, runs } = makeStore();
+  const llm = fakeLlm([]);
+  await assert.rejects(
+    runAgentSession(
+      {
+        llm,
+        webFetch: fakeWebFetch(),
+        store,
+        catalogPath: "/nonexistent/catalog.json",
+        runner: makeFakeRunner(runs),
+      },
+      { description: "Check the page", platforms: "firefox,webkit" },
+      () => {},
+    ),
+    /platforms matrix.*browser profile.*separate runs/,
+  );
+  assert.equal(llm.calls.length, 0);
+  assert.equal(customScenarios.docs.length, 0);
+  assert.equal(runs.docs.length, 0);
+});
+
+test("dry_run rejects an unexecuted matrix before creating a draft or run", async () => {
+  const { store, customScenarios, runs } = makeStore();
+  const { events, onEvent } = collectEvents();
+  const result = await runAgentSession(
+    {
+      llm: fakeLlm([
+        JSON.stringify({
+          tool: "dry_run",
+          args: { steps: VALID_STEPS, platforms: "firefox" },
+        }),
+      ]),
+      webFetch: fakeWebFetch(),
+      store,
+      catalogPath: "/nonexistent/catalog.json",
+      runner: makeFakeRunner(runs),
+      maxIterations: 1,
+    },
+    { description: "Check the page" },
+    onEvent,
+  );
+  assert.notEqual(result.stopReason, "done");
+  assert.equal(customScenarios.docs.length, 0);
+  assert.equal(runs.docs.length, 0);
+  const rejection = events.find(
+    (event) => event.type === "tool_result" && event.tool === "dry_run",
+  ) as Extract<AgentEvent, { type: "tool_result" }>;
+  assert.match(
+    rejection.result,
+    /platforms matrix.*browser profile.*separate runs/,
+  );
+});
 
 test("runAgentSession: невалидный dry_run не стартует; исправленный запускается один раз", async () => {
   const { store, customScenarios, runs } = makeStore();

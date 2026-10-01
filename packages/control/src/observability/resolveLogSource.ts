@@ -3,8 +3,7 @@
  * `GET /logs` — сначала пробует конфиг ИЗ ЦЕЛИ активного проекта (по `env`),
  * иначе — фолбэк на process-env (`QA_LOKI_*`/`QA_GRAFANA_*`, исторический
  * ЕДИНСТВЕННЫЙ источник, см. `loki.ts`). Порядок и фолбэк — по образцу
- * {@link gatewayTargetFromActiveProject} в `vault/gatewayTarget.ts` (та же
- * задача де-хардкода: данные проекта — приоритет, env — совместимость).
+ * данные проекта имеют приоритет над конфигурацией окружения.
  */
 
 import type { Store } from "../store/mongo.js";
@@ -32,7 +31,7 @@ export class TargetLogSourceError extends Error {
  *
  * Порядок:
  *  1. Ищем среди целей АКТИВНОГО проекта цель с `target.env === envName`
- *     (как {@link gatewayTargetFromActiveProject}). Если у неё задан
+ *     Если у неё задан
  *     `logSource` — строим провайдер из него (см. `providers.ts`):
  *       - `provider:"none"` ⇒ логи ЯВНО выключены для этой цели — возвращаем
  *         `null` БЕЗ фолбэка на env (явное решение владельца цели сильнее
@@ -47,7 +46,7 @@ export class TargetLogSourceError extends Error {
  *
  * Стор без поддержки проектов (неполный тестовый мок без коллекций
  * projects/settings) — трактуется как «активного проекта нет», молча уходим
- * в фолбэк на env (та же терпимость, что у `gatewayTargetFromActiveProject`).
+ * в фолбэк на env.
  *
  * @param store     Store (для резолва активного проекта/целей).
  * @param envName   Имя окружения (`env` query-параметра роута `/logs`).
@@ -70,7 +69,7 @@ export async function resolveLogSource(
   } catch {
     // Неполный/тестовый стор (нет коллекций projects/settings) — считаем,
     // что активного проекта нет, и просто уходим в фолбэк ниже (см.
-    // gatewayTargetFromActiveProject — тот же принцип терпимости).
+    // configured environment compatibility).
   }
 
   const target = project?.targets.find((t) => t.env === envName);

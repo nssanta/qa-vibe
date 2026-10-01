@@ -13,8 +13,8 @@ import { test } from "node:test";
 
 import { percentile, summarize } from "../load/stats";
 import {
-  assertProdSafety,
-  isProdHost,
+  assertTargetSafety,
+  isRemoteHost,
   MAX_CONCURRENCY,
   parseConcurrency,
   readLoadConfig,
@@ -62,40 +62,32 @@ test("summarize: пустой массив -> все поля 0 (без NaN)", (
 
 // ─── config.ts: прод-предохранитель ────────────────────────────────────────
 
-test("isProdHost: *.maracuya.ru и сам apex — прод; maracuya.dev/localhost — нет", () => {
-  assert.equal(isProdHost("chat.maracuya.ru"), true);
-  assert.equal(isProdHost("api.maracuya.ru"), true);
-  assert.equal(isProdHost("MARACUYA.RU"), true); // регистронезависимо
-  assert.equal(isProdHost("maracuya.ru"), true);
-  assert.equal(isProdHost("maracuya.dev"), false);
-  assert.equal(isProdHost("chat.maracuya.dev"), false);
-  assert.equal(isProdHost("localhost"), false);
-  // Не должно ложно срабатывать на хостах, которые просто СОДЕРЖАТ подстроку.
-  assert.equal(isProdHost("evilmaracuya.ru"), false);
+test("remote guard classifies every non-loopback hostname conservatively", () => {
+  for (const host of [
+    "example.test",
+    "dev.example.test",
+    "LOCALHOST.example.test",
+    "192.168.1.1",
+  ])
+    assert.equal(isRemoteHost(host), true);
+  for (const host of ["localhost", "LOCALHOST.", "127.0.0.1", "[::1]"])
+    assert.equal(isRemoteHost(host), false);
 });
-
-test("assertProdSafety: прод-хост БЕЗ allow — бросает", () => {
+test("remote load requires explicit opt-in; loopback does not", () => {
   assert.throws(
-    () => assertProdSafety("https://chat.maracuya.ru/x", false),
-    /ПРОД/,
+    () => assertTargetSafety("https://example.test", false),
+    /QA_LOAD_ALLOW_REMOTE/,
   );
+  assert.doesNotThrow(() => assertTargetSafety("https://example.test", true));
+  assert.doesNotThrow(() => assertTargetSafety("http://localhost:4174", false));
 });
-
-test("assertProdSafety: прод-хост С allow=true — не бросает", () => {
-  assert.doesNotThrow(() =>
-    assertProdSafety("https://chat.maracuya.ru/x", true),
-  );
-});
-
-test("assertProdSafety: не-прод хост — не бросает даже без allow", () => {
-  assert.doesNotThrow(() =>
-    assertProdSafety("https://chat.maracuya.dev/x", false),
-  );
-  assert.doesNotThrow(() => assertProdSafety("http://localhost:3000/x", false));
-});
-
-test("assertProdSafety: невалидный URL — бросает понятную ошибку", () => {
-  assert.throws(() => assertProdSafety("not-a-url", false), /QA_LOAD_URL/);
+test("load target rejects invalid URLs, other protocols and embedded credentials", () => {
+  for (const target of [
+    "not-a-url",
+    "ftp://localhost",
+    `https://${["synthetic-user", "synthetic-pass"].join(":")}@example.test`,
+  ])
+    assert.throws(() => assertTargetSafety(target, true), /QA_LOAD_URL/);
 });
 
 // ─── config.ts: readLoadConfig ──────────────────────────────────────────────
@@ -104,22 +96,22 @@ test("readLoadConfig: без QA_LOAD_URL — бросает (нет дефолт
   assert.throws(() => readLoadConfig({}), /QA_LOAD_URL/);
 });
 
-test("readLoadConfig: прод-хост без QA_LOAD_ALLOW_PROD — бросает", () => {
+test("readLoadConfig: прод-хост без QA_LOAD_ALLOW_REMOTE — бросает", () => {
   assert.throws(() =>
-    readLoadConfig({ QA_LOAD_URL: "https://chat.maracuya.ru/" }),
+    readLoadConfig({ QA_LOAD_URL: "https://remote.example.test/" }),
   );
 });
 
-test("readLoadConfig: прод-хост с QA_LOAD_ALLOW_PROD=1 — проходит", () => {
+test("readLoadConfig: прод-хост с QA_LOAD_ALLOW_REMOTE=1 — проходит", () => {
   const c = readLoadConfig({
-    QA_LOAD_URL: "https://chat.maracuya.ru/",
-    QA_LOAD_ALLOW_PROD: "1",
+    QA_LOAD_URL: "https://remote.example.test/",
+    QA_LOAD_ALLOW_REMOTE: "1",
   });
-  assert.equal(c.url, "https://chat.maracuya.ru/");
+  assert.equal(c.url, "https://remote.example.test/");
 });
 
 test("readLoadConfig: дефолты для не-прод хоста", () => {
-  const c = readLoadConfig({ QA_LOAD_URL: "https://chat.maracuya.dev/" });
+  const c = readLoadConfig({ QA_LOAD_URL: "http://127.0.0.1:4174/" });
   assert.equal(c.method, "GET");
   assert.deepEqual(c.headers, {});
   assert.equal(c.body, undefined);
@@ -133,7 +125,7 @@ test("readLoadConfig: дефолты для не-прод хоста", () => {
 
 test("readLoadConfig: QA_LOAD_ITERATIONS перекрывает QA_LOAD_DURATION_SEC", () => {
   const c = readLoadConfig({
-    QA_LOAD_URL: "https://x.maracuya.dev/",
+    QA_LOAD_URL: "http://127.0.0.1:4174/",
     QA_LOAD_ITERATIONS: "50",
     QA_LOAD_DURATION_SEC: "999",
   });
@@ -144,7 +136,7 @@ test("readLoadConfig: QA_LOAD_ITERATIONS перекрывает QA_LOAD_DURATION
 test("readLoadConfig: concurrency > MAX_CONCURRENCY — бросает (предохранитель от DoS)", () => {
   assert.throws(() =>
     readLoadConfig({
-      QA_LOAD_URL: "https://x.maracuya.dev/",
+      QA_LOAD_URL: "http://127.0.0.1:4174/",
       QA_LOAD_CONCURRENCY: String(MAX_CONCURRENCY + 1),
     }),
   );
@@ -152,7 +144,7 @@ test("readLoadConfig: concurrency > MAX_CONCURRENCY — бросает (пред
 
 test("readLoadConfig: QA_LOAD_HEADERS/QA_LOAD_BODY/QA_LOAD_METHOD парсятся", () => {
   const c = readLoadConfig({
-    QA_LOAD_URL: "https://x.maracuya.dev/",
+    QA_LOAD_URL: "http://127.0.0.1:4174/",
     QA_LOAD_METHOD: "post",
     QA_LOAD_HEADERS: '{"X-Test":"1","X-N":42}',
     QA_LOAD_BODY: '{"a":1}',
@@ -165,7 +157,7 @@ test("readLoadConfig: QA_LOAD_HEADERS/QA_LOAD_BODY/QA_LOAD_METHOD парсятс
 test("readLoadConfig: невалидный JSON в QA_LOAD_HEADERS — бросает", () => {
   assert.throws(() =>
     readLoadConfig({
-      QA_LOAD_URL: "https://x.maracuya.dev/",
+      QA_LOAD_URL: "http://127.0.0.1:4174/",
       QA_LOAD_HEADERS: "{not json",
     }),
   );
@@ -252,4 +244,20 @@ test("runLoad: warmup не попадает в измеряемую статис
   // ...но в результат попали только 3 измеряемых.
   assert.equal(result.totalRequests, 3);
   assert.equal(result.okCount, 3);
+});
+
+test("load requests reject redirects instead of following an unapproved target", async () => {
+  const config = readLoadConfig({
+    QA_LOAD_URL: "http://127.0.0.1:4174",
+    QA_LOAD_ITERATIONS: "1",
+    QA_LOAD_CONCURRENCY: "1",
+  });
+  const result = await runLoad(config, {
+    fetchImpl: (async (_url, init) => {
+      assert.equal(init?.redirect, "error");
+      throw new TypeError("Redirect refused");
+    }) as typeof fetch,
+  });
+  assert.equal(result.networkErrorCount, 1);
+  assert.equal(result.totalRequests, 1);
 });

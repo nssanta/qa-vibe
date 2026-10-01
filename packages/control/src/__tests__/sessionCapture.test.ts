@@ -8,6 +8,7 @@ import type { Store } from "../store/mongo.js";
 import { Vault } from "../vault/vault.js";
 import {
   BrowserSessionCaptureRegistry,
+  PlaywrightCaptureRuntime,
   type BrowserSessionCaptureRuntime,
 } from "../vault/browserSessionCapture.js";
 import { FakeCollection } from "./fakeMongo.js";
@@ -50,6 +51,10 @@ function makeApi(): {
   runtime: FakeCaptureRuntime;
   opened: string[];
   sessions: FakeCollection;
+  projects: FakeCollection;
+  settings: FakeCollection;
+  projectId: string;
+  vault: Vault;
 } {
   const vaultAccounts = new FakeCollection();
   const sessions = new FakeCollection();
@@ -104,6 +109,10 @@ function makeApi(): {
     runtime,
     opened,
     sessions,
+    projects,
+    settings,
+    projectId: String(projectId),
+    vault,
   };
 }
 
@@ -257,6 +266,277 @@ test("cancelled managed capture drops its frame and process-local record without
       `${api.url}/api/v1/qa/vault/session-captures/${id}/frame`,
     );
     assert.equal(frame.status, 404);
+  } finally {
+    await api.close();
+  }
+});
+
+test("managed capture requests IndexedDB along with cookies and localStorage", async () => {
+  let requested: unknown;
+  const state = {
+    cookies: [],
+    origins: [
+      {
+        origin: "https://qa.example",
+        localStorage: [],
+        indexedDB: [{ name: "auth" }],
+      },
+    ],
+  };
+  const runtime = new PlaywrightCaptureRuntime(
+    {} as never,
+    {
+      storageState: async (options: unknown) => {
+        requested = options;
+        return state;
+      },
+    } as never,
+    {} as never,
+  );
+  assert.deepEqual(await runtime.storageState(), state);
+  assert.deepEqual(requested, { indexedDB: true });
+});
+
+test("managed capture can save an IndexedDB-only login without inventing a cookie", async () => {
+  const api = makeApi();
+  api.runtime.storageState = async () => ({
+    cookies: [],
+    origins: [
+      {
+        origin: "https://qa.example",
+        localStorage: [],
+        indexedDB: [
+          {
+            name: "login",
+            version: 1,
+            stores: [
+              {
+                name: "session",
+                records: [{ key: "token", value: "private-indexed-state" }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  try {
+    const start = await json(
+      `${api.url}/api/v1/qa/vault/session-captures`,
+      "POST",
+      {
+        env: "dev",
+        role: "user",
+        email: "qa@example.test",
+        targetId: "target-dev",
+      },
+    );
+    assert.equal(start.status, 201);
+    const id = (start.json.capture as { id: string }).id;
+    const saved = await json(
+      `${api.url}/api/v1/qa/vault/session-captures/${id}/save`,
+      "POST",
+      { confirmed: true, authMethod: "oauth" },
+    );
+    assert.equal(saved.status, 201);
+    assert.equal(api.sessions.docs.length, 1);
+    assert.doesNotMatch(saved.text, /private-indexed-state/);
+    assert.doesNotMatch(
+      String(api.sessions.docs[0]?.storageStateEnc),
+      /private-indexed-state/,
+    );
+  } finally {
+    await api.close();
+  }
+});
+
+async function startCapture(api: ReturnType<typeof makeApi>) {
+  const started = await json(
+    `${api.url}/api/v1/qa/vault/session-captures`,
+    "POST",
+    {
+      env: "dev",
+      role: "user",
+      email: "qa@example.test",
+      targetId: "target-dev",
+    },
+  );
+  assert.equal(started.status, 201);
+  return (started.json.capture as { id: string }).id;
+}
+
+async function switchCaptureProject(
+  api: ReturnType<typeof makeApi>,
+  projectId?: string,
+) {
+  const id =
+    projectId ??
+    String(
+      (
+        await api.projects.insertOne({
+          name: "Second",
+          createdAt: new Date(),
+          targets: [],
+          packRefs: [{ id: "generic-web", version: "1" }],
+        })
+      ).insertedId,
+    );
+  await api.settings.updateOne({ _id: "active" }, { $set: { projectId: id } });
+  return id;
+}
+
+test("capture reads and actions are isolated after switching active projects", async () => {
+  const api = makeApi();
+  try {
+    const id = await startCapture(api);
+    await switchCaptureProject(api);
+    for (const [suffix, method, body] of [
+      ["", "GET", undefined],
+      ["/frame", "GET", undefined],
+      ["/input", "POST", { type: "key", text: "x" }],
+      ["/save", "POST", { confirmed: true }],
+      ["", "DELETE", undefined],
+    ] as const) {
+      const result = await json(
+        `${api.url}/api/v1/qa/vault/session-captures/${id}${suffix}`,
+        method,
+        body,
+      );
+      assert.equal(result.status, 404);
+      assert.doesNotMatch(
+        result.text,
+        /qa\.example|qa@example|synthetic-frame/,
+      );
+    }
+    assert.equal(api.sessions.docs.length, 0);
+    assert.equal(api.runtime.closed, false);
+    await switchCaptureProject(api, api.projectId);
+    const saved = await json(
+      `${api.url}/api/v1/qa/vault/session-captures/${id}/save`,
+      "POST",
+      { confirmed: true },
+    );
+    assert.equal(saved.status, 201);
+    assert.equal(api.sessions.docs[0]?.projectId, api.projectId);
+  } finally {
+    await api.close();
+  }
+});
+
+test(
+  "save claims synchronously: duplicate save and cancellation are rejected until the pinned write finishes",
+  { timeout: 5000 },
+  async () => {
+    const api = makeApi();
+    let started!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const original = api.runtime.storageState.bind(api.runtime);
+    let reads = 0;
+    api.runtime.storageState = async () => {
+      reads++;
+      started();
+      await blocked;
+      return original();
+    };
+    try {
+      const id = await startCapture(api);
+      const pending = json(
+        `${api.url}/api/v1/qa/vault/session-captures/${id}/save`,
+        "POST",
+        { confirmed: true },
+      );
+      await reading;
+      const duplicate = await json(
+        `${api.url}/api/v1/qa/vault/session-captures/${id}/save`,
+        "POST",
+        { confirmed: true },
+      );
+      assert.equal(duplicate.status, 409);
+      const cancelled = await json(
+        `${api.url}/api/v1/qa/vault/session-captures/${id}`,
+        "DELETE",
+      );
+      assert.equal(cancelled.status, 409);
+      const input = await json(
+        `${api.url}/api/v1/qa/vault/session-captures/${id}/input`,
+        "POST",
+        { type: "key", text: "x" },
+      );
+      assert.equal(input.status, 409);
+      assert.equal(api.runtime.closed, false);
+      const otherProject = await switchCaptureProject(api);
+      release();
+      assert.equal((await pending).status, 201);
+      assert.equal(reads, 1);
+      assert.equal(api.sessions.docs.length, 1);
+      assert.equal(api.sessions.docs[0]?.projectId, api.projectId);
+      assert.notEqual(api.sessions.docs[0]?.projectId, otherProject);
+      assert.equal((await api.vault.listSessions()).length, 0);
+    } finally {
+      release();
+      await api.close();
+    }
+  },
+);
+
+test("empty and failed capture reads release the saving claim for a safe retry", async () => {
+  const api = makeApi();
+  const original = api.runtime.storageState.bind(api.runtime);
+  let attempt = 0;
+  api.runtime.storageState = async () => {
+    attempt++;
+    if (attempt === 1) return { cookies: [], origins: [] };
+    if (attempt === 2) throw new Error("synthetic browser read failure");
+    return original();
+  };
+  try {
+    const id = await startCapture(api);
+    for (const expected of [409, 502, 201]) {
+      const result = await json(
+        `${api.url}/api/v1/qa/vault/session-captures/${id}/save`,
+        "POST",
+        { confirmed: true },
+      );
+      assert.equal(result.status, expected);
+    }
+    assert.equal(api.sessions.docs.length, 1);
+    assert.equal(api.sessions.docs[0]?.projectId, api.projectId);
+  } finally {
+    await api.close();
+  }
+});
+
+test("Vault write errors release the capture claim without allowing cross-project fallback", async () => {
+  const api = makeApi();
+  const original = api.vault.saveSession.bind(api.vault);
+  let attempts = 0;
+  api.vault.saveSession = async (...args: Parameters<Vault["saveSession"]>) => {
+    attempts++;
+    if (attempts === 1) throw new Error("synthetic write failure");
+    return original(...args);
+  };
+  try {
+    const id = await startCapture(api);
+    const failed = await json(
+      `${api.url}/api/v1/qa/vault/session-captures/${id}/save`,
+      "POST",
+      { confirmed: true },
+    );
+    assert.equal(failed.status, 502);
+    assert.equal(api.sessions.docs.length, 0);
+    const retry = await json(
+      `${api.url}/api/v1/qa/vault/session-captures/${id}/save`,
+      "POST",
+      { confirmed: true },
+    );
+    assert.equal(retry.status, 201);
+    assert.equal(api.sessions.docs[0]?.projectId, api.projectId);
   } finally {
     await api.close();
   }

@@ -46,7 +46,7 @@ test("loadConfig: local/proxy доступ панели fail-fast и custom allo
 
 test("suiteArgs: маппинг суит на аргументы Playwright", () => {
   assert.deepEqual(suiteArgs("all"), []);
-  assert.deepEqual(suiteArgs("web-auth"), ["--project", "web-auth"]);
+  assert.deepEqual(suiteArgs("atlas"), ["--project", "atlas"]);
   assert.deepEqual(suiteArgs("tests/web/settings"), ["tests/web/settings"]);
   assert.deepEqual(suiteArgs("web.chat-send"), ["--grep", "web.chat-send"]);
 });
@@ -86,83 +86,13 @@ test("suiteArgs: именованная суита резолвится файл
   assert.deepEqual(suiteArgs("daily", null), ["--grep", "daily"]);
 });
 
-test("suiteStages: all → гостевая стадия (workers 4) + авторизованная (workers 1)", async () => {
+test("suiteStages: all selects only the built-in Atlas runtime", async () => {
   const { suiteStages } = await import("../runner/runner.js");
   const stages = suiteStages("all");
-  assert.equal(stages.length, 2);
-  assert.equal(stages[0]?.workers, 4);
-  assert.equal(stages[1]?.workers, 1);
-  assert.ok(stages[1]?.args.includes("--project=web-auth"));
+  assert.deepEqual(stages, [{ args: ["--project=atlas"], workers: 4 }]);
 });
 
-test("maracuyaAllStages: запускает ровно 9 acceptance-проектов без setup", async () => {
-  const { maracuyaAllStages } = await import("../runner/runner.js");
-  const stages = maracuyaAllStages();
-  const projects = stages.flatMap((stage) =>
-    stage.args
-      .filter((arg) => arg.startsWith("--project="))
-      .map((arg) => arg.slice("--project=".length)),
-  );
-  assert.deepEqual(projects.sort(), [
-    "admin",
-    "telegram",
-    "unit",
-    "web-air",
-    "web-auth",
-    "web-free",
-    "web-guest",
-    "web-plus",
-    "web-pro",
-  ]);
-  assert.equal(projects.includes("setup"), false);
-  assert.ok(stages.every((stage) => stage.runtime === "maracuya"));
-});
-
-test("maracuyaSuiteStages: unit/tier резолвятся как Playwright projects, не grep", async () => {
-  const { maracuyaSuiteStages } = await import("../runner/runner.js");
-  assert.deepEqual(maracuyaSuiteStages("unit"), [
-    {
-      args: ["--project", "unit"],
-      workers: 4,
-      runtime: "maracuya",
-    },
-  ]);
-  assert.deepEqual(maracuyaSuiteStages("web-pro"), [
-    {
-      args: ["--project", "web-pro"],
-      workers: 1,
-      runtime: "maracuya",
-    },
-  ]);
-});
-
-test("maracuyaSuiteStages: legacy daily не исполняется поверх immutable v20", async () => {
-  const { maracuyaSuiteStages } = await import("../runner/runner.js");
-  assert.throws(
-    () => maracuyaSuiteStages("daily"),
-    /не определён в подключённом Maracuya pack/,
-  );
-});
-
-test("maracuyaAccountEnv: selected Vault user maps only to upstream email", async () => {
-  const { maracuyaAccountEnv } = await import("../runner/runner.js");
-  assert.deepEqual(
-    maracuyaAccountEnv(
-      { accountId: "qa-user@example.test", accountRole: "user" },
-      { source: "vault" },
-    ),
-    { E2E_USER_EMAIL: "qa-user@example.test" },
-  );
-  assert.deepEqual(
-    maracuyaAccountEnv(
-      { accountId: "qa-user@example.test", accountRole: "user" },
-      { source: "guest" },
-    ),
-    {},
-  );
-});
-
-test("suiteStages: файловая суита делится по tests/web/auth", async () => {
+test("suiteStages: catalogue membership resolves exact generic files", async () => {
   const { suiteStages } = await import("../runner/runner.js");
   const catalog = {
     suites: { daily: ["a", "b"] },
@@ -177,15 +107,17 @@ test("suiteStages: файловая суита делится по tests/web/aut
         id: "b",
         suites: ["daily"],
         kind: "auto",
-        sourceFile: "tests/web/auth/b.spec.ts",
+        sourceFile: "tests/atlas/b.spec.ts",
       },
     ],
   };
   const stages = suiteStages("daily", catalog);
-  assert.equal(stages.length, 2);
-  assert.deepEqual(stages[0]?.args, ["tests/web/a.spec.ts"]);
+  assert.equal(stages.length, 1);
+  assert.deepEqual(stages[0]?.args, [
+    "tests/atlas/b.spec.ts",
+    "tests/web/a.spec.ts",
+  ]);
   assert.equal(stages[0]?.workers, 4);
-  assert.equal(stages[1]?.workers, 1);
 });
 
 test("control socket uses loopback in local mode and explicit all-interface binding for proxy", async () => {

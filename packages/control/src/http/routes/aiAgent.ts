@@ -6,6 +6,7 @@
  */
 
 import { Router } from "express";
+import { managedPlatformsError } from "../../runner/managedPlatforms.js";
 import { randomUUID } from "node:crypto";
 import type { Store } from "../../store/mongo.js";
 import type { LlmClient } from "../../llm/client.js";
@@ -410,6 +411,11 @@ export function aiAgentRouter(deps: AiAgentRouterDeps): Router {
   const journals = new Map<string, AgentSessionJournal>();
 
   r.post("/ai/agent", async (req, res) => {
+    const matrixError = managedPlatformsError(req.body?.platforms);
+    if (matrixError) {
+      res.status(400).json({ error: matrixError });
+      return;
+    }
     if (!deps.llm) {
       res.status(503).json({ error: "LLM не сконфигурирован" });
       return;

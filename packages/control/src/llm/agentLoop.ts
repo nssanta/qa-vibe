@@ -17,6 +17,10 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { StepsSchema, stepsSchemaForPacks } from "@qa/catalog";
+import {
+  assertManagedPlatforms,
+  managedPlatformsError,
+} from "../runner/managedPlatforms.js";
 import type { Step } from "@qa/catalog";
 import type { LlmClient, LlmMessage } from "./client.js";
 import { formatIssues, stepsReference } from "./draft.js";
@@ -76,6 +80,8 @@ export type AgentStopReason =
 
 /** Входные данные сессии («на чём» и «про что» строить сценарий). */
 export interface AgentSessionInput {
+  /** Reserved for rejecting unsupported legacy matrix requests. */
+  platforms?: string;
   /** HTTP session id; also scopes the persistent browser and dry-run draft. */
   sessionId?: string;
   /** Описание намерения на русском (что проверить). */
@@ -260,42 +266,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-// ── Справочный текст для inspect{kind:"selectors"} ──────────────────────────
-
-/**
- * Сводка известных ориентиров DOM веб-чата (собрана вручную из page-object
- * слоя `packages/e2e/src/pages/*` — `ChatPage`, `Composer`, `MessageList`,
- * `Sidebar`, `LoginPage`, `ModelSwitcher` — как СПРАВОЧНЫЙ ТЕКСТ для промпта,
- * а НЕ импорт их исходников (e2e — чужая для агента область, см. ограничения
- * задачи). Актуальна для сценариев внутри этого продукта («чат»); для
- * произвольной внешней страницы (агент получил `url`) эти селекторы
- * НЕПРИМЕНИМЫ — тогда единственный источник правды — `web_fetch`/`inspect` по
- * реальному DOM той страницы.
- */
-const SELECTOR_REFERENCE = [
-  "Известные ориентиры DOM веб-чата этого продукта (используй как подсказку,",
-  "НЕ как гарантию — если сомневаешься, свежим web_fetch проверь реальный DOM):",
-  "",
-  "- Композер (поле ввода сообщения): placeholder «Помаракуем?» — element_visible/",
-  "  click/fill лучше через text, а не селектор.",
-  '- Кнопка отправки: атрибут data-state со значениями "send" (готова к отправке)',
-  '  и "generating" (идёт стрим ответа) — напр. expect_attribute на [data-state]',
-  "  или дождаться конкретного состояния через wait/expect_* по месту.",
-  "- Сообщения чата: каждое — контейнер с атрибутом data-chat-message-id.",
-  "- Кнопки действий над сообщением («Ещё», «Перегенерировать», «Ответить»,",
-  "  «$» разбивка стоимости) — по видимому тексту/тултипу, НЕ по CSS-классам.",
-  "- Сайдбар: кнопки «Новый чат» и «Настройки» — по видимому тексту. Вкладки",
-  "  «Чаты»/«Агенты»/«Папки» — тоже по тексту.",
-  "- Переключатель модели: диалог с заголовком «Change chat agent», открывается",
-  "  кликом по кнопке в шапке; опции — по видимому названию модели/агента.",
-  "- Форма входа (/auth/login): поле идентификатора — placeholder «Введите",
-  "  эл.почту или телефон»; кнопка сабмита — текст «Продолжить» или «Войти».",
-  "- Тосты/подтверждения — обычно точный текст: «Чат переименован», «Удалено».",
-  "",
-  "Правило: предпочитай видимый ТЕКСТ (text/name) CSS-селекторам везде, где это",
-  "возможно — текст переживает рефакторинг вёрстки, CSS-классы — нет.",
-].join("\n");
-
 // ── Системный промпт ─────────────────────────────────────────────────────────
 
 /** Строки протокола хода (формат ответа модели на каждом шаге). */
@@ -357,9 +327,6 @@ function protocolReference(): string {
 function systemPrompt(
   packRefs?: Array<{ id: string; version?: string }>,
 ): string {
-  const hasChatDsl = allStepTemplates(packRefs).some(
-    (template) => template.type === "chat_ask",
-  );
   return [
     "Ты — экспертный ИИ-ассистент по сборке автотест-сценариев веб-приложений.",
     "Держись сдержанного, точного тона опытного дворецкого: по делу, без воды,",
@@ -374,12 +341,6 @@ function systemPrompt(
     "Правила качества сценария:",
     "- Предпочитай видимый ТЕКСТ (параметр text/name) CSS-селекторам — текст",
     "  переживает рефакторинг вёрстки.",
-    ...(hasChatDsl
-      ? [
-          "- Для проверки ответа бота используй ПАРУ chat_ask + chat_expect_reply —",
-          "  не проверяй факт ответа никаким другим шагом.",
-        ]
-      : []),
     "- НИКОГДА не отмечай сценарий успешным (done), если dry_run прошёл на",
     "  белом/пустом/недогруженном экране — недостаточно того, что шаги",
     "  формально не упали; проверь, что проверки (element_visible/expect_*)",
@@ -573,9 +534,7 @@ async function runInspect(
     case "steps":
       return stepsReference(packRefs);
     case "selectors":
-      return packRefs?.some((ref) => ref.id === "maracuya")
-        ? SELECTOR_REFERENCE
-        : "Pack-specific selectors are not configured. Use browser_inspect and visible text from the real page.";
+      return "Use browser_inspect and selectors grounded in the real page. No application-specific selector presets are installed.";
     case "catalog": {
       const list = await listKnownScenarios(deps.store, deps.catalogPath);
       const filtered = query
@@ -879,6 +838,7 @@ export async function runAgentSession(
   input: AgentSessionInput,
   onEvent: (event: AgentEvent) => void | Promise<void>,
 ): Promise<AgentSessionResult> {
+  assertManagedPlatforms(input.platforms);
   const env = input.env && input.env.trim() !== "" ? input.env.trim() : "dev";
   const maxIterations = deps.maxIterations ?? DEFAULT_MAX_ITERATIONS;
   const timeBudgetMs = deps.timeBudgetMs ?? DEFAULT_TIME_BUDGET_MS;
@@ -1556,10 +1516,13 @@ async function executeTool(
           input.executionContext?.packRefs,
         ),
       };
-    case "dry_run":
+    case "dry_run": {
+      const matrixError = managedPlatformsError(args.platforms);
+      if (matrixError) return { result: matrixError };
       return {
         result: await runDryRun(deps, sessionId, env, args.steps, input),
       };
+    }
     default:
       return { result: `${tool} не поддерживается` };
   }

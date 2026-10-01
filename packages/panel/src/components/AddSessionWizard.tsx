@@ -1,14 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError } from "../api";
 import {
-  AUTH_METHOD_OPTIONS,
-  OAUTH_PROVIDER_OPTIONS,
   ROLE_OPTIONS,
   accountKey,
   cancelBrowserSessionCapture,
   createSession,
   listAccounts,
   type VaultAccount,
-  type VaultAuthMethod,
   type VaultRole,
 } from "../api/accounts";
 import { getActiveProject } from "../api/projects";
@@ -18,23 +16,9 @@ import { defaultSessionCookie } from "../target";
 import { Select } from "./Select";
 import { BrowserSessionCaptureWorkspace } from "./BrowserSessionCaptureWorkspace";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
+import { LocalSessionCaptureGuide } from "./LocalSessionCaptureGuide";
 
-/**
- * Мастер «Добавить сессию» — модалка по образцу `ScenarioGroupModal`
- * (оверлей + панель augmented-ui), но вместо списка внутренних auth-методов
- * показывает три понятных пользовательских пути:
- *  - войти в управляемом браузере (пока disabled: backend capture API отсутствует);
- *  - импортировать cookie или полный Playwright storageState;
- *  - advanced auto-login через локальный capture CLI.
- *
- * Pack-specific методы (OTP/OAuth/tier/admin/guest) не конкурируют с основным
- * выбором и убраны под «Для конкретного набора тестов».
- *
- * Плюс необязательный ШАГ 0 (см. `AccountPickStage` ниже) — когда мастер
- * запущен НЕ с карточки конкретного аккаунта (`account` не передан), а
- * standalone из шапки блока «Сессии» (в т.ч. когда аккаунтов ещё нет вовсе).
- */
-
+/** Generic session capture: managed browser, explicit import, or local manual CLI. */
 /**
  * Аккаунт-цель мастера: либо реальный `VaultAccount` из vault (с карточки),
  * либо вручную введённые `env`/`role`/`email` (standalone-запуск, когда
@@ -46,29 +30,6 @@ import { pushErrorToast, pushSuccessToast } from "./Toast";
  */
 type WizardAccount = Pick<VaultAccount, "env" | "role" | "email"> &
   Partial<Omit<VaultAccount, "env" | "role" | "email">>;
-
-/**
- * Команда `auth:capture` с подставленными env/email/ролью аккаунта — см.
- * `packages/e2e/src/auth/captureSession.ts` (единственный CLI, реально
- * читающий эти переменные: `resolveEmail`/`resolvePassword`/`isHeaded`/
- * `E2E_CAPTURE_ROLE`).
- */
-function captureCmd(
-  account: WizardAccount,
-  opts: { headed: boolean; withPasswordPlaceholder?: boolean },
-): string {
-  const parts = [
-    `QA_ENV=${account.env}`,
-    ...(opts.headed ? ["E2E_CAPTURE_HEADED=1"] : []),
-    `E2E_CAPTURE_EMAIL=${account.email}`,
-    ...(opts.withPasswordPlaceholder === true
-      ? ["E2E_CAPTURE_PASSWORD=<пароль>"]
-      : []),
-    `E2E_CAPTURE_ROLE=${account.role}`,
-    "npm run auth:capture --workspace @qa/e2e",
-  ];
-  return parts.join(" ");
-}
 
 /** Домены из storageState (уникальные, без ведущей точки) — для поля `domains` createSession. */
 function domainsFromStorageState(parsed: unknown): string[] {
@@ -85,46 +46,10 @@ function domainsFromStorageState(parsed: unknown): string[] {
   return Array.from(set);
 }
 
-async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-    pushSuccessToast("Команда скопирована в буфер");
-  } catch {
-    pushErrorToast("Не удалось скопировать — выдели текст вручную");
-  }
-}
-
-/** Копируемый блок команды (моноширинный, кнопка «Копировать» рядом). */
-function CopyableCmd({ cmd }: { cmd: string }): JSX.Element {
-  return (
-    <div className="acc-wizard-cmd-row">
-      <pre className="acc-guide__cmd acc-wizard-cmd">{cmd}</pre>
-      <button
-        type="button"
-        className="btn-sm"
-        onClick={() => void copyText(cmd)}
-      >
-        ⧉ Копировать
-      </button>
-    </div>
-  );
-}
-
-/** Глифы карточек способа (шаг 1) — монохромные символы в тон остальной панели. */
-const METHOD_GLYPH: Record<VaultAuthMethod, string> = {
-  password: "⚿",
-  otp: "✉",
-  "paste-token": "⊕",
-  oauth: "⇄",
-  "tier-seed": "◆",
-  "admin-token": "⚑",
-  guest: "○",
-};
-
-type WizardPath = "browser" | "import" | "auto" | VaultAuthMethod;
+type WizardPath = "browser" | "import" | "local";
 
 const MAIN_PATHS: Array<{
-  value: Extract<WizardPath, "browser" | "import" | "auto">;
+  value: WizardPath;
   glyph: string;
   title: string;
   description: string;
@@ -146,25 +71,23 @@ const MAIN_PATHS: Array<{
       "Если токен или JSON Playwright уже есть — сохранить его прямо сейчас.",
   },
   {
-    value: "auto",
+    value: "local",
     glyph: "⚙",
-    title: "Advanced: автовход",
+    title: "Локальный ручной захват",
     description:
-      "Технический вход по паролю через локальный capture CLI без ручного окна.",
+      "Войти вручную в видимом браузере на своей машине, затем импортировать файл.",
   },
 ];
 
-// ── Шаг 2: paste-token / admin-token — работают прямо из панели ────────────
+// ── Импорт готового состояния браузера ────────────────────────────────────
 
 /** Форма сохранения готовой сессии (cookie ИЛИ полный storageState JSON). */
 function TokenCaptureForm({
   account,
-  method,
   onClose,
   onCreated,
 }: {
   account: WizardAccount;
-  method: "paste-token" | "admin-token";
   onClose: () => void;
   onCreated: () => void;
 }): JSX.Element {
@@ -174,7 +97,7 @@ function TokenCaptureForm({
   // цели проекта, подходящей под env этого аккаунта (задача #47), а не из
   // значения, захардкоженного под один конкретный продукт. Недоступность
   // проектов (404/501/ещё не подгрузились) не страшна — defaultSessionCookie
-  // сам откатится на нейтральные плейсхолдеры ("session" / ".example.com").
+  // оставит домен пустым, если точная цель не определена.
   const activeProjectFetch = useFetch((signal) => getActiveProject(signal), {
     intervalMs: 30000,
   });
@@ -259,7 +182,7 @@ function TokenCaptureForm({
         role: account.role,
         email: account.email,
         storageState,
-        authMethod: method,
+        authMethod: "paste-token",
         ...(name.trim() !== "" ? { name: name.trim() } : {}),
         ...(label.trim() !== "" ? { label: label.trim() } : {}),
         ...(service.trim() !== "" ? { service: service.trim() } : {}),
@@ -409,156 +332,6 @@ function TokenCaptureForm({
 
 // ── Шаг 2: управляемый браузер / локальные инструкции ───────────────────────
 
-function PasswordInstruction({
-  account,
-}: {
-  account: WizardAccount;
-}): JSX.Element {
-  const cmd = captureCmd(account, {
-    headed: false,
-    withPasswordPlaceholder: true,
-  });
-  return (
-    <div className="acc-wizard-stage">
-      <p className="modal__body">
-        Программный вход по паролю — headless, без участия человека (нативный{" "}
-        <code>POST /users/login</code> изнутри страницы). Выполни ЛОКАЛЬНО в{" "}
-        <code>packages/e2e</code> (не из браузера панели):
-      </p>
-      <CopyableCmd cmd={cmd} />
-      <p className="hint">
-        Если обычный парольный вход для этого аккаунта не проходит (доп.
-        проверка) — запусти ручной захват с <code>E2E_CAPTURE_HEADED=1</code>{" "}
-        вместо пароля и войди в открывшемся окне сам (см. карточки
-        «OAuth»/«Email-код (OTP)» — команда та же, без пароля).
-      </p>
-      <p className="hint">
-        После захвата сессия автоматически попадёт в vault (см.{" "}
-        <code>uploadSessionToVault</code> в <code>auth:capture</code>) и
-        появится в списке выше.
-      </p>
-    </div>
-  );
-}
-
-function OtpInstruction({ account }: { account: WizardAccount }): JSX.Element {
-  const cmd = captureCmd(account, { headed: true });
-  return (
-    <div className="acc-wizard-stage">
-      <p className="modal__body">
-        Вход с email-кодом (OTP) этот мастер программно не проходит — запусти
-        ручной (headed) захват и введи код из настоящего письма в открывшемся
-        окне:
-      </p>
-      <CopyableCmd cmd={cmd} />
-      <p className="hint">
-        Автоматическое получение кода без ручного ввода (стратегия{" "}
-        <code>codeRetriever</code>: env/mongo/hitl/grafana, см.{" "}
-        <code>QA_CODE_STRATEGY</code>) используется только в фоновом{" "}
-        <code>global-setup</code> обычных прогонов e2e для тира «user» — в этом
-        ручном захвате код всё равно вводится руками из реального письма.
-      </p>
-      <p className="hint">После захвата сессия появится в списке выше.</p>
-    </div>
-  );
-}
-
-function OauthInstruction({
-  account,
-}: {
-  account: WizardAccount;
-}): JSX.Element {
-  const cmd = captureCmd(account, { headed: true });
-  const providerLabel =
-    account.oauthProvider !== undefined
-      ? OAUTH_PROVIDER_OPTIONS.find((o) => o.value === account.oauthProvider)
-          ?.label
-      : undefined;
-  return (
-    <div className="acc-wizard-stage">
-      <p className="modal__body">
-        OAuth (вход через соцпровайдера) программно не проходится — запусти
-        ручной (headed) захват и войди через провайдера в открывшемся окне:
-      </p>
-      <CopyableCmd cmd={cmd} />
-      <p className="hint">
-        {providerLabel !== undefined
-          ? `Провайдер аккаунта: «${providerLabel}» — выбери именно его в открывшемся окне.`
-          : "Провайдер аккаунта не указан в форме — выбери нужного соцпровайдера в открывшемся окне (поле «OAuth-провайдер» в форме аккаунта — только для учёта, на сам вход не влияет)."}
-      </p>
-      <p className="hint">
-        Окно закроется автоматически, как только приложение перестанет считать
-        вход гостевым. Сессия появится в списке выше.
-      </p>
-    </div>
-  );
-}
-
-function TierSeedInstruction({
-  account,
-}: {
-  account: WizardAccount;
-}): JSX.Element {
-  const plan = account.plan ?? "free";
-  const seedEmail = `qa-tier-${plan}@maracuya.dev`;
-  const seedCmd = `QA_ENV=${account.env} npm run test --workspace @qa/e2e -- --project=web-${plan}`;
-  const captureCmdStr = `QA_ENV=${account.env} E2E_CAPTURE_EMAIL=${seedEmail} E2E_CAPTURE_PASSWORD=<пароль сидинга> E2E_CAPTURE_ROLE=user npm run auth:capture --workspace @qa/e2e`;
-  const isSeedEmail = account.email === seedEmail;
-  return (
-    <div className="acc-wizard-stage">
-      <p className="modal__body">
-        Тарифный сидинг работает ТОЛЬКО для 4 фиксированных QA-аккаунтов (
-        <code>qa-tier-free/air/plus/pro@maracuya.dev</code>
-        ), не для произвольного email. Сидинг (upsert в Mongo + выставление
-        тарифа) происходит автоматически в начале ЛЮБОГО прогона e2e на
-        окружении с internal-seeding (dev/local) — например, для тарифа «{plan}
-        »:
-      </p>
-      <CopyableCmd cmd={seedCmd} />
-      <p className="hint">
-        Это не просто сидинг — команда прогонит и сами тесты тарифа «{plan}».
-        Побочным эффектом сеются/логинятся сразу все 4 тарифа (см.{" "}
-        <code>global-setup.ts</code> → <code>setupTierSession</code>), а
-        результат — ЛОКАЛЬНЫЙ storageState (<code>.auth/tier-{plan}.json</code>
-        ): в vault (этот список) он автоматически НЕ попадает.
-      </p>
-      <p className="modal__body">
-        Чтобы сессия появилась в этом списке — сохрани её отдельно тем же
-        паролем сидинга (см. переменную <code>E2E_TIER_SEED_PASSWORD</code> в{" "}
-        <code>packages/e2e/src/config.ts</code>):
-      </p>
-      <CopyableCmd cmd={captureCmdStr} />
-      {!isSeedEmail && (
-        <p className="hint">
-          Email этого аккаунта («{account.email}») отличается от тарифного
-          qa-аккаунта («{seedEmail}») — команды выше намеренно используют
-          тарифный email, а не email текущего аккаунта.
-        </p>
-      )}
-      <p className="hint">
-        После второй команды сессия появится в списке выше.
-      </p>
-    </div>
-  );
-}
-
-function GuestInstruction({ onClose }: { onClose: () => void }): JSX.Element {
-  return (
-    <div className="acc-wizard-stage">
-      <p className="modal__body">
-        Гостю сохранённая сессия не нужна — гостевой bootstrap выполняется
-        заново на каждый прогон (см. <code>global-setup.ts</code> →{" "}
-        <code>bootstrapGuest</code>). Сохранять здесь нечего.
-      </p>
-      <div className="modal__actions">
-        <button type="button" onClick={onClose}>
-          Понятно
-        </button>
-      </div>
-    </div>
-  );
-}
-
 // ── Шаг 0 (опционально): выбор/ввод аккаунта для standalone-запуска ────────
 
 /** Опции окружения для select шага 0 (тот же список, что и в форме аккаунта — см. AccountsSection). */
@@ -581,6 +354,13 @@ function AccountPickStage({
   onClose: () => void;
 }): JSX.Element {
   const accountsQuery = useFetch((signal) => listAccounts(signal));
+  const projectQuery = useFetch((signal) => getActiveProject(signal));
+  const envOptions = [
+    ...new Set([
+      ...(projectQuery.data?.project.targets.map((target) => target.env) ?? []),
+      ...KNOWN_ENVS,
+    ]),
+  ];
   const accounts = accountsQuery.data?.accounts ?? [];
 
   const [mode, setMode] = useState<"existing" | "manual">(
@@ -660,12 +440,18 @@ function AccountPickStage({
         <div className="acc-wizard-fields-row">
           <label>
             Окружение
-            <Select
+            <input
               value={env}
-              onChange={setEnv}
-              options={WIZARD_ENV_OPTIONS}
-              ariaLabel="Окружение"
+              onChange={(event) => setEnv(event.target.value)}
+              list="session-environments"
+              maxLength={120}
+              required
             />
+            <datalist id="session-environments">
+              {envOptions.map((value) => (
+                <option key={value} value={value} />
+              ))}
+            </datalist>
           </label>
           <label>
             Роль
@@ -720,7 +506,7 @@ export function AddSessionWizard({
   /** Не задан ⇒ standalone-запуск: мастер первым шагом сам спросит аккаунт. */
   account?: WizardAccount;
   onClose: () => void;
-  /** Сессия сохранена (paste-token/admin-token) — обновить список сессий. */
+  /** Сессия сохранена — обновить список сессий. */
   onCreated: () => void;
 }): JSX.Element {
   const [target, setTarget] = useState<WizardAccount | null>(account ?? null);
@@ -728,26 +514,58 @@ export function AddSessionWizard({
   // Нужен именно ref: Escape/клик по фону должны освободить удалённый
   // headless Chromium до размонтирования модалки.
   const activeCaptureId = useRef<string | null>(null);
+  const captureSavingRef = useRef(false);
+  const [captureSaving, setCaptureSaving] = useState(false);
+  const dismissInFlight = useRef(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [dismissError, setDismissError] = useState<string | null>(null);
+  const onCaptureSavingChange = useCallback((saving: boolean): void => {
+    captureSavingRef.current = saving;
+    setCaptureSaving(saving);
+  }, []);
   const standalone = account === undefined;
 
-  const releaseActiveCapture = (): void => {
+  const dismiss = (afterCancel: () => void): void => {
+    if (captureSavingRef.current || dismissInFlight.current) return;
     const captureId = activeCaptureId.current;
-    activeCaptureId.current = null;
-    if (captureId !== null) {
-      // Не ждём сеть при закрытии UI. DELETE безопасен для уже отменённой или
-      // сохранённой capture, а модалка не должна зависнуть из-за сети.
-      void cancelBrowserSessionCapture(captureId).catch(() => {});
+    if (captureId === null) {
+      // Startup may still be pending. Its existing unmount handler will cancel
+      // a late response, so this path remains immediately dismissible.
+      afterCancel();
+      return;
     }
+    dismissInFlight.current = true;
+    setCancelling(true);
+    setDismissError(null);
+    void cancelBrowserSessionCapture(captureId)
+      .then(() => {
+        activeCaptureId.current = null;
+        afterCancel();
+      })
+      .catch((cause: unknown) => {
+        if (cause instanceof ApiError && cause.status === 404) {
+          // Expired, deleted or outside the current project: no accessible
+          // capture remains here. Dismiss without claiming server cancellation.
+          activeCaptureId.current = null;
+          afterCancel();
+          return;
+        }
+        setDismissError(
+          `Не удалось отменить вход: ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      })
+      .finally(() => {
+        dismissInFlight.current = false;
+        setCancelling(false);
+      });
   };
 
   const closeWizard = (): void => {
-    releaseActiveCapture();
-    onClose();
+    dismiss(onClose);
   };
 
   const backToMethodChoice = (): void => {
-    if (method === "browser") releaseActiveCapture();
-    setMethod(null);
+    dismiss(() => setMethod(null));
   };
 
   // Escape закрывает мастер целиком (в дополнение к клику по подложке) — на
@@ -758,15 +576,8 @@ export function AddSessionWizard({
   const methodLabel =
     method === null
       ? null
-      : (MAIN_PATHS.find((path) => path.value === method)?.title ??
-        AUTH_METHOD_OPTIONS.find((option) => option.value === method)?.label ??
-        method);
-  const showBareClose =
-    method !== null &&
-    method !== "guest" &&
-    method !== "import" &&
-    method !== "paste-token" &&
-    method !== "admin-token";
+      : (MAIN_PATHS.find((path) => path.value === method)?.title ?? method);
+  const showBareClose = method === "local" || method === "browser";
 
   // Шаг 0 (только standalone, пока аккаунт-цель ещё не выбран/не введён).
   if (target === null) {
@@ -811,6 +622,21 @@ export function AddSessionWizard({
         <p className="modal__body hint">
           {target.env} · {target.role} · {target.email}
         </p>
+        {captureSaving && (
+          <p className="hint" role="status">
+            Сохраняем сессию. Дождитесь результата перед закрытием.
+          </p>
+        )}
+        {cancelling && (
+          <p className="hint" role="status">
+            Закрываем временный браузер…
+          </p>
+        )}
+        {dismissError && (
+          <div className="banner banner--error" role="alert">
+            {dismissError}
+          </div>
+        )}
 
         {method === null ? (
           <>
@@ -840,44 +666,6 @@ export function AddSessionWizard({
                 </button>
               ))}
             </div>
-            <details className="acc-wizard-advanced">
-              <summary>
-                Для конкретного набора тестов: OTP, OAuth, тарифы и admin
-              </summary>
-              <p className="hint">
-                Эти способы зависят от auth-адаптера и возможностей
-                исходных автотестов конкретного продукта. Они не являются общим способом для
-                любого сайта.
-              </p>
-              <div className="acc-wizard-methods">
-                {AUTH_METHOD_OPTIONS.filter((option) =>
-                  [
-                    "otp",
-                    "oauth",
-                    "tier-seed",
-                    "admin-token",
-                    "guest",
-                  ].includes(option.value),
-                ).map((option) => (
-                  <button
-                    type="button"
-                    key={option.value}
-                    className="acc-wizard-method"
-                    onClick={() => setMethod(option.value)}
-                  >
-                    <span
-                      className="acc-wizard-method__glyph"
-                      aria-hidden="true"
-                    >
-                      {METHOD_GLYPH[option.value] ?? "◇"}
-                    </span>
-                    <span className="acc-wizard-method__label">
-                      {option.label}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </details>
             {standalone && (
               <button
                 type="button"
@@ -893,6 +681,7 @@ export function AddSessionWizard({
             <button
               type="button"
               className="link-button acc-wizard-back"
+              disabled={captureSaving || cancelling}
               onClick={backToMethodChoice}
             >
               ← назад к выбору способа
@@ -906,38 +695,17 @@ export function AddSessionWizard({
                 onCaptureActiveChange={(id) => {
                   activeCaptureId.current = id;
                 }}
+                onSavingChange={onCaptureSavingChange}
               />
             )}
             {method === "import" && (
               <TokenCaptureForm
                 account={target}
-                method="paste-token"
                 onClose={closeWizard}
                 onCreated={onCreated}
               />
             )}
-            {method === "paste-token" && (
-              <TokenCaptureForm
-                account={target}
-                method="paste-token"
-                onClose={closeWizard}
-                onCreated={onCreated}
-              />
-            )}
-            {method === "admin-token" && (
-              <TokenCaptureForm
-                account={target}
-                method="admin-token"
-                onClose={closeWizard}
-                onCreated={onCreated}
-              />
-            )}
-            {method === "guest" && <GuestInstruction onClose={closeWizard} />}
-            {method === "auto" && <PasswordInstruction account={target} />}
-            {method === "password" && <PasswordInstruction account={target} />}
-            {method === "otp" && <OtpInstruction account={target} />}
-            {method === "oauth" && <OauthInstruction account={target} />}
-            {method === "tier-seed" && <TierSeedInstruction account={target} />}
+            {method === "local" && <LocalSessionCaptureGuide />}
           </>
         )}
 
@@ -957,6 +725,7 @@ export function AddSessionWizard({
             <button
               type="button"
               className="modal__btn-ghost"
+              disabled={captureSaving || cancelling}
               onClick={closeWizard}
             >
               Закрыть

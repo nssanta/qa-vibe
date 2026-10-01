@@ -37,7 +37,9 @@ export function ServerLogsTab({
   /** Сервисы по умолчанию (relatedServices сценариев прогона), редактируемо. */
   defaultServices: string[];
 }): JSX.Element {
-  const [servicesInput, setServicesInput] = useState(defaultServices.join(", "));
+  const [servicesInput, setServicesInput] = useState(
+    defaultServices.join(", "),
+  );
   const [minutes, setMinutes] = useState("15");
   const [contains, setContains] = useState("");
   const [lines, setLines] = useState<ServerLogLine[] | null>(null);
@@ -101,12 +103,17 @@ export function ServerLogsTab({
             className="server-logs-tab__input"
             value={servicesInput}
             onChange={(e) => setServicesInput(e.target.value)}
-            placeholder="llm-orchestrator, api-gateway"
+            placeholder="web, api, worker"
           />
         </label>
         <label className="server-logs-tab__field">
           <span className="hint">Окно</span>
-          <Select value={minutes} onChange={setMinutes} options={MINUTES_OPTIONS} ariaLabel="Окно логов" />
+          <Select
+            value={minutes}
+            onChange={setMinutes}
+            options={MINUTES_OPTIONS}
+            ariaLabel="Окно логов"
+          />
         </label>
         <label className="server-logs-tab__field server-logs-tab__field--grow">
           <span className="hint">Фильтр (подстрока)</span>
@@ -118,7 +125,12 @@ export function ServerLogsTab({
             placeholder="необязательно…"
           />
         </label>
-        <button type="button" className="btn-sm" onClick={() => void load()} disabled={loading}>
+        <button
+          type="button"
+          className="btn-sm"
+          onClick={() => void load()}
+          disabled={loading}
+        >
           {loading ? "Загружаю…" : "↻ Загрузить логи"}
         </button>
       </div>
@@ -127,29 +139,44 @@ export function ServerLogsTab({
 
       {notConfigured && (
         <div className="banner banner--info">
-          Логи для окружения «{env}» не настроены на бэке (нет доступа к Grafana/Loki для этого стенда).
+          Логи для окружения «{env}» не настроены на бэке (нет доступа к
+          Grafana/Loki для этого стенда).
         </div>
       )}
 
       {loading && lines === null && <p className="hint">Загружаю логи…</p>}
 
-      {!loading && !notConfigured && error === null && lines !== null && lines.length === 0 && (
-        <div className="empty-state">
-          <div className="empty-state__title">▸ Нет событий этого типа для прогона</div>
-          <div className="empty-state__hint">
-            За выбранное окно строк не найдено — попробуйте расширить окно или проверить список сервисов.
+      {!loading &&
+        !notConfigured &&
+        error === null &&
+        lines !== null &&
+        lines.length === 0 && (
+          <div className="empty-state">
+            <div className="empty-state__title">
+              ▸ Нет событий этого типа для прогона
+            </div>
+            <div className="empty-state__hint">
+              За выбранное окно строк не найдено — попробуйте расширить окно или
+              проверить список сервисов.
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {!loading && lines === null && !notConfigured && error === null && defaultServices.length === 0 && (
-        <div className="empty-state">
-          <div className="empty-state__title">▸ Впишите сервисы и нажмите «Загрузить логи»</div>
-          <div className="empty-state__hint">
-            У сценариев прогона нет привязанных сервисов (relatedServices) — угадать список неоткуда.
+      {!loading &&
+        lines === null &&
+        !notConfigured &&
+        error === null &&
+        defaultServices.length === 0 && (
+          <div className="empty-state">
+            <div className="empty-state__title">
+              ▸ Впишите сервисы и нажмите «Загрузить логи»
+            </div>
+            <div className="empty-state__hint">
+              У сценариев прогона нет привязанных сервисов (relatedServices) —
+              угадать список неоткуда.
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
       {lines !== null && lines.length > 0 && (
         <div className="table-wrap">

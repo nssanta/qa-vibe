@@ -18,32 +18,25 @@ import { FakeCollection } from "./fakeMongo.js";
 const CATALOG = {
   suites: {},
   scenarios: [
-    { id: "g1", kind: "auto", sourceFile: "tests/web/g1.spec.ts" },
-    { id: "g2", kind: "auto", sourceFile: "tests/web/g1.spec.ts" }, // тот же файл
-    { id: "a1", kind: "auto", sourceFile: "tests/web/auth/a1.spec.ts" },
+    { id: "g1", kind: "auto", sourceFile: "tests/atlas/g1.spec.ts" },
+    { id: "g2", kind: "auto", sourceFile: "tests/atlas/g1.spec.ts" }, // тот же файл
+    { id: "a1", kind: "auto", sourceFile: "tests/atlas/a1.spec.ts" },
     { id: "m1", kind: "manual" }, // ручной — без файла
   ],
 };
 
-test("scenarioStages: делит на гостевую (w4) и авторизованную (w1) стадии", () => {
+test("scenarioStages: deduplicates explicit generic catalogue files without product inference", () => {
   const { stages, unknownIds } = scenarioStages(["g1", "g2", "a1"], CATALOG);
-  assert.equal(stages.length, 2);
-  // Гостевая стадия: уникализированный файл, workers=4.
-  assert.deepEqual(stages[0]?.args, ["tests/web/g1.spec.ts"]);
-  assert.equal(stages[0]?.workers, 4);
-  // Авторизованная стадия: файл + --project=web-auth, workers=1.
-  assert.deepEqual(stages[1]?.args, [
-    "tests/web/auth/a1.spec.ts",
-    "--project=web-auth",
+  assert.deepEqual(stages, [
+    { args: ["tests/atlas/a1.spec.ts", "tests/atlas/g1.spec.ts"], workers: 4 },
   ]);
-  assert.equal(stages[1]?.workers, 1);
   assert.deepEqual(unknownIds, []);
 });
 
 test("scenarioStages: неизвестные и ручные id уходят в unknownIds", () => {
   const { stages, unknownIds } = scenarioStages(["g1", "m1", "nope"], CATALOG);
   assert.equal(stages.length, 1);
-  assert.deepEqual(stages[0]?.args, ["tests/web/g1.spec.ts"]);
+  assert.deepEqual(stages[0]?.args, ["tests/atlas/g1.spec.ts"]);
   assert.deepEqual(unknownIds, ["m1", "nope"]);
 });
 
