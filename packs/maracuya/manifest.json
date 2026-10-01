@@ -24,7 +24,6 @@
     "telegram"
   ],
   "source": {
-    "path": "/mnt/ssd1tb/___PROGRAMS/1_RABOTA/2026/may_2026/e2e-qa/e2e",
     "commit": "50beefa6a49bd333efdf7dc96b3b855d10f4cabd",
     "suiteVersion": "2026-08-04-full-v21",
     "sourceOnlyChecksum": "8f42e359c830b34c3a9d7231ebf50701d03e142d5ca1a09d811fb8d1efaaa7f5",

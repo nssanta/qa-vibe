@@ -2,8 +2,9 @@
 
 `source-v21/` is the current immutable source-only snapshot of the real
 acceptance suite. `source-v8/`, `source-v9/` and `source-v20/` remain available
-only for historical run compatibility. No snapshot contains environment files, browser state,
-credentials, reports or dependencies. Platform runtime configuration and
+only for historical run compatibility. The source-only import excludes environment files, browser state, reports and
+dependencies. Historical versions still require a separate publication/privacy
+review; an importer check is not a complete secret audit. Platform runtime configuration and
 credentials come from the project target and encrypted vault.
 
 The current importer also excludes upstream `tests-local/` and
@@ -17,9 +18,14 @@ the nine explicit acceptance projects. Its stable test IDs are built from
 Reproducible verification:
 
 ```bash
-npm run sync:maracuya-pack
+MARACUYA_E2E_SOURCE=/path/to/authorized/upstream-checkout npm run sync:maracuya-pack
 npm run audit:maracuya-pack
 ```
+
+The importer requires an explicit `MARACUYA_E2E_SOURCE`; no maintainer-machine
+path is embedded in the manifest. Source commits and checksums identify the
+payload but do not establish redistribution rights. Confirm those rights with
+the owner before publishing this pack; no upstream license is declared here.
 
 To create a new immutable snapshot after deliberately bumping the manifest
 version and runtime paths, use `npm run sync:maracuya-pack -- --write`. The

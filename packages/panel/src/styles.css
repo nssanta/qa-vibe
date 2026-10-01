@@ -1,15 +1,6 @@
-/* QA-панель — арт-дирекция «Фосфор»: ретро-терминал бортового компьютера
-   (Fallout Pip-Boy / Alien Nostromo). Фосфорное свечение, моноширинный шрифт
-   ВЕЗДЕ, символьные рамки, scanlines, ASCII-бары, курсор. Эталон характера —
-   design/tasting.html секция .vb (утверждена заказчиком).
-
-   Три темы через data-theme на <html> (см. hooks.ts useTheme):
-     phosphor-green (дефолт) — зелёный фосфор #7fffcf на #05080a;
-     phosphor-amber — тот же характер в янтаре (Pip-Boy amber);
-     classic-dark — строгая тёмная БЕЗ фосфора/scanlines/свечений (для консерваторов).
-
-   Весь «фосфорный слой» (свечение, scanlines, символы, ASCII) завязан на
-   селектор :root[data-theme^="phosphor"] и токены — classic-dark его НЕ наследует. */
+/* Theme tokens for the QA panel. Studio is the default theme selected by
+   useTheme; legacy terminal themes remain available. Phosphor-specific
+   decoration is scoped to its theme selector so neutral themes stay plain. */
 
 :root,
 :root[data-theme="phosphor-green"] {
@@ -24,7 +15,7 @@
   --text-muted: #64c9a0;
   --shadow: 0 18px 40px -22px rgba(0, 0, 0, 0.8);
 
-  /* Плоские тёмные поверхности с лёгкой зелёной заливкой — как в эталоне .vb. */
+  /* Flat dark surfaces with a subtle green tint for terminal themes. */
   --panel-grad: linear-gradient(
     180deg,
     rgba(20, 60, 45, 0.14),

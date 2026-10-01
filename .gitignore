@@ -4,9 +4,16 @@ dist/
 test-results/
 playwright-report/
 blob-report/
+# Local credentials; keep deliberately scrubbed examples publishable.
 .env
+.env.*
+/env.*
 env.dev
 env.prod
+!.env.example
+!.env.*.example
+!/env.example
+!/env.*.example
 *.log
 artifacts/
 packages/catalog/catalog.json
@@ -20,3 +27,11 @@ design/*shots/
 # Isolated platform test output
 platform-report/
 platform-results/
+
+# Local publication/security scan reports can contain sensitive matches.
+.gitleaks.json
+gitleaks.json
+.gitleaks-report.*
+gitleaks-report.*
+gitleaks.*.json
+secret-scan-results/

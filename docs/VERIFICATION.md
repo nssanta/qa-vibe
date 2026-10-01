@@ -1,6 +1,8 @@
 # Verification report · 2026-10-01
 
-This report describes the local and explicitly opted-in public practice checks performed for the workspace-polish change. GitHub Actions workflows were removed at the repository owner’s request. It is not a certification of every integration or a live target product.
+This reference records local checks and an explicitly opted-in public practice example. Checks run locally; no GitHub Actions workflow is required. It is not a certification of every integration or a live target product.
+
+Recorded behavioral baseline: [`60da8b2`](https://github.com/nssanta/qa-vibe/commit/60da8b2805c031ff01324c27bd723bb179fb66f0). These are dated results, not a live coverage badge. Re-run the commands below for a later revision.
 
 ## Environment and method
 
@@ -33,8 +35,6 @@ npm run screenshots
 - `npm run screenshots`: four real panel screenshots generated and visually reviewed
 - Shell syntax and relative documentation links checked successfully
 
-The first expanded browser pass exposed queued-cancellation and occupied-port bugs; both were fixed, given regression tests, independently re-reviewed, and the complete suite was rerun successfully. The passing result above is from that final rerun, not a subset or an earlier revision.
-
 ## Real external practice-site results
 
 After the local regression pass, QA Vibe executed the [The Internet Dynamic Controls example](https://the-internet.herokuapp.com/dynamic_controls) through its real project API and runner. The [upstream application](https://github.com/saucelabs/the-internet) is expressly intended for automation practice.
@@ -45,7 +45,7 @@ After the local regression pass, QA Vibe executed the [The Internet Dynamic Cont
 - Captured evidence includes genuine panel screenshots, the actual runner video frame, original failure screenshot, and separately labelled read-only target preview
 - [Exact scenarios, result metadata and reproduction](examples/the-internet/README.md)
 
-The initial network-restricted attempt was not counted as success. An opt-in test-harness option preserves existing standard proxy routing for this example; it changes no network settings and still excludes application/LLM credentials. Two new pure environment tests cover the default isolation and explicit opt-in behavior.
+The external example explicitly preserves existing standard proxy routing where needed; it changes no network settings and still excludes application/LLM credentials. Pure environment tests cover default isolation and the opt-in behavior.
 
 ## Coverage boundaries
 

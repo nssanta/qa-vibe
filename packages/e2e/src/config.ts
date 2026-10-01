@@ -71,19 +71,14 @@ export const auth = {
 
 /**
  * Grafana/Loki-доступ для стратегии кода `grafana` (см. `auth.codeStrategy`
- * и `src/auth/grafana.ts`): вычитываем одноразовый код логина из логов
- * gateway через datasource-proxy Grafana, без доступа к Mongo/почте —
- * актуально там, где прямой Mongo недоступен (напр. прод, см.
- * `env/profiles.ts` — там `codeRetrieval` профиля `prod` остаётся `env` по
- * умолчанию, `grafana` включается точечным оверрайдом QA_CODE_STRATEGY).
- * Наша Grafana принимает HTTP Basic Auth напрямую на все API-эндпоинты (см.
- * CLAUDE.md, раздел «Доступ к логам» — проверено вживую), поэтому отдельного
- * cookie-логина не требуется.
- * `gatewayContainer` — значение лейбла `service_name` в Loki для gateway
- * (НЕ Docker `container`, несмотря на историческое имя переменной): прод —
- * суффикс `-ru` (`api-gateway-ru`), dev-стенд — суффикс `-dev`
- * (`api-gateway-dev`). `lokiDatasource` — uid датасорса Loki; пусто —
- * автоопределение по типу (общий uid для prod/dev см. в CLAUDE.md).
+ * и `src/domains/maracuya/grafanaCode.ts`): получает тестовый код логина
+ * из разрешённого источника логов gateway через Grafana datasource-proxy.
+ * Адаптер требует HTTP Basic Auth на соответствующих API-маршрутах Grafana;
+ * отдельный cookie-логин не реализован. Включайте его только с разрешением
+ * на доступ к логам и аккаунту выбранного тестового окружения.
+ * `gatewayContainer` — значение лейбла `service_name` в Loki для gateway,
+ * а не Docker container. `lokiDatasource` — UID датасорса Loki; пустое
+ * значение включает автоопределение по типу. Укажите параметры своего стенда.
  */
 export const grafana = {
   url: env("GRAFANA_URL", "https://grafana.maracuya.ru"),

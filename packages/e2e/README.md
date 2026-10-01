@@ -30,7 +30,7 @@ npm run test:platform
 4. Provide only the session/authentication inputs required by the selected tests
 5. Check spend/destructive behavior before opting in to it
 
-No working credentials are included. Do not commit `.env`, storage-state files, session cookies, or generated reports.
+Provide test credentials through local configuration; never commit them. Do not commit `.env`, storage-state files, session cookies, or generated reports.
 
 For a separately running local product stack, an explicit POSIX-shell invocation looks like this:
 

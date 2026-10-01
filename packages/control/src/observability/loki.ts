@@ -1,5 +1,5 @@
 /**
- * Клиент Loki через Grafana datasource-proxy (как в CLAUDE.md §9 платформы):
+ * Клиент Loki через Grafana datasource-proxy:
  * `GET {grafana}/api/datasources/proxy/uid/{uid}/loki/api/v1/query_range`
  * с Basic-auth. Используется для автоприкладывания логов сервисов к упавшим
  * прогонам (по `relatedServices` из «головы» сценария) и для логов on-demand
@@ -8,17 +8,11 @@
  * Суффиксы лейблов сервисов различаются по стендам:
  *   prod → `-ru` / `-ru-prod`, dev → `-dev` (например `llm-orchestrator-dev`).
  *
- * ИСТОРИЧЕСКИ единственный источник логов control-plane (резолв ТОЛЬКО по
- * process-env `QA_GRAFANA_*`/`QA_LOKI_*`, см. {@link lokiTargetFromEnv}).
- * Задача #42 (гибкие/подключаемые провайдеры логов — платформа НЕ привязана
- * к Grafana/Loki) добавила провайдер-абстракцию поверх ({@link LogProvider}
- * в `logSource.ts`, реестр в `providers.ts`, резолв в `resolveLogSource.ts`):
- * `queryLoki`/`lokiTargetFromEnv` НИЖЕ остаются как есть (сигнатуры и
- * поведение не менялись, кроме опционального `fetchImpl` для тестов) — это
- * именно ФОЛБЭК-ветка резолвера, обеспечивающая обратную совместимость
- * («работал только env — продолжает работать один в один»). Сама сборка
- * LogQL-запроса/парсинг ответа вынесены в общий `logql.ts` — им же
- * пользуются НОВЫЕ провайдеры, чтобы не дублировать логику.
+ * `queryLoki`/`lokiTargetFromEnv` обеспечивают совместимый env-фолбэк
+ * по `QA_GRAFANA_*`/`QA_LOKI_*`. Конфигурация цели имеет приоритет через
+ * {@link LogProvider}: контракт в `logSource.ts`, реестр в `providers.ts`,
+ * выбор источника в `resolveLogSource.ts`. Общая сборка LogQL-запроса
+ * и парсинг ответа находятся в `logql.ts`.
  */
 
 import {
@@ -30,7 +24,7 @@ import type { LogLine, LogQuery } from "./logSource.js";
 
 /** Настройки подключения к одному стенду Grafana. */
 export interface LokiTarget {
-  /** База Grafana, например https://grafana.maracuya.dev */
+  /** База Grafana, например https://grafana.example.test */
   grafanaUrl: string;
   /** UID датасорса Loki. */
   datasourceUid: string;

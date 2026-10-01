@@ -188,7 +188,7 @@ Useful focused commands:
 QA Vibe is a **trusted-operator tool**. It runs browser automation with the permissions and sessions you give it; project separation is not a multi-tenant authentication or authorization system.
 
 - **Keep local services private.** Use loopback access for development. A shared deployment needs an authenticated gateway, TLS, access controls, and a reviewed network boundary. In `proxy` mode, the gateway supplies `X-Internal-Secret` server-side; do not embed this secret in browser code
-- **Protect credentials.** No working account credentials or API keys are included. Configure a persistent 64-character hexadecimal `QA_VAULT_KEY` before storing real secrets. With no key, supported local vault storage can be plaintext; back up the key separately from the database
+- **Protect credentials.** Supply test credentials locally and never commit them. Configure a persistent 64-character hexadecimal `QA_VAULT_KEY` before storing real secrets. With no key, supported local vault storage can be plaintext; back up the key separately from the database
 - **Review executable content.** Product packs are trusted repository code. The advanced `eval_js` step executes JavaScript in the target page and can act with its session. Schema validation does not make arbitrary checks harmless
 - **Treat artifacts as sensitive.** Screenshots, traces, network evidence, logs, and reports can contain user data and tokens. Review them before sharing, and set retention appropriate to your environment
 - **Make side effects explicit.** Authentication, chat completion, uploads, deletion, and load tests can change data or incur cost. A profile name or a UI confirmation is not a sandbox
@@ -208,9 +208,14 @@ QA Vibe is a **trusted-operator tool**. It runs browser automation with the perm
 
 - [Architecture and execution model](docs/ARCHITECTURE.md)
 - [Testing and validation](docs/TESTING.md)
-- [Contributing](CONTRIBUTING.md)
+- [Contributing](CONTRIBUTING.md) and [coding-agent guidance](AGENTS.md)
+- [Public-release checklist](docs/PUBLISHING.md) and [third-party notices](THIRD_PARTY_NOTICES.md)
 - [Playwright and target-product tests](packages/e2e/README.md)
 - [Docker and deployment considerations](DOCKER.md)
 - [Control-plane configuration](env.example)
 
 The built-in product suites carry product-specific selectors, authentication assumptions, and known gaps. Browser emulation does not replace real-device testing. Optional provider, remote target, and Docker deployment paths require validation in your environment.
+
+## License status
+
+A repository-level license has not been selected. Dependency licenses do not license the project itself. Product-specific packs also require the owner’s provenance and redistribution review before a public release.

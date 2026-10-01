@@ -47,7 +47,9 @@ Do not run an external product suite simply to validate a panel or helper change
 - Keep credentials, `.env`, `.auth`, databases, logs, reports, and private artifacts out of the diff
 - Review dependency and lockfile changes together
 
-Do not add a license or change licensing terms without the repository owner's decision.
+Do not add a license or change licensing terms without the repository owner's decision. Before publishing, follow the [public-release checklist](docs/PUBLISHING.md). Coding agents should also read [AGENTS.md](AGENTS.md).
+
+When changing panel runtime dependencies, run `npm run licenses:panel` and include the updated notices; `npm run check:licenses` verifies that they match the installed lockfile.
 
 ## Reporting bugs safely
 

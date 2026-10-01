@@ -118,10 +118,13 @@ export function resolvePlaywrightCli(repoRoot) {
   return require.resolve("@playwright/test/cli", { paths: [repoRoot] });
 }
 
-function collectJson(child) {
+export function collectJson(child) {
   return new Promise((resolve, reject) => {
     let stdout = "";
     let stderr = "";
+    // Decode across Buffer boundaries: a chunk can end inside a UTF-8 title.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
       stdout += chunk;
     });

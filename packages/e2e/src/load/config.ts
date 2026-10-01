@@ -90,7 +90,7 @@ export function assertProdSafety(url: string, allowProd: boolean): void {
     throw new Error(
       `load/config: ОТКАЗ ЗАПУСКА. QA_LOAD_URL='${url}' указывает на ПРОД ` +
         `maracuya (хост '${parsed.hostname}'). Нагрузочный тест на прод может ` +
-        "стоить реальных денег/квоты (уже был инцидент — см. задачу #34). " +
+        "расходовать реальные деньги/квоту и влиять на доступность сервиса. " +
         "Если это осознанное решение — явно выставь QA_LOAD_ALLOW_PROD=1.",
     );
   }

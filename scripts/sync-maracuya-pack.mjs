@@ -22,14 +22,20 @@ import {
   stableJson,
 } from "./lib/playwright-inventory.mjs";
 
+const sourceInput = process.env.MARACUYA_E2E_SOURCE;
+if (!sourceInput?.trim()) {
+  console.error(
+    "MARACUYA_E2E_SOURCE is required. Set it to a clean upstream E2E checkout before running this importer.",
+  );
+  process.exit(1);
+}
+
 const repoRoot = process.cwd();
 const packRoot = path.join(repoRoot, "packs", "maracuya");
 const manifest = JSON.parse(
   await readFile(path.join(packRoot, "manifest.json"), "utf8"),
 );
-const source = path.resolve(
-  process.env.MARACUYA_E2E_SOURCE || manifest.source.path,
-);
+const source = path.resolve(sourceInput);
 const target = path.resolve(repoRoot, manifest.runtime.sourceDir);
 const inventoryPath = path.resolve(repoRoot, manifest.runtime.inventoryPath);
 const write = process.argv.includes("--write");
@@ -47,7 +53,9 @@ if (manifest.source.commit) {
     encoding: "utf8",
   });
   if (status !== "") {
-    throw new Error("upstream E2E checkout must be clean before immutable import");
+    throw new Error(
+      "upstream E2E checkout must be clean before immutable import",
+    );
   }
 }
 
