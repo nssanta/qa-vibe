@@ -1,12 +1,12 @@
 # Verification report · 2026-10-01
 
-This report describes the local platform checks performed for the workspace-polish change. GitHub Actions workflows were removed at the repository owner’s request. It is not a certification of every integration or a live target product.
+This report describes the local and explicitly opted-in public practice checks performed for the workspace-polish change. GitHub Actions workflows were removed at the repository owner’s request. It is not a certification of every integration or a live target product.
 
 ## Environment and method
 
 - Node.js 24.19, TypeScript 5.9, Playwright 1.62
 - Real Chromium 151 on Linux; local MongoDB 7.0.24
-- Real Express control plane, real run queue, real Playwright child processes, and the bundled loopback-only fixture application
+- Real Express control plane, real run queue, real Playwright child processes, the bundled loopback-only fixture, and a separate public practice-site example
 - Synthetic projects, accounts in unit fixtures, and example history only; no production accounts, paid model calls, external messages, or live product mutations
 - README images captured from the running application by `npm run screenshots`; historical overview data is synthetic, while the pictured scenario result was actually executed
 
@@ -25,7 +25,7 @@ npm run screenshots
 
 ## Recorded local results
 
-- `npm run check`: passed. **813 tests**, zero failures and zero skipped: catalog 62, control 546, E2E core 202, panel utilities 3
+- `npm run check`: passed. **815 tests**, zero failures and zero skipped: catalog 62, control 546, E2E core 202, panel utilities 3, tooling environment guards 2
 - All workspace type checks, control/panel builds, formatting and tracked-file secret checks passed
 - Catalog compiled: 83 scenarios across 7 suites
 - `npm run test:platform`: **15/15 passed** against real local MongoDB, API and Chromium
@@ -35,13 +35,25 @@ npm run screenshots
 
 The first expanded browser pass exposed queued-cancellation and occupied-port bugs; both were fixed, given regression tests, independently re-reviewed, and the complete suite was rerun successfully. The passing result above is from that final rerun, not a subset or an earlier revision.
 
+## Real external practice-site results
+
+After the local regression pass, QA Vibe executed the [The Internet Dynamic Controls example](https://the-internet.herokuapp.com/dynamic_controls) through its real project API and runner. The [upstream application](https://github.com/saucelabs/the-internet) is expressly intended for automation practice.
+
+- Functional scope: **31 workflow steps, including 21 assertions**, passed in the original and independent repeat runs. Each used one attempt, zero retries, no seeded history, and an isolated guest browser
+- Measured scenario durations: **16.288s** and **16.415s**
+- Strict scope: the original **32-step** case correctly failed on third-party Optimizely CORS console errors observed in this environment. The preceding 31 steps passed on both attempts; no platform filtering was changed to hide the finding
+- Captured evidence includes genuine panel screenshots, the actual runner video frame, original failure screenshot, and separately labelled read-only target preview
+- [Exact scenarios, result metadata and reproduction](examples/the-internet/README.md)
+
+The initial network-restricted attempt was not counted as success. An opt-in test-harness option preserves existing standard proxy routing for this example; it changes no network settings and still excludes application/LLM credentials. Two new pure environment tests cover the default isolation and explicit opt-in behavior.
+
 ## Coverage boundaries
 
 | Surface                             | Evidence obtained                                                                                                                                    | Limits                                                                                                        |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Catalog and DSL                     | Schema, validation, inventory, template and safety regressions; catalog compilation                                                                  | Does not prove every scenario against every target                                                            |
 | Projects and targets                | Real Mongo/API project switching and isolation; custom `staging` target executed                                                                     | Shared multi-user/RBAC isolation is not a supported product claim                                             |
-| Scenario execution                  | Real success, intentional failure, retry, reload/persistence, step events and HTML report retrieval                                                  | Tests run against the bundled local fixture only                                                              |
+| Scenario execution                  | Real success, intentional failure, retry, reload/persistence, step events and HTML report retrieval                                                  | Local fixture plus the explicitly scoped public practice example; not arbitrary production targets            |
 | Queue and snapshots                 | Queue-time edit/archive regression; run definitions stay tied to captured inputs                                                                     | External source-pack deployments were not exercised                                                           |
 | Live browser                        | Real Chromium JPEG frames over SSE and keyboard input applied to the local form; closed-stream and late-input behavior                               | Popups, real user takeover and non-Chromium live mode were not tested                                         |
 | Schedules and profiles              | Real CRUD/persistence without triggering external jobs; extensive mocked timer/safety/scope regressions                                              | Long-running cron operation and real outgoing webhooks were not observed                                      |

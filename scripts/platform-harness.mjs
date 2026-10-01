@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { MongoMemoryServer } from "mongodb-memory-server-core";
 import { MongoClient } from "mongodb";
 import { startFixture } from "./platform-fixture.mjs";
+import { platformProcessEnv } from "./lib/platform-process-env.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const smokeSteps = [
@@ -46,6 +47,7 @@ export const orderSteps = [
 export async function startPlatform({
   port = 8091,
   sampleHistory = false,
+  inheritProxy = false,
 } = {}) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("Demo port must be an integer from 1 to 65535");
@@ -105,20 +107,7 @@ export async function startPlatform({
     fixture = await startFixture();
     const baseURL = `http://127.0.0.1:${port}`;
     // Deliberate allowlist: no account, LLM, webhook or database credentials inherited.
-    const env = Object.fromEntries(
-      [
-        "PATH",
-        "HOME",
-        "TMPDIR",
-        "TEMP",
-        "SystemRoot",
-        "COMSPEC",
-        "PLAYWRIGHT_BROWSERS_PATH",
-        "QA_BROWSER_EXECUTABLE_PATH",
-      ]
-        .filter((key) => process.env[key] !== undefined)
-        .map((key) => [key, process.env[key]]),
-    );
+    const env = platformProcessEnv(process.env, { inheritProxy });
     Object.assign(env, {
       PORT: String(port),
       QA_PANEL_ACCESS_MODE: "local",
@@ -268,6 +257,7 @@ export async function startPlatform({
     return {
       baseURL,
       fixtureURL: fixture.url,
+      artifactsDir: join(work, "artifacts"),
       projectId: project._id,
       targetId: target.id,
       scenarios,

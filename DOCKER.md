@@ -1,6 +1,6 @@
 # Docker and deployment notes
 
-[English overview](README.md) · [Обзор на русском](README.ru.md) · [Architecture](docs/ARCHITECTURE.md)
+[English overview](README.md) · [Обзор на русском](README_RU.md) · [Architecture](docs/ARCHITECTURE.md)
 
 For the quickest evaluation, use **`npm run demo`**, which does not require Docker. For persistent local development, the recommended path runs Node.js on the host and uses Docker only for MongoDB:
 

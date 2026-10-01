@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "mode": "functional-only",
+  "capturedAt": "2026-10-01T09:28:01.189Z",
+  "target": {
+    "name": "Public practice · The Internet",
+    "env": "demo",
+    "riskClass": "safe",
+    "webUrl": "https://the-internet.herokuapp.com",
+    "testedPage": "https://the-internet.herokuapp.com/dynamic_controls"
+  },
+  "upstreamPurpose": "Public automation-practice application; https://github.com/saucelabs/the-internet",
+  "execution": {
+    "engine": "QA Vibe control-plane API → real Playwright custom scenario runner",
+    "seq": 1,
+    "status": "passed",
+    "stats": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "scenarioTitle": "The Internet · functional control lifecycle",
+    "scenarioStepCount": 31,
+    "namedStepEvents": 31,
+    "totalStepEndEvents": 40,
+    "testAttempts": 1,
+    "retryCount": 0,
+    "configuredMaxRetries": 1,
+    "durationMs": 16288,
+    "browserProject": "custom-auth",
+    "htmlReportAvailable": true,
+    "savedHtmlReport": "artifacts/run-1/html-report/index.html",
+    "chromiumVersion": "151.0.7922.173",
+    "attachmentKinds": ["video"],
+    "exactTargetSnapshotVerified": true,
+    "scenarioSnapshotVerified": true,
+    "syntheticHistory": false
+  },
+  "screenshots": [
+    {
+      "file": "../screenshots/external-run-detail.png",
+      "provenance": "Actual QA Vibe run-detail page for the recorded external run",
+      "sha256": "ec1624cd8613fb275b36442e30cd56c039a6586aef580c1627de5ea12ee560f1"
+    },
+    {
+      "file": "../screenshots/external-catalog.png",
+      "provenance": "Actual QA Vibe catalog containing the scenario executed in that run",
+      "sha256": "409ea530d90acce45a9165f6242a6ad36380eaa4482ab40b16e1931f1b8ee547"
+    },
+    {
+      "file": "../screenshots/external-target-preview.png",
+      "provenance": "Separate read-only browser view of the same real external target; not a runner screenshot",
+      "sha256": "9b9b7c242921f7a71d3c786e516a519182f6945aba6e59b56da8cd1ea05a2fa4"
+    },
+    {
+      "file": "../screenshots/external-target-runner-frame.png",
+      "provenance": "Unaltered still frame at 12 seconds extracted from the actual successful QA Vibe runner video, showing synthetic text in the external demo input",
+      "sha256": "0955e53b058e3489f6180924e8bcb1fd224eccb523701aa475f027c18e6945b8"
+    }
+  ],
+  "consoleHealth": "Excluded from functional scope; see preserved strict-health scenario and its observed third-party Optimizely CORS failure",
+  "scope": "Async checkbox remove/restore, check/uncheck, input enable/fill/disable, reload reset, single window checks. Synthetic text stays in the isolated page; no form submission, authentication, uploads, payments or shared-data mutations.",
+  "runtimeArtifactsIncludedInRepository": false,
+  "evidenceNote": "Run IDs restart in each disposable isolated database. This successful functional run is distinct from the earlier failed strict-health run; their scopes and results must not be combined."
+}
