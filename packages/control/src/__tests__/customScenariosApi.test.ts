@@ -223,7 +223,8 @@ test("GET /custom-scenarios и GET /catalog: черновик ИИ-агента 
     await customScenarios.insertOne({
       id: "custom.ai-agent-abc123",
       title: "ИИ-агент: черновик сценария (сессия abc123)",
-      description: "Временный сценарий для dry_run ИИ-агента сборки автотестов.",
+      description:
+        "Временный сценарий для dry_run ИИ-агента сборки автотестов.",
       steps: [{ type: "open_page", path: "/chat" }],
       suites: ["custom"],
       envPolicy: {},
@@ -240,7 +241,9 @@ test("GET /custom-scenarios и GET /catalog: черновик ИИ-агента 
     const listJson = (await list.json()) as { scenarios: { id: string }[] };
     assert.equal(listJson.scenarios.length, 1);
     assert.equal(listJson.scenarios[0]?.id, normalId);
-    assert.ok(!listJson.scenarios.some((s) => s.id.startsWith("custom.ai-agent-")));
+    assert.ok(
+      !listJson.scenarios.some((s) => s.id.startsWith("custom.ai-agent-")),
+    );
 
     const catalog = await fetch(`${api.url}/api/v1/qa/catalog`);
     const catalogJson = (await catalog.json()) as {

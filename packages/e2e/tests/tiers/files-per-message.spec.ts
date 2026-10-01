@@ -1,9 +1,4 @@
-import {
-  test,
-  expect,
-  requireTier,
-  projectTier,
-} from "../../src/fixtures/web";
+import { test, expect, requireTier, projectTier } from "../../src/fixtures/web";
 import { ChatPage } from "../../src/pages";
 import { TIER_EXPECTATIONS } from "../../src/domains/maracuya/tiers";
 import { annotateScenario } from "../../src/fixtures/scenario";
@@ -24,7 +19,11 @@ annotateScenario(test, meta);
  * покрыты одним спеком вместо копии на тариф. Чистый UI: сообщение не
  * отправляется, поэтому `--allow-spend` не нужен.
  */
-function textFile(name: string): { name: string; mimeType: string; buffer: Buffer } {
+function textFile(name: string): {
+  name: string;
+  mimeType: string;
+  buffer: Buffer;
+} {
   return {
     name,
     mimeType: "text/plain",

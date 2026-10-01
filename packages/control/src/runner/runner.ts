@@ -1,5 +1,9 @@
 /// <reference lib="dom" />
 
+import { chromiumLaunchOptions } from "./browserLaunch.js";
+import { executionProfile } from "./executionProfile.js";
+import { resolveRunCustomScenarios } from "./customScenarioSnapshot.js";
+
 import { spawn, type ChildProcess } from "node:child_process";
 import { ObjectId } from "mongodb";
 import {
@@ -19,7 +23,6 @@ import { resolveTestPack } from "@qa/catalog";
 import type { Store } from "../store/mongo.js";
 import type {
   ExecutionContext,
-  ExecutionTargetSnapshot,
   OverrideConfig,
   RunBrowserState,
   RunDoc,
@@ -44,6 +47,8 @@ import {
   activeProjectStamp,
   getActiveProjectAndTarget,
   getActiveProjectDoc,
+  snapshotTarget,
+  targetRiskClass,
 } from "../store/projects.js";
 import { findBrowserProfileByName } from "../store/browserProfiles.js";
 import { browserProfileToState, mergeBrowserState } from "./browserProfile.js";
@@ -180,6 +185,8 @@ function signalProcessTree(
 export class Runner {
   /** Активные прогоны пула, keyed по seq. */
   private readonly active = new Map<number, ActiveRun>();
+  /** Claim completion bridges the Mongo-running → local active-map window. */
+  private readonly claiming = new Map<number, Promise<void>>();
   /** Идентификатор инстанса раннера (аренда прогонов). */
   private readonly runnerId = makeRunnerId();
   /** Максимум одновременных прогонов (>=1). */
@@ -320,11 +327,13 @@ export class Runner {
             ]),
           }
         : undefined;
-    return packSelectionStages(selected.selection, inventory, recommended).map((stage) => ({
-      ...stage,
-      runtime: "source" as const,
-      source: { id: selected.packId, version: selected.packVersion },
-    }));
+    return packSelectionStages(selected.selection, inventory, recommended).map(
+      (stage) => ({
+        ...stage,
+        runtime: "source" as const,
+        source: { id: selected.packId, version: selected.packVersion },
+      }),
+    );
   }
 
   /**
@@ -336,7 +345,10 @@ export class Runner {
     path: string | null;
     authed: boolean;
   }> {
-    const authDirPath = resolve(this.opts.e2eDir, ".auth");
+    const authDirPath = resolve(
+      this.opts.e2eDir,
+      process.env.QA_AUTH_DIR?.trim() || ".auth",
+    );
     const guestPath = join(authDirPath, "guest.json");
     try {
       await readFile(guestPath, "utf8");
@@ -487,25 +499,7 @@ export class Runner {
               : `У проекта «${project.name}» нет цели для окружения ${input.env}`,
         );
       }
-      const targetSnapshot: ExecutionTargetSnapshot = {
-        id: target.id,
-        name: target.name,
-        env: target.env,
-        webUrl: target.webUrl,
-        riskClass: target.riskClass ?? "safe",
-        ...(target.allowedOrigins
-          ? { allowedOrigins: [...target.allowedOrigins] }
-          : {}),
-        ...(target.apiUrl ? { apiUrl: target.apiUrl } : {}),
-        ...(target.adminUrl ? { adminUrl: target.adminUrl } : {}),
-        ...(target.endpoints ? { endpoints: { ...target.endpoints } } : {}),
-        ...(target.sessionCookieName
-          ? { sessionCookieName: target.sessionCookieName }
-          : {}),
-        ...(target.sessionCookieDomain
-          ? { sessionCookieDomain: target.sessionCookieDomain }
-          : {}),
-      };
+      const targetSnapshot = snapshotTarget(target);
       executionContext = {
         projectId: projectStamp.projectId,
         targetId: target.id,
@@ -532,7 +526,7 @@ export class Runner {
             `но запуск запросил env=${input.env}`,
         );
       }
-      const targetRisk = executionContext.target.riskClass ?? "safe";
+      const targetRisk = targetRiskClass(executionContext.target);
       if (
         targetRisk === "live" &&
         executionContext.safetyMode !== "confirmed"
@@ -718,7 +712,7 @@ export class Runner {
     const consoleErrors: string[] = [];
     const networkFailures: string[] = [];
     const { chromium } = await import("playwright");
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch(chromiumLaunchOptions());
     try {
       const context = await browser.newContext(
         state.customStoragePath
@@ -837,8 +831,9 @@ export class Runner {
   }
 
   /**
-   * Останавливает активный прогон (по seq). Возвращает true, если прогон был в
-   * пуле (сигнал отправлен), false — если такого активного прогона нет.
+   * Atomically cancels a queued run, or stops its active process tree.
+   * Only the winner of the queued-state transition delivers finalization.
+   * Terminal/unknown runs return false; a racing local claim is awaited.
    *
    * Сигнал шлётся ВСЕМУ дереву процессов стадии (см. {@link signalProcessTree}),
    * включая браузер, ушедший в свою сессию (setsid) — иначе он осиротел бы и
@@ -847,8 +842,23 @@ export class Runner {
    * снимком SIGKILL. Отправка мёртвому pid (ESRCH) безвредна.
    */
   async stop(seq: number): Promise<boolean> {
-    const active = this.active.get(seq);
-    if (!active) return false;
+    let active = this.active.get(seq);
+    if (!active) {
+      const cancelled = await this.store.runs.findOneAndUpdate(
+        { seq, status: "queued" },
+        { $set: { status: "stopped", finishedAt: new Date() } },
+        { returnDocument: "after" },
+      );
+      if (cancelled) {
+        await this.finishRun(seq);
+        return true;
+      }
+      // A claim may already have changed Mongo to running while its response
+      // has not yet registered the process locally. Wait for that handoff.
+      await this.claiming.get(seq);
+      active = this.active.get(seq);
+      if (!active) return false;
+    }
     active.stopping = true;
     const pid = active.child?.pid;
     if (pid !== undefined) {
@@ -1101,44 +1111,55 @@ export class Runner {
     const target = pickClaimable(candidates, lockedKeys);
     if (!target) return false;
 
-    const now = new Date();
-    // Атомарный claim КОНКРЕТНОГО документа (гарда по _id + status:"queued") —
-    // при гонке двух инстансов победит один, второй получит null.
-    const claimed = await this.store.runs.findOneAndUpdate(
-      { _id: target._id, status: "queued" },
-      {
-        $set: {
-          status: "running",
-          startedAt: now,
-          runnerId: this.runnerId,
-          leasedAt: now,
-          heartbeatAt: now,
-          // Обнуляем live-прогресс и инкрементальный perTest на старте прогона:
-          // события репортера наполнят их заново, финальный парс JSON заменит.
-          progress: { current: null, done: 0, total: 0 },
-          perTest: [],
-        },
-      },
-      { returnDocument: "after" },
-    );
-    if (!claimed) return false; // документ перехватил другой инстанс — не гонимся
-
-    this.active.set(claimed.seq, {
-      runId: String(claimed._id),
-      child: null,
-      stopping: false,
-      lockKey: accountLockKey(claimed),
+    let finishClaim!: () => void;
+    const claimReady = new Promise<void>((resolveClaim) => {
+      finishClaim = resolveClaim;
     });
-    // Live-прогон: открываем live-сессию в реестре кадров СРАЗУ после клейма —
-    // как только статус атомарно стал "running". Раньше begin() звался поздно
-    // (в executeRun, после резолва каталога/vault/стадий), и в этом окне
-    // подписка панели на GET /runs/:seq/live возвращала "inactive" (см.
-    // live/hub.ts) — экран навсегда застревал на «загрузке» (cold-start).
-    // begin идемпотентен и вызывается ровно здесь (единственный call для live).
-    if (claimed.live === true) this.opts.hub?.begin(claimed.seq);
-    // Исполнение — асинхронно; тик не блокируется на прогоне (пул параллелит).
-    void this.executeRun(claimed);
-    return true;
+    this.claiming.set(target.seq, claimReady);
+    try {
+      const now = new Date();
+      // Атомарный claim КОНКРЕТНОГО документа (гарда по _id + status:"queued") —
+      // при гонке двух инстансов победит один, второй получит null.
+      const claimed = await this.store.runs.findOneAndUpdate(
+        { _id: target._id, status: "queued" },
+        {
+          $set: {
+            status: "running",
+            startedAt: now,
+            runnerId: this.runnerId,
+            leasedAt: now,
+            heartbeatAt: now,
+            // Обнуляем live-прогресс и инкрементальный perTest на старте прогона:
+            // события репортера наполнят их заново, финальный парс JSON заменит.
+            progress: { current: null, done: 0, total: 0 },
+            perTest: [],
+          },
+        },
+        { returnDocument: "after" },
+      );
+      if (!claimed) return false; // документ перехватил другой инстанс — не гонимся
+
+      this.active.set(claimed.seq, {
+        runId: String(claimed._id),
+        child: null,
+        stopping: false,
+        lockKey: accountLockKey(claimed),
+      });
+      // Live-прогон: открываем live-сессию в реестре кадров СРАЗУ после клейма —
+      // как только статус атомарно стал "running". Раньше begin() звался поздно
+      // (в executeRun, после резолва каталога/vault/стадий), и в этом окне
+      // подписка панели на GET /runs/:seq/live возвращала "inactive" (см.
+      // live/hub.ts) — экран навсегда застревал на «загрузке» (cold-start).
+      // begin идемпотентен и вызывается ровно здесь (единственный call для live).
+      if (claimed.live === true) this.opts.hub?.begin(claimed.seq);
+      // Исполнение — асинхронно; тик не блокируется на прогоне (пул параллелит).
+      void this.executeRun(claimed);
+      return true;
+    } finally {
+      if (this.claiming.get(target.seq) === claimReady)
+        this.claiming.delete(target.seq);
+      finishClaim();
+    }
   }
 
   /**
@@ -1204,14 +1225,11 @@ export class Runner {
         // Кастомные сценарии: выгружаем из Mongo во временный файл и добавляем
         // стадию с generic-спекой (workers=1 — щадяще для chat-шагов).
         if (resolved.customIds.length > 0) {
-          const runScope = await runProjectScopeFilter(this.store, claimed);
-          const found = await this.store.customScenarios
-            .find({
-              id: { $in: resolved.customIds },
-              archived: false,
-              ...runScope,
-            })
-            .toArray();
+          const found = await resolveRunCustomScenarios(
+            this.store,
+            claimed,
+            resolved.customIds,
+          );
           const foundIds = new Set(found.map((c) => c.id));
           for (const id of resolved.customIds) {
             if (!foundIds.has(id)) unknownIds.push(id);
@@ -1283,15 +1301,15 @@ export class Runner {
               ),
               "utf8",
             );
-            // Кастомные сценарии конструктора гоняем под авторизованной сессией
-            // (vault-аккаунт или захваченная с диска), иначе бот упирается в
-            // дневной лимит гостя. Источник storageState — resolveSessionState.
+            // Only the explicitly selected Vault account supplies custom auth.
+            // Anonymous runs use empty browser state, never ambient user.json.
             stages.push(
               buildCustomStage(
                 file,
                 session.customStoragePath,
                 testAssetsManifest,
                 this.opts.testAssetsDir,
+                session.authed ? "login" : "guest",
               ),
             );
             log.info("custom scenarios resolved", {
@@ -1349,8 +1367,11 @@ export class Runner {
         throw new Error("стадия точного test pack не содержит source runtime");
       }
       const legacyMaracuyaRef =
-        stageSource === undefined && stages.some((stage) => stage.runtime === "maracuya")
-          ? claimed.executionContext?.packRefs.find((ref) => ref.id === "maracuya")
+        stageSource === undefined &&
+        stages.some((stage) => stage.runtime === "maracuya")
+          ? claimed.executionContext?.packRefs.find(
+              (ref) => ref.id === "maracuya",
+            )
           : undefined;
       const runtimeSource = stageSource ?? legacyMaracuyaRef;
       if (runtimeSource) {
@@ -1471,7 +1492,7 @@ export class Runner {
           // runEnv (браузер/сессия) поверх stage.env, но НИЖЕ служебных QA_* —
           // QA_CUSTOM_STORAGE_STATE из stage.env уже задан vault-путём, не трём.
           ...runEnv,
-          QA_ENV: claimed.env,
+          QA_ENV: executionProfile(claimed),
           QA_PLATFORMS: claimed.platforms || "",
           QA_RUN_SEQ: String(seq),
           // Адрес control-plane и секрет для controlReporter (см. reporters/).
@@ -1938,9 +1959,9 @@ export const CUSTOM_AUTH_PROJECT = "custom-auth";
  * Собирает стадию исполнения кастомных сценариев (generic-спека).
  *
  * Гоняется в проекте `custom-auth`, чей storageState выбирается по
- * `QA_CUSTOM_STORAGE_STATE` (см. e2e/playwright.config.ts): авторизованная
- * сессия, если захвачена, иначе гость. `workers=1` — щадяще для chat-шагов и
- * потому что авторизованный прогон делит один тестовый аккаунт.
+ * `QA_CUSTOM_STORAGE_STATE`: explicitly selected Vault state or an empty
+ * anonymous context. Product global setup and dotenv loading are disabled.
+ * `workers=1` keeps the selected account serial.
  *
  * Флаг `--project=custom-auth` избыточен для резолва (спека матчится только
  * этим проектом — гостевые web-проекты исключают каталог custom, см.
@@ -1949,7 +1970,7 @@ export const CUSTOM_AUTH_PROJECT = "custom-auth";
  * всё равно резолвится ровно в custom-auth по testDir.
  *
  * @param scenariosFile    Путь к выгруженному JSON кастомных сценариев.
- * @param storageStatePath Путь к storageState (…/user.json | …/guest.json).
+ * @param storageStatePath Exact selected-account storageState path, or null.
  * @returns Стадия прогона.
  */
 export function buildCustomStage(
@@ -1957,16 +1978,26 @@ export function buildCustomStage(
   storageStatePath: string | null,
   testAssetsManifest?: string,
   testAssetsRoot?: string,
+  authMode: "login" | "guest" = storageStatePath ? "login" : "guest",
 ): RunStage {
+  if (authMode === "login" && !storageStatePath) {
+    throw new Error(
+      "Для custom login запуска нужен точный storageState выбранного аккаунта",
+    );
+  }
   return {
     args: [CUSTOM_SCENARIOS_SPEC, `--project=${CUSTOM_AUTH_PROJECT}`],
     workers: 1,
     runtime: "core",
     env: {
       QA_CUSTOM_SCENARIOS_FILE: scenariosFile,
-      ...(storageStatePath
-        ? { QA_CUSTOM_STORAGE_STATE: storageStatePath }
-        : {}),
+      // Generic scenarios do not authorize product bootstrap/login/seeding.
+      QA_CUSTOM_ONLY: "1",
+      QA_LOAD_ENV: "0",
+      QA_CUSTOM_AUTH_MODE: authMode,
+      // Empty is an explicit anonymous state, never an omitted override that
+      // could inherit captured user.json or an ambient account path.
+      QA_CUSTOM_STORAGE_STATE: authMode === "login" ? storageStatePath! : "",
       ...(testAssetsManifest && testAssetsRoot
         ? {
             QA_TEST_ASSETS_MANIFEST: testAssetsManifest,

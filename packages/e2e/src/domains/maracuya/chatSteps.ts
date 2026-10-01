@@ -148,7 +148,9 @@ export async function executeMaracuyaChatStep(
       );
       await expect(regenerateButton).toBeVisible({ timeout: timeouts.element });
       const messageCountBefore = await chat.messages.containers().count();
-      const regenerateAsk = chat.composer.waitForAskResponse(timeouts.chatReply);
+      const regenerateAsk = chat.composer.waitForAskResponse(
+        timeouts.chatReply,
+      );
       await regenerateButton.click();
       const response = await regenerateAsk;
       expect(

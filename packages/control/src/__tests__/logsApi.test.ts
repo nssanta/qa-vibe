@@ -30,9 +30,14 @@ const ENV_DEV = {
   QA_LOKI_UID: "P8E80F9AEF21F6940",
   QA_LOKI_SUFFIX_DEV: "-dev",
 };
-const VAULT_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const VAULT_KEY =
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-function makeStore(): { store: Store; projects: FakeCollection; settings: FakeCollection } {
+function makeStore(): {
+  store: Store;
+  projects: FakeCollection;
+  settings: FakeCollection;
+} {
   const projects = new FakeCollection();
   const settings = new FakeCollection();
   const store = {
@@ -125,7 +130,10 @@ test("GET /logs: ничего не сконфигурировано (ни цел
       "GET",
     );
     assert.equal(res.status, 503);
-    assert.match(String(res.json.error), /Loki для окружения 'dev' не сконфигурирован/);
+    assert.match(
+      String(res.json.error),
+      /Loki для окружения 'dev' не сконфигурирован/,
+    );
   } finally {
     await api.close();
   }
@@ -141,7 +149,9 @@ test("GET /logs: БЕЗ per-target конфига, env сконфигуриро�
       seenUrl = url;
       return new Response(
         JSON.stringify({
-          data: { result: [{ values: [["1735689600000000000", "hello from env"]] }] },
+          data: {
+            result: [{ values: [["1735689600000000000", "hello from env"]] }],
+          },
         }),
         { status: 200 },
       );
@@ -205,7 +215,9 @@ test("GET /logs: цель активного проекта с logSource=grafana
     let seenUrl = "";
     const fetchImpl = (async (url: string) => {
       seenUrl = url;
-      return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+      return new Response(JSON.stringify({ data: { result: [] } }), {
+        status: 200,
+      });
     }) as unknown as typeof fetch;
     const api = await startApi(store, fetchImpl);
     try {
@@ -250,7 +262,10 @@ test("GET /logs: цель активного проекта с logSource provide
     );
     const api = await startApi(store);
     try {
-      const res = await req(`${api.url}/api/v1/qa/logs?env=dev&services=web`, "GET");
+      const res = await req(
+        `${api.url}/api/v1/qa/logs?env=dev&services=web`,
+        "GET",
+      );
       assert.equal(res.status, 503);
     } finally {
       await api.close();
@@ -267,7 +282,15 @@ test("PUT .../log-source: невалидный provider → 400", async () => {
     _id: projectId,
     name: "P",
     createdAt: new Date(),
-    targets: [{ id: "t1", name: "Дев", env: "dev", webUrl: "https://w", apiUrl: "https://a" }],
+    targets: [
+      {
+        id: "t1",
+        name: "Дев",
+        env: "dev",
+        webUrl: "https://w",
+        apiUrl: "https://a",
+      },
+    ],
   });
   const api = await startApi(store);
   try {
@@ -289,7 +312,15 @@ test("PUT .../log-source: provider=grafana-loki без обязательных 
     _id: projectId,
     name: "P",
     createdAt: new Date(),
-    targets: [{ id: "t1", name: "Дев", env: "dev", webUrl: "https://w", apiUrl: "https://a" }],
+    targets: [
+      {
+        id: "t1",
+        name: "Дев",
+        env: "dev",
+        webUrl: "https://w",
+        apiUrl: "https://a",
+      },
+    ],
   });
   const api = await startApi(store);
   try {
@@ -311,7 +342,15 @@ test("PUT .../log-source: несуществующий проект/цель →
     _id: projectId,
     name: "P",
     createdAt: new Date(),
-    targets: [{ id: "t1", name: "Дев", env: "dev", webUrl: "https://w", apiUrl: "https://a" }],
+    targets: [
+      {
+        id: "t1",
+        name: "Дев",
+        env: "dev",
+        webUrl: "https://w",
+        apiUrl: "https://a",
+      },
+    ],
   });
   const api = await startApi(store);
   try {
@@ -340,7 +379,15 @@ test("PUT/DELETE .../log-source: успешный set (loki), затем clear (
     name: "P",
     createdAt: new Date(),
     isDefault: true,
-    targets: [{ id: "t1", name: "Дев", env: "dev", webUrl: "https://w", apiUrl: "https://a" }],
+    targets: [
+      {
+        id: "t1",
+        name: "Дев",
+        env: "dev",
+        webUrl: "https://w",
+        apiUrl: "https://a",
+      },
+    ],
     activeTargetId: "t1",
   });
   await settings.updateOne(
@@ -349,7 +396,9 @@ test("PUT/DELETE .../log-source: успешный set (loki), затем clear (
     { upsert: true },
   );
   const fetchImpl = (async () =>
-    new Response(JSON.stringify({ data: { result: [] } }), { status: 200 })) as unknown as typeof fetch;
+    new Response(JSON.stringify({ data: { result: [] } }), {
+      status: 200,
+    })) as unknown as typeof fetch;
   const api = await startApi(store, fetchImpl);
   try {
     const put = await req(
@@ -361,7 +410,10 @@ test("PUT/DELETE .../log-source: успешный set (loki), затем clear (
     const target = put.json.target as { logSource?: { provider: string } };
     assert.equal(target.logSource?.provider, "loki");
 
-    const getLogs = await req(`${api.url}/api/v1/qa/logs?env=dev&services=web`, "GET");
+    const getLogs = await req(
+      `${api.url}/api/v1/qa/logs?env=dev&services=web`,
+      "GET",
+    );
     assert.equal(getLogs.status, 200);
 
     const del = await req(
@@ -373,7 +425,10 @@ test("PUT/DELETE .../log-source: успешный set (loki), затем clear (
     assert.equal(targetAfter.logSource, undefined);
 
     // Без per-target конфига и без env — снова 503.
-    const getLogsAfter = await req(`${api.url}/api/v1/qa/logs?env=dev&services=web`, "GET");
+    const getLogsAfter = await req(
+      `${api.url}/api/v1/qa/logs?env=dev&services=web`,
+      "GET",
+    );
     assert.equal(getLogsAfter.status, 503);
   } finally {
     await api.close();
@@ -508,7 +563,11 @@ test("GET /projects/active: тот же редактор пароля приме
         env: "dev",
         webUrl: "https://w",
         apiUrl: "https://a",
-        logSource: { provider: "loki", url: "http://loki.internal:3100", password: "leaked" },
+        logSource: {
+          provider: "loki",
+          url: "http://loki.internal:3100",
+          password: "leaked",
+        },
       },
     ],
     activeTargetId: "t1",
@@ -538,7 +597,15 @@ test("PUT .../log-source: пересохранение БЕЗ пароля (то
     name: "P",
     createdAt: new Date(),
     isDefault: true,
-    targets: [{ id: "t1", name: "Дев", env: "dev", webUrl: "https://w", apiUrl: "https://a" }],
+    targets: [
+      {
+        id: "t1",
+        name: "Дев",
+        env: "dev",
+        webUrl: "https://w",
+        apiUrl: "https://a",
+      },
+    ],
     activeTargetId: "t1",
   });
   await settings.updateOne(
@@ -548,8 +615,11 @@ test("PUT .../log-source: пересохранение БЕЗ пароля (то
   );
   let seenAuth: string | undefined;
   const fetchImpl = (async (_url: string, init?: RequestInit) => {
-    seenAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
-    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+    seenAuth = (init?.headers as Record<string, string> | undefined)
+      ?.Authorization;
+    return new Response(JSON.stringify({ data: { result: [] } }), {
+      status: 200,
+    });
   }) as unknown as typeof fetch;
   const api = await startApi(store, fetchImpl);
   try {
@@ -587,7 +657,10 @@ test("PUT .../log-source: пересохранение БЕЗ пароля (то
     assert.equal(target2.logSource?.passwordSet, true);
 
     // /logs всё ещё резолвится — и именно с ИСХОДНЫМ (сохранённым) паролем.
-    const logs = await req(`${api.url}/api/v1/qa/logs?env=dev&services=web`, "GET");
+    const logs = await req(
+      `${api.url}/api/v1/qa/logs?env=dev&services=web`,
+      "GET",
+    );
     assert.equal(logs.status, 200);
     assert.equal(
       seenAuth,
@@ -606,7 +679,15 @@ test("PUT .../log-source: новый пароль в теле — заменяе
     name: "P",
     createdAt: new Date(),
     isDefault: true,
-    targets: [{ id: "t1", name: "Дев", env: "dev", webUrl: "https://w", apiUrl: "https://a" }],
+    targets: [
+      {
+        id: "t1",
+        name: "Дев",
+        env: "dev",
+        webUrl: "https://w",
+        apiUrl: "https://a",
+      },
+    ],
     activeTargetId: "t1",
   });
   await settings.updateOne(
@@ -616,8 +697,11 @@ test("PUT .../log-source: новый пароль в теле — заменяе
   );
   let seenAuth: string | undefined;
   const fetchImpl = (async (_url: string, init?: RequestInit) => {
-    seenAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
-    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+    seenAuth = (init?.headers as Record<string, string> | undefined)
+      ?.Authorization;
+    return new Response(JSON.stringify({ data: { result: [] } }), {
+      status: 200,
+    });
   }) as unknown as typeof fetch;
   const api = await startApi(store, fetchImpl);
   try {
@@ -645,7 +729,10 @@ test("PUT .../log-source: новый пароль в теле — заменяе
     );
     assert.equal(put2.status, 200);
 
-    const logs = await req(`${api.url}/api/v1/qa/logs?env=dev&services=web`, "GET");
+    const logs = await req(
+      `${api.url}/api/v1/qa/logs?env=dev&services=web`,
+      "GET",
+    );
     assert.equal(logs.status, 200);
     assert.equal(
       seenAuth,
@@ -664,7 +751,15 @@ test("PUT .../log-source: смена provider БЕЗ пароля — стары
     name: "P",
     createdAt: new Date(),
     isDefault: true,
-    targets: [{ id: "t1", name: "Дев", env: "dev", webUrl: "https://w", apiUrl: "https://a" }],
+    targets: [
+      {
+        id: "t1",
+        name: "Дев",
+        env: "dev",
+        webUrl: "https://w",
+        apiUrl: "https://a",
+      },
+    ],
     activeTargetId: "t1",
   });
   await settings.updateOne(
@@ -674,8 +769,11 @@ test("PUT .../log-source: смена provider БЕЗ пароля — стары
   );
   let seenAuth: string | undefined;
   const fetchImpl = (async (_url: string, init?: RequestInit) => {
-    seenAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
-    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+    seenAuth = (init?.headers as Record<string, string> | undefined)
+      ?.Authorization;
+    return new Response(JSON.stringify({ data: { result: [] } }), {
+      status: 200,
+    });
   }) as unknown as typeof fetch;
   const api = await startApi(store, fetchImpl);
   try {
@@ -704,7 +802,10 @@ test("PUT .../log-source: смена provider БЕЗ пароля — стары
     assert.equal("password" in (target2.logSource ?? {}), false);
     assert.equal(target2.logSource?.passwordSet, undefined); // пароля нет вовсе — не «сохранён»
 
-    const logs = await req(`${api.url}/api/v1/qa/logs?env=dev&services=web`, "GET");
+    const logs = await req(
+      `${api.url}/api/v1/qa/logs?env=dev&services=web`,
+      "GET",
+    );
     assert.equal(logs.status, 200);
     assert.equal(seenAuth, undefined); // старый пароль grafana-loki НЕ перенёсся на loki
   } finally {

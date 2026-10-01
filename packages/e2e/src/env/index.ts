@@ -2,7 +2,7 @@
  * Резолвер профиля окружения.
  *
  * `resolveProfile` — чистая функция: берёт словарь env-переменных (по умолчанию
- * `process.env`), выбирает встроенный профиль по `QA_ENV` (default `prod`) и
+ * `process.env`), выбирает встроенный профиль по `QA_ENV` (default `local`) и
  * накладывает точечные оверрайды. Никаких побочных эффектов (dotenv, файловая
  * система) здесь нет — это делает config.ts, а модуль остаётся легко тестируемым.
  */
@@ -17,6 +17,7 @@ import {
   type EnvName,
   type EnvProfile,
 } from "./profiles";
+import { targetsProduction } from "./safety";
 
 /** Тип словаря env-переменных (совместим с `process.env`). */
 export type EnvVars = Record<string, string | undefined>;
@@ -69,7 +70,7 @@ function parseCodeRetrieval(raw: string, source: string): CodeRetrieval {
 /**
  * Собрать активный профиль окружения из env-переменных.
  *
- * Порядок: встроенный профиль по `QA_ENV` (default `prod`) → точечные оверрайды.
+ * Порядок: встроенный профиль по `QA_ENV` (default `local`) → точечные оверрайды.
  * Оверрайды:
  *  - URL-ы: `WEB_URL`, `ADMIN_URL`, `TELEGRAM_URL`, `API_URL`;
  *  - домен cookie: `SESSION_COOKIE_DOMAIN`;
@@ -85,7 +86,7 @@ function parseCodeRetrieval(raw: string, source: string): CodeRetrieval {
  * @throws Error При неизвестном `QA_ENV`, capability или значении стратегии кода.
  */
 export function resolveProfile(env: EnvVars = process.env): EnvProfile {
-  const profile = builtinProfile(parseEnvName(read(env, "QA_ENV") ?? "prod"));
+  const profile = builtinProfile(parseEnvName(read(env, "QA_ENV") ?? "local"));
 
   // Точечные оверрайды URL-ов и домена cookie.
   const web = read(env, "WEB_URL");
@@ -96,6 +97,12 @@ export function resolveProfile(env: EnvVars = process.env): EnvProfile {
   if (admin !== undefined) profile.urls.admin = admin;
   if (telegram !== undefined) profile.urls.telegram = telegram;
   if (api !== undefined) profile.urls.api = api;
+
+  // Production URL overrides must not inherit dev/local write permissions.
+  // Explicit per-run QA_ALLOW_* switches below can still opt in independently.
+  if (targetsProduction(profile)) {
+    profile.safety = { allowCreditSpend: false, allowDestructive: false };
+  }
 
   const cookieDomain = read(env, "SESSION_COOKIE_DOMAIN");
   if (cookieDomain !== undefined) profile.sessionCookieDomain = cookieDomain;

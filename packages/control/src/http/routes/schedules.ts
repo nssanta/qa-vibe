@@ -1,106 +1,233 @@
 import { Router } from "express";
 import { ObjectId } from "mongodb";
 import cron from "node-cron";
+import { z } from "zod";
 import type { Store } from "../../store/mongo.js";
 import type {
   ExecutionContext,
+  ProjectDoc,
   ScheduleDoc,
-  RunBrowserState,
-  VaultRole,
 } from "../../store/types.js";
 import type { ScheduleManager } from "../../schedules/manager.js";
 import {
   activeProjectListFilter,
   getActiveProjectDoc,
+  snapshotTarget,
 } from "../../store/projects.js";
+import { findBrowserProfileByName } from "../../store/browserProfiles.js";
+import {
+  browserProfileToState,
+  mergeBrowserState,
+} from "../../runner/browserProfile.js";
 
-/** Тело создания/обновления расписания. */
-interface ScheduleInput {
-  name?: string;
-  cron?: string;
-  suite?: string;
-  env?: string;
-  scenarios?: unknown;
-  accountId?: string;
-  accountRole?: VaultRole;
-  sessionName?: string;
-  browserProfile?: string;
-  browserState?: RunBrowserState;
-  enabled?: boolean;
-  webhookUrl?: string;
-}
+const BrowserStateSchema = z
+  .object({
+    clearCookies: z.boolean().optional(),
+    clearCache: z.boolean().optional(),
+    userAgent: z.string().optional(),
+    locale: z.string().optional(),
+    timezone: z.string().optional(),
+    viewport: z
+      .string()
+      .regex(/^[1-9]\d*x[1-9]\d*$/)
+      .optional(),
+    network: z
+      .union([
+        z.enum(["offline", "slow-3g", "fast-3g"]),
+        z
+          .object({
+            downloadKbps: z.number().finite().nonnegative(),
+            uploadKbps: z.number().finite().nonnegative(),
+            latencyMs: z.number().finite().nonnegative(),
+          })
+          .strict(),
+      ])
+      .optional(),
+    engine: z.enum(["chromium", "firefox", "webkit"]).optional(),
+    channel: z.string().optional(),
+    device: z.string().optional(),
+  })
+  .strict();
 
-/**
- * Валидирует и нормализует тело расписания.
- *
- * @param body Сырое тело запроса.
- * @returns Нормализованные поля либо строка-ошибка валидации.
- */
-function validateInput(body: ScheduleInput):
-  | { error: string }
-  | {
-      name: string;
-      cron: string;
-      env: string;
-      suite?: string;
-      scenarios?: string[];
-      accountId?: string;
-      accountRole?: VaultRole;
-      sessionName?: string;
-      browserProfile?: string;
-      browserState?: RunBrowserState;
-      enabled: boolean;
-      webhookUrl?: string;
-    } {
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  if (!name) return { error: "name обязателен" };
-  if (typeof body.cron !== "string" || !cron.validate(body.cron)) {
-    return { error: "cron обязателен и должен быть валидным cron-выражением" };
+const ScheduleInputSchema = z
+  .object({
+    name: z.string().trim().min(1),
+    cron: z
+      .string()
+      .trim()
+      .refine((value) => cron.validate(value), "невалидный cron"),
+    env: z.string().trim().min(1),
+    suite: z.string().trim().optional(),
+    scenarios: z.array(z.string().trim().min(1)).optional(),
+    accountId: z.string().trim().optional(),
+    accountRole: z.enum(["user", "admin"]).optional(),
+    sessionName: z.string().optional(),
+    browserProfile: z.string().trim().optional(),
+    browserState: BrowserStateSchema.optional(),
+    targetId: z.string().trim().min(1).optional(),
+    safetyMode: z.enum(["safe", "confirmed"]).optional(),
+    enabled: z.boolean().default(true),
+    webhookUrl: z
+      .string()
+      .trim()
+      .refine((value) => {
+        if (!value) return true;
+        try {
+          const url = new URL(value);
+          return (
+            ["http:", "https:"].includes(url.protocol) &&
+            !url.username &&
+            !url.password
+          );
+        } catch {
+          return false;
+        }
+      }, "webhookUrl должен быть HTTP(S) URL без credentials")
+      .optional(),
+  })
+  .refine((input) => input.suite || input.scenarios?.length, {
+    message: "нужен suite или непустой список scenarios",
+  });
+
+type ScheduleInput = z.infer<typeof ScheduleInputSchema>;
+class ScheduleValidationError extends Error {}
+
+/** Resolve one exact target; never fall back to another environment or first match. */
+function scheduleContext(
+  project: ProjectDoc,
+  input: ScheduleInput,
+  previous?: ExecutionContext,
+): ExecutionContext {
+  const targetId =
+    input.targetId ??
+    (previous?.target.env === input.env ? previous.targetId : undefined);
+  const candidates = project.targets.filter(
+    (target) => target.env === input.env,
+  );
+  const target = targetId
+    ? candidates.find((target) => target.id === targetId)
+    : candidates.length === 1
+      ? candidates[0]
+      : undefined;
+  if (!project._id || !target) {
+    throw new ScheduleValidationError(
+      candidates.length > 1 && !targetId
+        ? `Для ${input.env} несколько целей: передайте точный targetId`
+        : `У активного проекта нет выбранной цели для окружения ${input.env}`,
+    );
   }
-  const env = typeof body.env === "string" ? body.env.trim() : "";
-  if (!env) return { error: "env обязателен" };
-  const scenarios = Array.isArray(body.scenarios)
-    ? body.scenarios.filter(
-        (s): s is string => typeof s === "string" && s.trim() !== "",
-      )
-    : [];
-  const suite = typeof body.suite === "string" ? body.suite.trim() : "";
-  if (!suite && scenarios.length === 0) {
-    return { error: "нужен suite или непустой список scenarios" };
+  const snapshot = snapshotTarget(target);
+  // An existing approval cannot silently authorize a different target URL,
+  // account, pack, or test selection. The route controls when it is reusable.
+  const sameTarget =
+    previous &&
+    previous.projectId === String(project._id) &&
+    JSON.stringify(previous.target) === JSON.stringify(snapshot);
+  const safetyMode =
+    input.safetyMode ?? (sameTarget ? previous.safetyMode : "safe");
+  if (
+    input.enabled &&
+    snapshot.riskClass === "live" &&
+    safetyMode !== "confirmed"
+  ) {
+    throw new ScheduleValidationError(
+      `Живая цель ${target.name} требует явного safetyMode=confirmed`,
+    );
   }
   return {
-    name,
-    cron: body.cron,
-    env,
-    ...(suite ? { suite } : {}),
-    ...(scenarios.length > 0 ? { scenarios } : {}),
-    ...(body.accountId ? { accountId: body.accountId } : {}),
-    ...(body.accountRole ? { accountRole: body.accountRole } : {}),
-    ...(body.sessionName !== undefined
-      ? { sessionName: body.sessionName }
+    projectId: String(project._id),
+    targetId: target.id,
+    target: snapshot,
+    packRefs: project.packRefs?.length
+      ? project.packRefs.map((ref) => ({ ...ref }))
+      : [{ id: "generic-web", version: "1" }],
+    ...(input.accountId ? { accountId: input.accountId } : {}),
+    ...(input.accountRole ? { accountRole: input.accountRole } : {}),
+    ...(input.sessionName !== undefined
+      ? { sessionName: input.sessionName }
       : {}),
-    ...(body.browserProfile ? { browserProfile: body.browserProfile } : {}),
-    ...(body.browserState ? { browserState: body.browserState } : {}),
-    enabled: body.enabled !== false,
-    ...(body.webhookUrl ? { webhookUrl: body.webhookUrl } : {}),
+    ...(input.browserProfile ? { browserProfile: input.browserProfile } : {}),
+    safetyMode,
   };
 }
 
-/**
- * CRUD расписаний автозапуска прогонов (`/schedules`).
- *
- * После любой мутации перерегистрирует расписание в переданном
- * {@link ScheduleManager} (если он задан) — так cron-задачи всегда в синхроне с
- * БД без рестарта сервиса.
- *
- * @param deps store + опциональный менеджер крона.
- * @returns Router с ручками /schedules.
- */
+/** CRUD schedules; capture immutable execution identity at write time. */
 export function schedulesRouter(deps: {
   store: Store;
   scheduleManager?: ScheduleManager;
 }): Router {
   const r = Router();
+
+  async function capture(input: ScheduleInput, existing?: ScheduleDoc) {
+    let executionContext = existing?.executionContext;
+    if (deps.store.projects && deps.store.settings) {
+      const project = await getActiveProjectDoc(deps.store);
+      const unchangedSelection =
+        existing &&
+        existing.cron === input.cron &&
+        existing.env === input.env &&
+        (input.targetId === undefined ||
+          input.targetId === executionContext?.targetId) &&
+        (existing.suite ?? "") === (input.suite ?? "") &&
+        JSON.stringify(existing.scenarios ?? []) ===
+          JSON.stringify(input.scenarios ?? []) &&
+        (existing.accountId ?? "") === (input.accountId ?? "") &&
+        existing.accountRole === input.accountRole &&
+        (existing.sessionName ?? "") === (input.sessionName ?? "") &&
+        (existing.browserProfile ?? "") === (input.browserProfile ?? "") &&
+        JSON.stringify(existing.browserState ?? {}) ===
+          JSON.stringify(input.browserState ?? {});
+      // A pure pause must work even after target removal, but edits made while
+      // disabled must not carry an old live approval into a later resume.
+      const onlyPausing =
+        unchangedSelection && !input.enabled && input.safetyMode === undefined;
+      if (!onlyPausing) {
+        const samePacks =
+          JSON.stringify(executionContext?.packRefs) ===
+          JSON.stringify(
+            project.packRefs?.length
+              ? project.packRefs
+              : [{ id: "generic-web", version: "1" }],
+          );
+        executionContext = scheduleContext(
+          project,
+          input,
+          executionContext && (!unchangedSelection || !samePacks)
+            ? { ...executionContext, safetyMode: "safe" }
+            : executionContext,
+        );
+      }
+    }
+    let browserState = input.browserState;
+    const preserveBrowserSnapshot =
+      existing &&
+      existing.browserProfile === input.browserProfile &&
+      JSON.stringify(existing.browserState ?? {}) ===
+        JSON.stringify(input.browserState ?? {});
+    if (
+      !preserveBrowserSnapshot &&
+      input.browserProfile &&
+      deps.store.browserProfiles
+    ) {
+      const profile = await findBrowserProfileByName(
+        deps.store,
+        input.browserProfile,
+      );
+      if (profile)
+        browserState = mergeBrowserState(
+          browserProfileToState(profile),
+          browserState,
+        );
+    }
+    const { targetId: _targetId, safetyMode: _safetyMode, ...fields } = input;
+    return {
+      ...fields,
+      ...(browserState ? { browserState } : {}),
+      ...(executionContext
+        ? { projectId: executionContext.projectId, executionContext }
+        : {}),
+    };
+  }
 
   r.get("/schedules", async (_req, res) => {
     const scope = await activeProjectListFilter(deps.store);
@@ -112,71 +239,26 @@ export function schedulesRouter(deps: {
   });
 
   r.post("/schedules", async (req, res) => {
-    const parsed = validateInput(req.body as ScheduleInput);
-    if ("error" in parsed) {
-      res.status(400).json({ error: parsed.error });
+    const parsed = ScheduleInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues
+          .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+          .join("; "),
+      });
+      return;
+    }
+    let fields: Awaited<ReturnType<typeof capture>>;
+    try {
+      fields = await capture(parsed.data);
+    } catch (error) {
+      // Target/safety errors are user-correctable; database errors propagate.
+      if (!(error instanceof ScheduleValidationError)) throw error;
+      res.status(400).json({ error: error.message });
       return;
     }
     const now = new Date();
-    let projectId: string | undefined;
-    let executionContext: ExecutionContext | undefined;
-    // Старые embedded-клиенты и узкие тестовые Store могут не иметь project
-    // collections. Для них сохраняем legacy-документ; полный control-plane
-    // всегда фиксирует неизменяемый project/target snapshot.
-    if (deps.store.projects && deps.store.settings) {
-      const project = await getActiveProjectDoc(deps.store);
-      const target =
-        project.targets.find((candidate) => candidate.env === parsed.env) ??
-        project.targets.find(
-          (candidate) => candidate.id === project.activeTargetId,
-        );
-      if (!project._id || !target) {
-        res.status(400).json({
-          error: `У активного проекта нет цели для окружения ${parsed.env}`,
-        });
-        return;
-      }
-      projectId = String(project._id);
-      executionContext = {
-        projectId,
-        targetId: target.id,
-        target: {
-          id: target.id,
-          name: target.name,
-          env: target.env,
-          webUrl: target.webUrl,
-          ...(target.apiUrl ? { apiUrl: target.apiUrl } : {}),
-          ...(target.adminUrl ? { adminUrl: target.adminUrl } : {}),
-          ...(target.endpoints ? { endpoints: { ...target.endpoints } } : {}),
-          ...(target.sessionCookieName
-            ? { sessionCookieName: target.sessionCookieName }
-            : {}),
-          ...(target.sessionCookieDomain
-            ? { sessionCookieDomain: target.sessionCookieDomain }
-            : {}),
-        },
-        packRefs:
-          project.packRefs && project.packRefs.length > 0
-            ? project.packRefs.map((ref) => ({ ...ref }))
-            : [{ id: "generic-web", version: "1" }],
-        ...(parsed.accountId ? { accountId: parsed.accountId } : {}),
-        ...(parsed.accountRole ? { accountRole: parsed.accountRole } : {}),
-        ...(parsed.sessionName !== undefined
-          ? { sessionName: parsed.sessionName }
-          : {}),
-        ...(parsed.browserProfile
-          ? { browserProfile: parsed.browserProfile }
-          : {}),
-        safetyMode: "safe",
-      };
-    }
-    const doc: ScheduleDoc = {
-      ...parsed,
-      ...(projectId ? { projectId } : {}),
-      ...(executionContext ? { executionContext } : {}),
-      createdAt: now,
-      updatedAt: now,
-    };
+    const doc: ScheduleDoc = { ...fields, createdAt: now, updatedAt: now };
     const result = await deps.store.schedules.insertOne(doc);
     doc._id = result.insertedId;
     deps.scheduleManager?.register(doc);
@@ -195,101 +277,48 @@ export function schedulesRouter(deps: {
       res.status(404).json({ error: "schedule not found" });
       return;
     }
-    // PUT — частичное обновление: мержим присланные поля ПОВЕРХ существующего
-    // документа, а не заменяем целиком. Без этого быстрый тумблер enabled (шлёт
-    // только `{enabled}`) всегда валился бы на «name обязателен», а правка через
-    // форму (которая не знает про scenarios/accountId/browserState) молча
-    // затирала бы эти поля дефолтами.
-    const body = (req.body ?? {}) as ScheduleInput;
-    const merged: ScheduleInput = {
-      name: body.name ?? existing.name,
-      cron: body.cron ?? existing.cron,
-      suite: body.suite ?? existing.suite,
-      env: body.env ?? existing.env,
-      scenarios: body.scenarios ?? existing.scenarios,
-      accountId: body.accountId ?? existing.accountId,
-      accountRole: body.accountRole ?? existing.accountRole,
-      sessionName: body.sessionName ?? existing.sessionName,
-      browserProfile: body.browserProfile ?? existing.browserProfile,
-      browserState: body.browserState ?? existing.browserState,
-      enabled: body.enabled ?? existing.enabled,
-      webhookUrl: body.webhookUrl ?? existing.webhookUrl,
-    };
-    const parsed = validateInput(merged);
-    if ("error" in parsed) {
-      res.status(400).json({ error: parsed.error });
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      res.status(400).json({ error: "ожидается объект расписания" });
       return;
     }
-    let nextExecutionContext = existing.executionContext;
-    if (deps.store.projects && deps.store.settings) {
-      const project = await getActiveProjectDoc(deps.store);
-      const target = project.targets.find(
-        (candidate) => candidate.env === parsed.env,
-      );
-      if (!project._id || !target) {
-        res.status(400).json({
-          error: `У активного проекта нет цели для окружения ${parsed.env}`,
-        });
-        return;
-      }
-      nextExecutionContext = {
-        projectId: String(project._id),
-        targetId: target.id,
-        target: {
-          id: target.id,
-          name: target.name,
-          env: target.env,
-          webUrl: target.webUrl,
-          ...(target.apiUrl ? { apiUrl: target.apiUrl } : {}),
-          ...(target.adminUrl ? { adminUrl: target.adminUrl } : {}),
-          ...(target.endpoints ? { endpoints: { ...target.endpoints } } : {}),
-          ...(target.sessionCookieName
-            ? { sessionCookieName: target.sessionCookieName }
-            : {}),
-          ...(target.sessionCookieDomain
-            ? { sessionCookieDomain: target.sessionCookieDomain }
-            : {}),
-        },
-        packRefs:
-          project.packRefs && project.packRefs.length > 0
-            ? project.packRefs.map((ref) => ({ ...ref }))
-            : [{ id: "generic-web", version: "1" }],
-        ...(parsed.accountId ? { accountId: parsed.accountId } : {}),
-        ...(parsed.accountRole ? { accountRole: parsed.accountRole } : {}),
-        ...(parsed.sessionName !== undefined
-          ? { sessionName: parsed.sessionName }
-          : {}),
-        ...(parsed.browserProfile
-          ? { browserProfile: parsed.browserProfile }
-          : {}),
-        safetyMode: "safe",
-      };
+    const merged = { ...existing, ...req.body };
+    // Stored browserState is the resolved snapshot, not the caller's original
+    // overrides. A different named profile must not inherit that old snapshot.
+    if (
+      Object.hasOwn(req.body, "browserProfile") &&
+      req.body.browserProfile !== existing.browserProfile &&
+      !Object.hasOwn(req.body, "browserState")
+    ) {
+      delete merged.browserState;
+    }
+    const parsed = ScheduleInputSchema.safeParse(merged);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues
+          .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+          .join("; "),
+      });
+      return;
+    }
+    let fields: Awaited<ReturnType<typeof capture>>;
+    try {
+      fields = await capture(parsed.data, existing);
+    } catch (error) {
+      if (!(error instanceof ScheduleValidationError)) throw error;
+      res.status(400).json({ error: error.message });
+      return;
     }
     await deps.store.schedules.updateOne(
-      { _id },
+      { _id, ...scope },
       {
-        $set: {
-          name: parsed.name,
-          cron: parsed.cron,
-          env: parsed.env,
-          suite: parsed.suite ?? "",
-          scenarios: parsed.scenarios ?? [],
-          accountId: parsed.accountId ?? "",
-          accountRole: parsed.accountRole,
-          sessionName: parsed.sessionName ?? "",
-          browserProfile: parsed.browserProfile ?? "",
-          browserState: parsed.browserState ?? {},
-          enabled: parsed.enabled,
-          webhookUrl: parsed.webhookUrl ?? "",
-          ...(nextExecutionContext
-            ? { executionContext: nextExecutionContext }
-            : {}),
-          updatedAt: new Date(),
-        },
+        $set: { ...fields, updatedAt: new Date() },
+        ...(fields.browserState === undefined &&
+        existing.browserState !== undefined
+          ? { $unset: { browserState: "" } }
+          : {}),
       },
     );
-    const updated = await deps.store.schedules.findOne({ _id });
-    // Перерегистрируем (снимет старую задачу, поставит новую, если enabled).
+    const updated = await deps.store.schedules.findOne({ _id, ...scope });
     if (updated) deps.scheduleManager?.register(updated);
     res.json({ schedule: updated });
   });
@@ -302,7 +331,7 @@ export function schedulesRouter(deps: {
     const _id = new ObjectId(req.params.id);
     const scope = await activeProjectListFilter(deps.store);
     const result = await deps.store.schedules.deleteOne({ _id, ...scope });
-    deps.scheduleManager?.unregister(String(_id));
+    if (result.deletedCount > 0) deps.scheduleManager?.unregister(String(_id));
     res
       .status(result.deletedCount > 0 ? 200 : 404)
       .json({ ok: result.deletedCount > 0 });

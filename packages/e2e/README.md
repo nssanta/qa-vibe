@@ -1,95 +1,122 @@
-# maracuya E2E (Playwright)
+# Playwright engine and target-product tests
 
-End-to-end tests for the three platform frontends — **web** (`chat.maracuya.ru`),
-**admin** (`admin-panel.maracuya.ru`) and **telegram** Mini App (`telegram.maracuya.ru`) —
-driven against the **live RU stand** through real HTTP, exactly as a user would.
+[Platform overview](../../README.md) · [Обзор на русском](../../README.ru.md) · [Testing guide](../../docs/TESTING.md)
 
-This workspace lives at the repo root (not inside the frontend repos) and touches no
-application source — it only reads the deployed sites.
+`@qa/e2e` contains QA Vibe's browser execution engine and product-specific Playwright tests. These are separate concerns: generic scenario steps can target a configured website, while the built-in web/admin/Telegram suites retain Maracuya-specific selectors, routes, and authentication assumptions.
 
-## Quick start
+**To test QA Vibe itself, use `npm run test:platform` from the repository root.** You do not need a live product account for that harness or the local demo.
+
+## Safe local checks
+
+Run from the repository root with Node.js 24+:
 
 ```bash
-cd e2e
-npm install
-npm run install:browsers   # Chromium only
-npm test                   # run everything against the RU stand
-npm run report             # open the HTML report
+npm ci
+npm run typecheck --workspace @qa/e2e
+npm run test:unit --workspace @qa/e2e
+npm run install:browsers --workspace @qa/e2e
+npm run test:platform
 ```
 
-No local stack is needed — the tests hit the deployed RU sites. Guest sessions are
-bootstrapped automatically via the public gateway (`POST /users/guest`).
+`npm test` at the repository root runs platform unit tests. In contrast, `npm test --workspace @qa/e2e` and the root `npm run test:e2e` launch target-product Playwright tests. Do not treat the workspace command as a harmless unit-test alias.
 
-## What runs by default (no credentials)
+## Running against your target
 
-| Project | Covers |
-|---|---|
-| `web-guest` | Guest lands on `/chat`; composer + core controls present; model/agent switcher opens; sidebar tabs (Чаты/Агенты/Папки); new-chat; login CTA → `/auth/login`; login page (6 social buttons, email/OTP step against the real gateway); public routes `/terms` `/privacy` `/rules`; root redirect; not-found |
-| `admin` | Login form renders; empty & malformed-email submits blocked by field validation; wrong credentials rejected by the real gateway; unauthenticated dashboard bounces to `/login` |
-| `telegram` | Mini App boots in a faked Telegram context (no `t.me` bounce); initiates the real `POST /users/miniapp/auth` exchange (live gateway rejects the unsigned launch data with 401); never reaches the guarded chat screen |
+### Configure first
 
-Current result: **24 passed, 6 skipped** (the skipped ones are the opt-in tiers below).
+1. Review the selected specs and make sure you have permission to run them
+2. Copy `packages/e2e/.env.example` to the ignored `packages/e2e/.env` if you need a local configuration file
+3. Set the target URLs and cookie domain explicitly. Inspect inherited shell variables as well as the file; existing process variables take precedence over `.env`
+4. Provide only the session/authentication inputs required by the selected tests
+5. Check spend/destructive behavior before opting in to it
 
-## Opt-in tiers (need credentials)
+No working credentials are included. Do not commit `.env`, storage-state files, session cookies, or generated reports.
 
-These self-skip with a clear reason until you provide credentials. Copy `.env.example`
-to `.env` and fill in what you have.
+For a separately running local product stack, an explicit POSIX-shell invocation looks like this:
 
-### Authenticated web user (`web-auth` + guest chat send)
-
-The RU stand is passwordless (email code). Pick one:
-
-- **Inject a token** (simplest for CI): set `E2E_ACCESS_TOKEN` to a gateway access
-  token (the `tokens.access_token` from `POST /users/guest` or `/users/verify`).
-- **Passwordless login driven by the tests**: set `E2E_USER_EMAIL` (a `.ru/.su/.рф/.ai`
-  address — the RU stand rejects `.com`) and `E2E_CODE_STRATEGY`:
-  - `env` — paste the emailed code into `E2E_VERIFICATION_CODE`.
-  - `mongo` — set `E2E_MONGO_URI` to a reachable mongo (e.g. an SSH tunnel to the
-    prod DB); the code is read from `users_db.users.verification_code`. Requires
-    `mongosh` on PATH.
-
-To exercise a real chat completion (consumes a little quota):
 ```bash
-E2E_ALLOW_CHAT=1 npm run test:web
+QA_LOAD_ENV=0 \
+QA_ENV=local \
+WEB_URL=http://127.0.0.1:3000 \
+ADMIN_URL=http://127.0.0.1:3001 \
+TELEGRAM_URL=http://127.0.0.1:3002 \
+API_URL=http://127.0.0.1:8000/gateway/api/v1 \
+SESSION_COOKIE_DOMAIN=127.0.0.1 \
+QA_CODE_STRATEGY=none \
+QA_ALLOW_CREDIT_SPEND=0 \
+QA_ALLOW_DESTRUCTIVE=0 \
+npm run test:e2e -- --project=web-guest
 ```
 
-### Authenticated admin (`admin` dashboard tier)
+These addresses are placeholders for services you run locally; this command does not start them. The product-specific specs will not pass against the demo fixture site or an unrelated application. Spend/destructive flags constrain code that observes those policies; they are not a universal sandbox for arbitrary custom or imported test code.
 
-Set `E2E_ADMIN_TOKEN` to a valid admin **refresh** token. The admin app keeps its
-access token in memory and its refresh token in `sessionStorage["adminRefreshToken"]`;
-the fixture seeds that key and the app mints an access token on load.
+Prefer a small project or spec selection before a full suite. Inspect the current `playwright.config.ts` and pack inventory rather than relying on an old count of tests or a historical pass total.
+
+### Policy guards are not a sandbox
+
+Known custom-step effects are checked before execution:
+
+- `chat_ask`, `regenerate`, and `reply_message` require spend permission
+- Named chat/agent mutations and `upload_file` / `upload_asset` require destructive permission
+- `eval_js` requires both permissions because its effects cannot be inferred safely
+
+The executor cannot infer every effect of a generic click, key press, target page, or trusted product spec. Local/dev profiles retain write-capable behavior; the demo explicitly disables spend and destructive permissions. Scenario-level `envPolicy=skip` still wins over other execution options. Review the actual test code and target, not only its profile name.
+
+### Browser options
+
+Chromium is the default browser install. Install other engines only when you need their coverage:
+
+```bash
+npm run install:browsers:all --workspace @qa/e2e
+```
+
+The runner supports browser engine/device configuration through the panel and variables such as `QA_BROWSER_ENGINE`, `QA_BROWSER_CHANNEL`, `QA_DEVICE`, and `QA_PLATFORMS`. A browser/device emulation profile does not prove behavior on the corresponding physical device. Live browser capture has additional engine-specific constraints.
+
+For managed/offline installations, `QA_BROWSER_EXECUTABLE_PATH` can point to an already installed Chromium executable, for example `/usr/bin/chromium` on some Linux systems. This is an explicit operator override, not a download mechanism or a cross-version compatibility guarantee. Prefer the Playwright-managed browser when available.
+
+The fixture harness sets `QA_LOAD_ENV=0` to skip the workspace `.env` and uses `QA_AUTH_DIR` for isolated session files. Normal CLI runs load `.env` unless opted out. The default profile is `local`; explicit `prod` and recognized production URL overrides disable spend/destructive policy by default. Review source and selected tests before overriding those policies.
+
+### Authentication
+
+The engine can use captured Playwright storage state, configured account sessions from the control-plane vault, or product-specific authentication helpers. The required flow depends on the target and selected project.
+
+- Use dedicated test accounts with the least access needed
+- Configure target and cookie conventions before capturing a session
+- Review `src/auth/captureSession.ts` and its current target configuration before using `npm run auth:capture --workspace @qa/e2e`
+- Keep session files under ignored runtime storage and treat them as credentials
+- Use direct database access, internal seeding endpoints, or log-based OTP lookup only in an explicitly authorized test environment
+
+When a prerequisite is unavailable, some tests skip while others fail during setup. A skip is not evidence that the covered behavior works.
 
 ## Layout
 
-```
-e2e/
-  playwright.config.ts        # 4 projects: web-guest, web-auth, admin, telegram
+```text
+packages/e2e/
+  playwright.config.ts        Product and generic-scenario Playwright projects
+  playwright.local.config.ts  Tests for a separately running local product stack
   src/
-    config.ts                 # env-driven URLs, credentials, flags
-    global-setup.ts           # bootstraps guest/user/admin sessions → .auth/*.json
-    capabilities.ts           # what auth was actually available (drives self-skip)
-    auth/gateway.ts           # guest bootstrap + passwordless login via the gateway
-    auth/codeRetriever.ts     # verification-code strategies (env | mongo | none)
-    net.ts                    # blocks analytics/tracking beacons
-    telegram/launch.ts        # fabricated Telegram launch params + WebApp stub
-    fixtures/{web,admin,telegram}.ts
-    selectors/web.ts          # page object for the chat app
-  tests/
-    web/         smoke · login · chat-guest · navigation · auth/authed-chat
-    admin/       login · dashboard
-    telegram/    smoke
+    env/                      Target profiles, capabilities, and safety policies
+    auth/                     Authentication and session capture helpers
+    fixtures/                 Browser/project fixtures and instrumentation
+    templates/                Shared-step execution registry
+    domains/                  Product-specific step behavior
+    reporters/                Progress, events, and live evidence
+    pages/                    Page objects and reusable components
+    visual/                   Visual comparison helpers
+    load/                     Optional HTTP load harness
+    __tests__/                Unit tests of engine helpers
+  tests/                      Product tests and custom-scenario execution specs
+  tests-local/                Local product integration tests
 ```
 
-## Notes
+Shared step definitions live in `packages/catalog`; versioned product snapshots live in `packs/maracuya`. Keep those boundaries intact when adding or updating checks.
 
-- **Selectors** anchor on accessible names / placeholders / Russian UI text and the few
-  stable `data-*` hooks (`[data-state="send"]`, `dialog[aria-label="Change chat agent"]`),
-  because the frontends ship almost no `data-testid`.
-- **Default UI language is Russian**; assertions match the ru strings.
-- **Target another environment** by overriding `WEB_URL` / `ADMIN_URL` / `TELEGRAM_URL` /
-  `API_URL` / `SESSION_COOKIE_DOMAIN` in `.env` (e.g. point at `*.maracuya.dev`).
-- **CI**: set `CI=1` for retries + the GitHub reporter. `.auth/`, `test-results/` and
-  `playwright-report/` are git-ignored.
-- The telegram authenticated chat surface cannot be tested against the live backend
-  (initData must be signed by the real bot), so that tier is intentionally a boot +
-  live-auth-exchange smoke rather than a full UI walkthrough.
+## Artifacts and safety
+
+Playwright can write HTML reports, traces, screenshots, and videos depending on configuration. The control plane associates these with a run; manual workspace runs use Playwright's configured output paths.
+
+```bash
+npm run report --workspace @qa/e2e
+```
+
+Review artifacts before sharing: browser storage, application content, logs, and network details can expose sensitive data. The advanced `eval_js` scenario step deliberately runs JavaScript in the target page with the current session. Load tests and authentication helpers also have real effects. Only execute reviewed code against an authorized target.

@@ -187,3 +187,62 @@ test("suiteStages: файловая суита делится по tests/web/aut
   assert.equal(stages[0]?.workers, 4);
   assert.equal(stages[1]?.workers, 1);
 });
+
+test("control socket uses loopback in local mode and explicit all-interface binding for proxy", async () => {
+  const { controlListenHost } = await import("../config.js");
+  const { createServer } = await import("node:http");
+  const host = controlListenHost(loadConfig({}));
+  assert.equal(host, "127.0.0.1");
+  assert.equal(
+    controlListenHost(
+      loadConfig({ QA_PANEL_ACCESS_MODE: "proxy", INTERNAL_SECRET: "test" }),
+    ),
+    "0.0.0.0",
+  );
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, host, resolve));
+  try {
+    assert.equal(
+      (server.address() as import("node:net").AddressInfo).address,
+      "127.0.0.1",
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("Chromium launch options allow an operator-supplied local browser binary", async () => {
+  const { chromiumLaunchOptions } = await import("../runner/browserLaunch.js");
+  assert.deepEqual(chromiumLaunchOptions({}), { headless: true });
+  assert.deepEqual(
+    chromiumLaunchOptions({
+      QA_BROWSER_EXECUTABLE_PATH: " /usr/bin/chromium ",
+    }),
+    { headless: true, executablePath: "/usr/bin/chromium" },
+  );
+  assert.deepEqual(chromiumLaunchOptions({ QA_BROWSER_EXECUTABLE_PATH: " " }), {
+    headless: true,
+  });
+});
+
+test("explicit container listen override preserves loopback defaults and validates addresses", async () => {
+  const { controlListenHost } = await import("../config.js");
+  assert.equal(
+    controlListenHost(loadConfig({ QA_LISTEN_HOST: "0.0.0.0" })),
+    "0.0.0.0",
+  );
+  assert.equal(
+    controlListenHost(
+      loadConfig({
+        QA_PANEL_ACCESS_MODE: "proxy",
+        INTERNAL_SECRET: "test",
+        QA_LISTEN_HOST: "127.0.0.1",
+      }),
+    ),
+    "127.0.0.1",
+  );
+  assert.throws(
+    () => loadConfig({ QA_LISTEN_HOST: "some-host.example" }),
+    /QA_LISTEN_HOST/,
+  );
+});

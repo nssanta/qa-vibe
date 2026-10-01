@@ -109,11 +109,10 @@ function defaultAuthConfig(): AuthEndpoints {
  * поломать общий синглтон.
  */
 const BUILTIN_FACTORIES: Record<EnvName, () => EnvProfile> = {
-  // Прод RU-стенд. По решению владельца прод работает В ПОЛНОМ режиме (как dev):
-  // тесты МОГУТ тратить кредиты и выполнять деструктивные действия — они и должны
-  // искать баги на боевом. Инфра-доступ (прямой Mongo/seeding) на проде всё равно
-  // недоступен, поэтому capabilities пусты и codeRetrieval — только через env.
-  // Дополнительная страховка от случайного запуска — подтверждение в UI (панель).
+  // Прод RU-стенд. Опасные действия выключены: CLI тоже должен быть безопасен,
+  // даже без подтверждения в панели. Только явные QA_ALLOW_CREDIT_SPEND=1 и
+  // QA_ALLOW_DESTRUCTIVE=1 разрешают соответствующие действия для этого прогона.
+  // Инфра-доступ (прямой Mongo/seeding) по умолчанию недоступен.
   prod: () => ({
     name: "prod",
     urls: {
@@ -126,7 +125,7 @@ const BUILTIN_FACTORIES: Record<EnvName, () => EnvProfile> = {
     sessionCookieName: "maracuya_session",
     capabilities: [],
     codeRetrieval: "env",
-    safety: { allowCreditSpend: true, allowDestructive: true },
+    safety: { allowCreditSpend: false, allowDestructive: false },
     authConfig: defaultAuthConfig(),
   }),
 

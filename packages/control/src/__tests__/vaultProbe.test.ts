@@ -28,7 +28,10 @@ const KEY = "0".repeat(64);
 
 test("probeSessionAlive: роль не guest → alive=true", async () => {
   const result = await probeSessionAlive(
-    { apiUrl: "https://api.example.com/gateway/api/v1", webUrl: "https://web.example.com" },
+    {
+      apiUrl: "https://api.example.com/gateway/api/v1",
+      webUrl: "https://web.example.com",
+    },
     "cookie-value",
     (async () =>
       new Response(JSON.stringify({ role: "user" }), {
@@ -40,7 +43,10 @@ test("probeSessionAlive: роль не guest → alive=true", async () => {
 
 test("probeSessionAlive: роль guest → alive=false", async () => {
   const result = await probeSessionAlive(
-    { apiUrl: "https://api.example.com/gateway/api/v1", webUrl: "https://web.example.com" },
+    {
+      apiUrl: "https://api.example.com/gateway/api/v1",
+      webUrl: "https://web.example.com",
+    },
     "cookie-value",
     (async () =>
       new Response(JSON.stringify({ user: { role: "guest" } }), {
@@ -52,7 +58,10 @@ test("probeSessionAlive: роль guest → alive=false", async () => {
 
 test("probeSessionAlive: 401 (кука отвергнута) → alive=false, без role", async () => {
   const result = await probeSessionAlive(
-    { apiUrl: "https://api.example.com/gateway/api/v1", webUrl: "https://web.example.com" },
+    {
+      apiUrl: "https://api.example.com/gateway/api/v1",
+      webUrl: "https://web.example.com",
+    },
     "cookie-value",
     (async () => new Response("", { status: 401 })) as unknown as typeof fetch,
   );
@@ -62,9 +71,13 @@ test("probeSessionAlive: 401 (кука отвергнута) → alive=false, б
 test("probeSessionAlive: 5xx (сбой шлюза) → бросает (это «проверить не удалось», а не «сессия мертва»)", async () => {
   await assert.rejects(
     probeSessionAlive(
-      { apiUrl: "https://api.example.com/gateway/api/v1", webUrl: "https://web.example.com" },
+      {
+        apiUrl: "https://api.example.com/gateway/api/v1",
+        webUrl: "https://web.example.com",
+      },
       "cookie-value",
-      (async () => new Response("boom", { status: 503 })) as unknown as typeof fetch,
+      (async () =>
+        new Response("boom", { status: 503 })) as unknown as typeof fetch,
     ),
   );
 });
@@ -73,7 +86,10 @@ test("probeSessionAlive: запрос идёт на /private/api/v1 с гото�
   let seenUrl = "";
   let seenHeaders: Record<string, string> = {};
   await probeSessionAlive(
-    { apiUrl: "https://api.example.com/gateway/api/v1", webUrl: "https://web.example.com" },
+    {
+      apiUrl: "https://api.example.com/gateway/api/v1",
+      webUrl: "https://web.example.com",
+    },
     "maracuya_chat_session=tok123; _ym_uid=1",
     (async (url: string, init?: RequestInit) => {
       seenUrl = String(url);
@@ -81,7 +97,10 @@ test("probeSessionAlive: запрос идёт на /private/api/v1 с гото�
       return new Response(JSON.stringify({ role: "user" }), { status: 200 });
     }) as unknown as typeof fetch,
   );
-  assert.equal(seenUrl, "https://api.example.com/gateway/private/api/v1/users/me");
+  assert.equal(
+    seenUrl,
+    "https://api.example.com/gateway/private/api/v1/users/me",
+  );
   assert.equal(seenHeaders.Cookie, "maracuya_chat_session=tok123; _ym_uid=1");
   assert.equal(seenHeaders.Origin, "https://web.example.com");
 });
@@ -116,7 +135,11 @@ test("buildGatewayCookieHeader: host-only кука веб-хоста (chat.*) в
     // Host-only кука: домен = ТОЧНЫЙ хост, на котором её поставили (chat.*),
     // без ведущей точки — раньше отбрасывалась при отборе только по api-хосту.
     cookies: [
-      { name: "maracuya_chat_session", value: "abc", domain: "chat.maracuya.dev" },
+      {
+        name: "maracuya_chat_session",
+        value: "abc",
+        domain: "chat.maracuya.dev",
+      },
     ],
     origins: [],
   });
@@ -132,7 +155,10 @@ test("buildGatewayCookieHeader: нет подходящих кук / битый 
     webUrl: "https://chat.maracuya.dev",
   };
   assert.equal(
-    buildGatewayCookieHeader(JSON.stringify({ cookies: [], origins: [] }), target),
+    buildGatewayCookieHeader(
+      JSON.stringify({ cookies: [], origins: [] }),
+      target,
+    ),
     null,
   );
   assert.equal(buildGatewayCookieHeader("не json", target), null);

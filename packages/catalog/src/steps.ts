@@ -291,12 +291,7 @@ export const LogoutStepSchema = z.object({
  * ровно то, что может вернуть `page.evaluate` после сериализации.
  */
 type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue };
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 /** Zod-схема, соответствующая {@link JsonValue} (рекурсия через `z.lazy`). */
 const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
@@ -833,13 +828,15 @@ export const STEP_TEMPLATES: readonly StepTemplateDoc[] = [
         name: "expectedColor",
         type: "string",
         required: false,
-        description: "red | green | blue | yellow; только для детерминированного fixture.",
+        description:
+          "red | green | blue | yellow; только для детерминированного fixture.",
       },
       {
         name: "minColorRatio",
         type: "number",
         required: false,
-        description: "Минимальная доля пикселей ожидаемого цвета (по умолчанию 0.25).",
+        description:
+          "Минимальная доля пикселей ожидаемого цвета (по умолчанию 0.25).",
       },
       TIMEOUT_MS_PARAM,
     ],

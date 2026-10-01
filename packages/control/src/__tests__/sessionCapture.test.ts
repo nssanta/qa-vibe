@@ -28,7 +28,9 @@ class FakeCaptureRuntime implements BrowserSessionCaptureRuntime {
 
   async storageState(): Promise<unknown> {
     return {
-      cookies: [{ name: "session", value: "never-return-this", domain: "qa.example" }],
+      cookies: [
+        { name: "session", value: "never-return-this", domain: "qa.example" },
+      ],
       origins: [],
     };
   }
@@ -70,7 +72,12 @@ function makeApi(): {
     ],
   });
   settings.docs.push({ _id: "active", projectId: String(projectId) } as never);
-  const store = { vaultAccounts, vaultSessions: sessions, projects, settings } as unknown as Store;
+  const store = {
+    vaultAccounts,
+    vaultSessions: sessions,
+    projects,
+    settings,
+  } as unknown as Store;
   const vault = new Vault(store, KEY);
   const runtime = new FakeCaptureRuntime();
   const opened: string[] = [];
@@ -85,7 +92,10 @@ function makeApi(): {
   );
   const app = express();
   app.use(express.json());
-  app.use("/api/v1/qa", accountsRouter({ store, vault, sessionCaptures: captures }));
+  app.use(
+    "/api/v1/qa",
+    accountsRouter({ store, vault, sessionCaptures: captures }),
+  );
   const server = app.listen(0);
   const address = server.address() as AddressInfo;
   return {
@@ -97,7 +107,11 @@ function makeApi(): {
   };
 }
 
-async function json(url: string, method: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown>; text: string }> {
+async function json(
+  url: string,
+  method: string,
+  body?: unknown,
+): Promise<{ status: number; json: Record<string, unknown>; text: string }> {
   const response = await fetch(url, {
     method,
     headers: { "content-type": "application/json" },
@@ -114,19 +128,30 @@ async function json(url: string, method: string, body?: unknown): Promise<{ stat
 test("managed capture starts a fresh selected target and only saves after explicit confirmation", async () => {
   const api = makeApi();
   try {
-    const start = await json(`${api.url}/api/v1/qa/vault/session-captures`, "POST", {
-      env: "dev",
-      role: "user",
-      email: "qa@example.test",
-      targetId: "target-dev",
-    });
+    const start = await json(
+      `${api.url}/api/v1/qa/vault/session-captures`,
+      "POST",
+      {
+        env: "dev",
+        role: "user",
+        email: "qa@example.test",
+        targetId: "target-dev",
+      },
+    );
     assert.equal(start.status, 201);
     assert.deepEqual(api.opened, ["https://qa.example/login"]);
     assert.doesNotMatch(start.text, /qa@example\.test|never-return-this/i);
-    const capture = start.json.capture as { id: string; location?: { path?: string } };
+    const capture = start.json.capture as {
+      id: string;
+      location?: { path?: string };
+    };
     assert.ok(capture.id);
     assert.equal(capture.location?.path, "/login");
-    assert.equal(api.sessions.docs.length, 0, "opening/login must not write Vault");
+    assert.equal(
+      api.sessions.docs.length,
+      0,
+      "opening/login must not write Vault",
+    );
 
     const input = await json(
       `${api.url}/api/v1/qa/vault/session-captures/${capture.id}/input`,
@@ -137,11 +162,17 @@ test("managed capture starts a fresh selected target and only saves after explic
     assert.doesNotMatch(input.text, /private-password/i);
     assert.equal(api.runtime.inputs.length, 1);
 
-    const frame = await fetch(`${api.url}/api/v1/qa/vault/session-captures/${capture.id}/frame`);
+    const frame = await fetch(
+      `${api.url}/api/v1/qa/vault/session-captures/${capture.id}/frame`,
+    );
     assert.equal(frame.status, 200);
     assert.equal(frame.headers.get("cache-control"), "no-store");
     assert.equal(await frame.text(), "synthetic-frame");
-    assert.equal(api.sessions.docs.length, 0, "frame must not create an artifact/session");
+    assert.equal(
+      api.sessions.docs.length,
+      0,
+      "frame must not create an artifact/session",
+    );
 
     const rejected = await json(
       `${api.url}/api/v1/qa/vault/session-captures/${capture.id}/save`,
@@ -160,7 +191,10 @@ test("managed capture starts a fresh selected target and only saves after explic
     assert.equal(api.sessions.docs.length, 1);
     assert.equal(api.sessions.docs[0]?.email, "qa@example.test");
     assert.equal(api.sessions.docs[0]?.authMethod, "oauth");
-    assert.doesNotMatch(String(api.sessions.docs[0]?.storageStateEnc), /never-return-this/);
+    assert.doesNotMatch(
+      String(api.sessions.docs[0]?.storageStateEnc),
+      /never-return-this/,
+    );
     assert.equal(api.runtime.closed, true);
     assert.doesNotMatch(saved.text, /never-return-this|qa@example\.test/i);
   } finally {
@@ -171,12 +205,16 @@ test("managed capture starts a fresh selected target and only saves after explic
 test("managed capture rejects a target outside the selected account environment", async () => {
   const api = makeApi();
   try {
-    const mismatch = await json(`${api.url}/api/v1/qa/vault/session-captures`, "POST", {
-      env: "prod",
-      role: "user",
-      email: "qa@example.test",
-      targetId: "target-dev",
-    });
+    const mismatch = await json(
+      `${api.url}/api/v1/qa/vault/session-captures`,
+      "POST",
+      {
+        env: "prod",
+        role: "user",
+        email: "qa@example.test",
+        targetId: "target-dev",
+      },
+    );
     assert.equal(mismatch.status, 400);
     assert.match(String(mismatch.json.error), /не совпадает/);
     assert.deepEqual(api.opened, []);
@@ -188,12 +226,16 @@ test("managed capture rejects a target outside the selected account environment"
 test("cancelled managed capture drops its frame and process-local record without Vault write", async () => {
   const api = makeApi();
   try {
-    const start = await json(`${api.url}/api/v1/qa/vault/session-captures`, "POST", {
-      env: "dev",
-      role: "user",
-      email: "qa@example.test",
-      targetId: "target-dev",
-    });
+    const start = await json(
+      `${api.url}/api/v1/qa/vault/session-captures`,
+      "POST",
+      {
+        env: "dev",
+        role: "user",
+        email: "qa@example.test",
+        targetId: "target-dev",
+      },
+    );
     assert.equal(start.status, 201);
     const id = (start.json.capture as { id: string }).id;
     assert.ok(id);
@@ -207,9 +249,13 @@ test("cancelled managed capture drops its frame and process-local record without
     assert.equal(api.runtime.closed, true);
     assert.equal(api.sessions.docs.length, 0);
 
-    const state = await fetch(`${api.url}/api/v1/qa/vault/session-captures/${id}`);
+    const state = await fetch(
+      `${api.url}/api/v1/qa/vault/session-captures/${id}`,
+    );
     assert.equal(state.status, 404);
-    const frame = await fetch(`${api.url}/api/v1/qa/vault/session-captures/${id}/frame`);
+    const frame = await fetch(
+      `${api.url}/api/v1/qa/vault/session-captures/${id}/frame`,
+    );
     assert.equal(frame.status, 404);
   } finally {
     await api.close();

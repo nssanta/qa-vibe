@@ -17,6 +17,7 @@ import "@fontsource/jetbrains-mono/latin-700.css";
 // поэтому наши собственные ::before-акценты (кромка стат-карточки) не конфликтуют.
 import "augmented-ui/augmented-ui.min.css";
 import "./styles.css";
+import "./styles/product-polish.css";
 
 const root = document.getElementById("root");
 if (root === null) {

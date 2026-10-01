@@ -66,7 +66,10 @@ test("Maracuya v21 manifest advertises strict acceptance, gaps and heavy fixture
   assert.ok(pack);
   assert.equal(pack.version, "2026-08-04-full-v21");
   assert.equal(pack.runtime?.sourceDir, "packs/maracuya/source-v21");
-  assert.equal(pack.runtime?.inventoryPath, "packs/maracuya/inventory-v21.json");
+  assert.equal(
+    pack.runtime?.inventoryPath,
+    "packs/maracuya/inventory-v21.json",
+  );
   assert.equal(pack.playwrightProjects.length, 9);
   assert.equal(pack.source?.acceptanceTests, 229);
   assert.equal(pack.source?.acceptanceFiles, 92);

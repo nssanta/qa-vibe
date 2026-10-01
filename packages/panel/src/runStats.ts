@@ -39,7 +39,13 @@ export function sumRunStats(runs: RunDoc[]): RunStatBreakdown {
     flaky += s.flaky;
     skipped += s.skipped;
   }
-  return { passed, failed, flaky, skipped, total: passed + failed + flaky + skipped };
+  return {
+    passed,
+    failed,
+    flaky,
+    skipped,
+    total: passed + failed + flaky + skipped,
+  };
 }
 
 /** Точка тренда pass-rate одного прогона (для спарклайна). */
@@ -58,13 +64,20 @@ export interface PassRatePoint {
  * @param runs Прогоны, отсортированные новые → старые (как отдаёт GET /runs).
  * @param n Сколько последних завершённых прогонов взять в ряд.
  */
-export function passRateTrendSeries(runs: RunDoc[], n: number): PassRatePoint[] {
+export function passRateTrendSeries(
+  runs: RunDoc[],
+  n: number,
+): PassRatePoint[] {
   const finished = runs.filter((r) => r.stats !== undefined).slice(0, n);
   return finished
     .map((r) => {
       const s = r.stats!;
       const total = s.passed + s.failed + s.skipped + s.flaky;
-      return { seq: r.seq, pct: total > 0 ? Math.round((s.passed / total) * 100) : 0, total };
+      return {
+        seq: r.seq,
+        pct: total > 0 ? Math.round((s.passed / total) * 100) : 0,
+        total,
+      };
     })
     .reverse();
 }
@@ -90,16 +103,21 @@ export function suiteBreakdown(runs: RunDoc[]): SuiteBreakdownRow[] {
   const byName = new Map<string, RunDoc[]>();
   for (const r of runs) {
     if (r.stats === undefined) continue;
-    const name = r.suite !== undefined && r.suite.trim() !== "" ? r.suite : "свои наборы сценариев";
+    const name =
+      r.suite !== undefined && r.suite.trim() !== ""
+        ? r.suite
+        : "свои наборы сценариев";
     const list = byName.get(name) ?? [];
     list.push(r);
     byName.set(name, list);
   }
-  const rows: SuiteBreakdownRow[] = Array.from(byName.entries()).map(([suite, list]) => ({
-    suite,
-    runsCount: list.length,
-    ...sumRunStats(list),
-  }));
+  const rows: SuiteBreakdownRow[] = Array.from(byName.entries()).map(
+    ([suite, list]) => ({
+      suite,
+      runsCount: list.length,
+      ...sumRunStats(list),
+    }),
+  );
   rows.sort((a, b) => b.total - a.total);
   return rows;
 }
@@ -116,7 +134,9 @@ export function averageRunDurationMs(runs: RunDoc[]): number | undefined {
     .map((r) => runDurationMs(r))
     .filter((ms): ms is number => ms !== undefined);
   if (durations.length === 0) return undefined;
-  return Math.round(durations.reduce((sum, ms) => sum + ms, 0) / durations.length);
+  return Math.round(
+    durations.reduce((sum, ms) => sum + ms, 0) / durations.length,
+  );
 }
 
 /** Тон плитки/индикатора — те же токены, что StatCard/AnalyticsMeter. */
@@ -131,7 +151,10 @@ export type HealthTone = "ok" | "warn" | "err" | "default";
  * @param pct Pass-rate в процентах (0..100).
  * @param total Всего тестов в выборке — 0 означает «данных ещё нет».
  */
-export function healthFromPassRate(pct: number, total: number): { label: string; tone: HealthTone } {
+export function healthFromPassRate(
+  pct: number,
+  total: number,
+): { label: string; tone: HealthTone } {
   if (total === 0) return { label: "нет данных", tone: "default" };
   if (pct >= 90) return { label: "стабильно", tone: "ok" };
   if (pct >= 70) return { label: "есть трещины", tone: "warn" };
@@ -171,8 +194,14 @@ export function runsHealth(runs: RunDoc[], n: number): RunsHealth | null {
   if (terminal.length === 0) return null;
 
   const passed = terminal.filter((r) => r.status === "passed").length;
-  const hasFailure = terminal.some((r) => r.status === "failed" || r.status === "error");
-  const tone: RunsHealth["tone"] = hasFailure ? "err" : passed === terminal.length ? "ok" : "warn";
+  const hasFailure = terminal.some(
+    (r) => r.status === "failed" || r.status === "error",
+  );
+  const tone: RunsHealth["tone"] = hasFailure
+    ? "err"
+    : passed === terminal.length
+      ? "ok"
+      : "warn";
 
   return { tone, passed, total: terminal.length };
 }

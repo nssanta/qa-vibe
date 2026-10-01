@@ -1,9 +1,4 @@
-import {
-  test,
-  expect,
-  requireTier,
-  projectTier,
-} from "../../src/fixtures/web";
+import { test, expect, requireTier, projectTier } from "../../src/fixtures/web";
 import { ChatPage, AgentsPanel } from "../../src/pages";
 import { TIER_EXPECTATIONS } from "../../src/domains/maracuya/tiers";
 import { annotateScenario } from "../../src/fixtures/scenario";

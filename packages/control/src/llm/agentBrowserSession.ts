@@ -1,3 +1,4 @@
+import { chromiumLaunchOptions } from "../runner/browserLaunch.js";
 /// <reference lib="dom" />
 
 import { createHash, randomUUID } from "node:crypto";
@@ -822,7 +823,7 @@ export class AgentBrowserSessionRegistry implements AgentBrowserSessionRegistryL
     const existing = this.sessions.get(input.sessionId);
     if (existing) return existing;
     const { chromium } = await import("playwright");
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch(chromiumLaunchOptions());
     try {
       const storageState = parseStorageState(input.storageStateJson);
       const context = await browser.newContext({

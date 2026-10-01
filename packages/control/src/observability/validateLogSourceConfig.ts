@@ -21,8 +21,7 @@ function str(v: unknown): string | undefined {
 
 /** Результат валидации: успех с готовым конфигом либо текст ошибки для 400. */
 export type LogSourceConfigValidation =
-  | { ok: true; config: LogSourceConfig }
-  | { ok: false; error: string };
+  { ok: true; config: LogSourceConfig } | { ok: false; error: string };
 
 /**
  * Разбирает и валидирует тело запроса в {@link LogSourceConfig}.
@@ -68,7 +67,9 @@ export function validateLogSourceConfig(
       return { ok: false, error: "extraLabels должен быть объектом строк" };
     }
     const extra: Record<string, string> = {};
-    for (const [k, v] of Object.entries(b.extraLabels as Record<string, unknown>)) {
+    for (const [k, v] of Object.entries(
+      b.extraLabels as Record<string, unknown>,
+    )) {
       if (typeof v !== "string") {
         return {
           ok: false,
@@ -81,7 +82,12 @@ export function validateLogSourceConfig(
   }
 
   if (config.provider === "grafana-loki") {
-    if (!config.url || !config.user || !config.password || !config.datasourceUid) {
+    if (
+      !config.url ||
+      !config.user ||
+      !config.password ||
+      !config.datasourceUid
+    ) {
       return {
         ok: false,
         error:

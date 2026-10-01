@@ -116,18 +116,25 @@ test("packSelectionStages: all/project/file/test are resolved from inventory wit
 test("packSelectionStages: recommended is exactly 224 tests, excluding tracked gaps and 101 MiB fixture", async () => {
   const { inventory } = await v21Inventory();
   const excluded = recommendedExcludedTestIds(inventory, [
-    { sourcePath: "tests/web/auth/chat-ops/edit-own-message.spec.ts", line: 73 },
-    { sourcePath: "tests/web/auth/chat-ops/regenerate-after-delete.spec.ts", line: 74 },
+    {
+      sourcePath: "tests/web/auth/chat-ops/edit-own-message.spec.ts",
+      line: 73,
+    },
+    {
+      sourcePath: "tests/web/auth/chat-ops/regenerate-after-delete.spec.ts",
+      line: 74,
+    },
     { sourcePath: "tests/web/auth/chat-list/chat-delete.spec.ts", line: 184 },
     { sourcePath: "tests/web/auth/chat-ops/new-chat-focus.spec.ts", line: 34 },
-    { sourcePath: "tests/web/auth/folders/folder-upload-limits.spec.ts", line: 113 },
+    {
+      sourcePath: "tests/web/auth/folders/folder-upload-limits.spec.ts",
+      line: 113,
+    },
   ]);
   assert.equal(excluded.length, 5);
-  const stages = packSelectionStages(
-    { kind: "recommended" },
-    inventory,
-    { excludeTestIds: excluded },
-  );
+  const stages = packSelectionStages({ kind: "recommended" }, inventory, {
+    excludeTestIds: excluded,
+  });
   const selectedLocations = stages.flatMap((stage) =>
     stage.args.filter((arg) => !arg.startsWith("--project=")),
   );
@@ -246,7 +253,9 @@ test("active-project pack API exposes only enabled inventory and queues exact te
     assert.equal(templateOnly.status, 200);
     assert.deepEqual(await templateOnly.json(), {
       kind: "templates",
-      projectId: (await (await fetch(`${api.url}/api/v1/qa/projects/active`)).json()).project._id,
+      projectId: (
+        await (await fetch(`${api.url}/api/v1/qa/projects/active`)).json()
+      ).project._id,
       ref: { id: "generic-web", version: "1" },
       pack: {
         id: "generic-web",
@@ -273,8 +282,14 @@ test("active-project pack API exposes only enabled inventory and queues exact te
     assert.ok(viewBody.projectId);
     assert.deepEqual(viewBody.ref, { id: "maracuya", version: MARACUYA_V21 });
     assert.equal(viewBody.inventory.totals.tests, 229);
-    assert.deepEqual(viewBody.pack.knownProductGaps.map((gap) => gap.line), [73, 74, 184, 34]);
-    assert.deepEqual(viewBody.pack.heavyFixtures.map((fixture) => fixture.line), [113]);
+    assert.deepEqual(
+      viewBody.pack.knownProductGaps.map((gap) => gap.line),
+      [73, 74, 184, 34],
+    );
+    assert.deepEqual(
+      viewBody.pack.heavyFixtures.map((fixture) => fixture.line),
+      [113],
+    );
 
     const selected = inventory.tests.find(
       (item) => item.project === "web-guest",

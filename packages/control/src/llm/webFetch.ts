@@ -42,7 +42,11 @@ export interface WebFetchClient {
  * только буквальное имя хоста; резолв добавил бы задержку/сетевую
  * зависимость и не покрывает случай, когда снаружи скормили уже IP).
  */
-const BLOCKED_HOSTNAMES = new Set(["localhost", "metadata", "metadata.google.internal"]);
+const BLOCKED_HOSTNAMES = new Set([
+  "localhost",
+  "metadata",
+  "metadata.google.internal",
+]);
 
 /**
  * IPv4-адрес указывает на приватную/служебную/loopback-сеть (SSRF-гвард, см.
@@ -229,6 +233,7 @@ export class HttpWebFetchClient implements WebFetchClient {
 export const UNCONFIGURED_WEB_FETCH: WebFetchClient = {
   isConfigured: () => false,
   fetchPage: async () => ({
-    error: "web_fetch недоступен: QA_WEB_FETCH_URL не сконфигурирован на этом стенде",
+    error:
+      "web_fetch недоступен: QA_WEB_FETCH_URL не сконфигурирован на этом стенде",
   }),
 };

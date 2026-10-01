@@ -337,7 +337,7 @@ export function ProjectsSection(): JSX.Element {
     try {
       await activateProject(p._id);
       pushSuccessToast(`Проект «${p.name}» активен`);
-      emitGlobalRefresh();
+      emitGlobalRefresh({ clearData: true });
     } catch (err) {
       pushErrorToast(
         `Не удалось активировать: ${err instanceof Error ? err.message : String(err)}`,

@@ -189,7 +189,8 @@ export const MARACUYA_PACK: TestPackManifest = {
       id: "edit-own-last-message",
       sourcePath: "tests/web/auth/chat-ops/edit-own-message.spec.ts",
       line: 73,
-      reason: "В продукте пока нельзя редактировать последнее сообщение пользователя.",
+      reason:
+        "В продукте пока нельзя редактировать последнее сообщение пользователя.",
     },
     {
       id: "regenerate-after-deleting-answer",
@@ -233,10 +234,7 @@ const versionRegistry = new Map(
     MARACUYA_PACK_V9,
     MARACUYA_PACK_V20,
     MARACUYA_PACK,
-  ].map((manifest) => [
-    `${manifest.id}@${manifest.version}`,
-    manifest,
-  ]),
+  ].map((manifest) => [`${manifest.id}@${manifest.version}`, manifest]),
 );
 
 function cloneManifest(manifest: TestPackManifest): TestPackManifest {

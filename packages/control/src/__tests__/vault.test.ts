@@ -149,7 +149,9 @@ test("vault: сессии — save/get/list/invalidate/delete", async () => {
 
 test("vault: getSessionStorageById/markSessionProbeOk — пробинг живости сессии", async () => {
   const { vault, sessions } = makeVault(KEY);
-  const state = JSON.stringify({ cookies: [{ name: "maracuya_session", value: "t" }] });
+  const state = JSON.stringify({
+    cookies: [{ name: "maracuya_session", value: "t" }],
+  });
   const id = await vault.saveSession("dev", "user", "u@x.io", state, {
     name: "second",
     label: "Второй",
@@ -508,7 +510,12 @@ test("copyAccountToProject: дублирует аккаунт + все его с
     secret: "p@ss",
     label: "Основной",
   });
-  await vault.saveSession("dev", "user", "u@x.io", JSON.stringify({ who: "main" }));
+  await vault.saveSession(
+    "dev",
+    "user",
+    "u@x.io",
+    JSON.stringify({ who: "main" }),
+  );
   await vault.saveSession(
     "dev",
     "user",
@@ -555,7 +562,10 @@ test("copyAccountToProject: дублирует аккаунт + все его с
   assert.equal(copiedSessions.length, 2);
 
   // Повторное копирование того же аккаунта в тот же проект — конфликт.
-  const conflict = await vault.copyAccountToProject(src.id, String(toProjectId));
+  const conflict = await vault.copyAccountToProject(
+    src.id,
+    String(toProjectId),
+  );
   assert.equal(conflict.ok, false);
   if (!conflict.ok) assert.equal(conflict.error, "conflict");
 
@@ -566,4 +576,64 @@ test("copyAccountToProject: дублирует аккаунт + все его с
   );
   assert.equal(notFound.ok, false);
   if (!notFound.ok) assert.equal(notFound.error, "not-found");
+});
+
+test("vault session ID reads, probe mutations, and deletions are project-scoped", async () => {
+  const { store, sessions, projects } = makeProjectStore();
+  const def = await ensureDefaultProject(store);
+  const vault = new Vault(store, KEY);
+  const id = await vault.saveSession(
+    "local",
+    "user",
+    "fixture@example.test",
+    '{"cookies":[],"origins":[]}',
+  );
+  const { insertedId: otherId } = await projects.insertOne({
+    name: "Other",
+    targets: [],
+    createdAt: new Date(),
+  });
+  await activateProject(store, String(otherId));
+  assert.equal(await vault.getSessionStorageById(id), null);
+  assert.equal(await vault.markSessionInvalid(id), false);
+  assert.equal(await vault.markSessionProbeOk(id), false);
+  assert.equal(await vault.deleteSession(id), false);
+  assert.equal(sessions.docs.length, 1);
+  assert.equal(sessions.docs[0]?.invalid, false);
+  assert.equal(sessions.docs[0]?.lastProbeAt, undefined);
+  await activateProject(store, String(def._id));
+  assert.ok(await vault.getSessionStorageById(id));
+  assert.equal(await vault.markSessionInvalid(id), true);
+  assert.equal(await vault.markSessionProbeOk(id), true);
+  assert.equal(await vault.deleteSession(id), true);
+});
+
+test("vault account copy cannot select an account from another active project", async () => {
+  const { store, accounts, projects } = makeProjectStore();
+  const def = await ensureDefaultProject(store);
+  const vault = new Vault(store, KEY);
+  await vault.upsertAccount({
+    env: "local",
+    role: "user",
+    email: "fixture@example.test",
+    secret: "fixture-only",
+  });
+  const accountId = String(accounts.docs[0]!._id);
+  const { insertedId: otherId } = await projects.insertOne({
+    name: "Other",
+    targets: [],
+    createdAt: new Date(),
+  });
+  await activateProject(store, String(otherId));
+  assert.deepEqual(
+    await vault.copyAccountToProject(accountId, String(otherId)),
+    { ok: false, error: "not-found" },
+  );
+  assert.equal(accounts.docs.length, 1);
+  await activateProject(store, String(def._id));
+  assert.equal(
+    (await vault.copyAccountToProject(accountId, String(otherId))).ok,
+    true,
+  );
+  assert.equal(accounts.docs.length, 2);
 });

@@ -1,10 +1,5 @@
 import type { Page } from "@playwright/test";
-import {
-  test,
-  expect,
-  requireTier,
-  projectTier,
-} from "../../src/fixtures/web";
+import { test, expect, requireTier, projectTier } from "../../src/fixtures/web";
 import { ChatPage, AgentsPanel } from "../../src/pages";
 import { urls } from "../../src/config";
 import { MODAL_TITLE, type BotTier } from "../../src/domains/maracuya/tiers";
@@ -144,7 +139,12 @@ test.describe("tiers · Free — что можно и что под запрет
         timeout: 15_000,
       });
       await closeUpgradeModal();
-      if (await chat.modelSwitcher.dialog().isVisible().catch(() => false)) {
+      if (
+        await chat.modelSwitcher
+          .dialog()
+          .isVisible()
+          .catch(() => false)
+      ) {
         await page.keyboard.press("Escape");
       }
     });
@@ -179,7 +179,12 @@ test.describe("tiers · Free — что можно и что под запрет
         timeout: 15_000,
       });
       await closeUpgradeModal();
-      if (await chat.modelSwitcher.dialog().isVisible().catch(() => false)) {
+      if (
+        await chat.modelSwitcher
+          .dialog()
+          .isVisible()
+          .catch(() => false)
+      ) {
         await page.keyboard.press("Escape");
       }
     });
@@ -223,7 +228,10 @@ test.describe("tiers · Free — что можно и что под запрет
       // (сверено по исходнику maracuya_web/dev). Наш `SettingsPage.navItem`
       // такого варианта не знает — используем текст напрямую, не трогая
       // общий page-object (см. отчёт по задаче #44).
-      await page.getByRole("button", { name: "Персонализация" }).first().click();
+      await page
+        .getByRole("button", { name: "Персонализация" })
+        .first()
+        .click();
       const dark = page.getByRole("button", { name: "Тёмная" }).first();
       const hasThemeCards = await dark
         .waitFor({ state: "visible", timeout: 5000 })
@@ -237,7 +245,9 @@ test.describe("tiers · Free — что можно и что под запрет
         await expect(html, "светлая тема").not.toHaveClass(/\bdark\b/);
       }
       await page.getByRole("button", { name: "Язык" }).first().click();
-      await expect(page.getByText("English", { exact: true }).first()).toBeVisible();
+      await expect(
+        page.getByText("English", { exact: true }).first(),
+      ).toBeVisible();
     });
   });
 });

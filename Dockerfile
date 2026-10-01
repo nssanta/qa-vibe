@@ -35,7 +35,7 @@ RUN cd packages/e2e && npx playwright install --with-deps chromium
 COPY . .
 
 # Сборка веб-панели (Vite → packages/panel/dist), её раздаёт control-plane статикой.
-RUN npm run build --workspace @qa/panel
+RUN npm run catalog && npm run build --workspace @qa/panel
 
 # Build metadata deliberately comes after expensive dependency/browser layers:
 # changing a commit label must not redownload npm/Playwright on the next build.
@@ -56,4 +56,4 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=5 \
 
 # control-plane: раздаёт панель на PORT и исполняет прогоны.
 WORKDIR /app/packages/control
-CMD ["npx", "tsx", "src/server.ts"]
+CMD ["node", "--import", "tsx", "src/server.ts"]

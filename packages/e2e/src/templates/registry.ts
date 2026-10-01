@@ -19,7 +19,8 @@ import type { Step } from "@qa/catalog";
 import { LoginPage } from "../pages/LoginPage";
 import { AttachmentPicker } from "../pages/components/AttachmentPicker";
 import { retrieveVerificationCode } from "../auth/codeRetriever";
-import { auth, timeouts, urls } from "../config";
+import { auth, profile, timeouts, urls } from "../config";
+import { assertStepAllowed } from "../env/safety";
 import { postVisualCheck, resolveVisualCheckEnv } from "./visualCheck";
 import { assertEvalResult, describeEvalResult, withTimeout } from "./evalJs";
 // Исполнители шагов чата/агентов maracuya (chat_ask, chat_expect_reply,
@@ -98,16 +99,26 @@ function resolveTestAsset(assetId: string): {
 } {
   const manifestPath = (process.env.QA_TEST_ASSETS_MANIFEST ?? "").trim();
   const root = (process.env.QA_TEST_ASSETS_ROOT ?? "").trim();
-  expect(manifestPath, "QA_TEST_ASSETS_MANIFEST не задан для upload_asset").not.toBe("");
+  expect(
+    manifestPath,
+    "QA_TEST_ASSETS_MANIFEST не задан для upload_asset",
+  ).not.toBe("");
   expect(root, "QA_TEST_ASSETS_ROOT не задан для upload_asset").not.toBe("");
   let entries: TestAssetManifestEntry[];
   try {
-    entries = JSON.parse(readFileSync(manifestPath, "utf8")) as TestAssetManifestEntry[];
+    entries = JSON.parse(
+      readFileSync(manifestPath, "utf8"),
+    ) as TestAssetManifestEntry[];
   } catch (error) {
-    throw new Error(`не удалось прочитать manifest тестовых данных: ${String(error)}`);
+    throw new Error(
+      `не удалось прочитать manifest тестовых данных: ${String(error)}`,
+    );
   }
   const entry = entries.find((candidate) => candidate.id === assetId);
-  expect(entry, `asset «${assetId}» не разрешён для этого прогона`).toBeTruthy();
+  expect(
+    entry,
+    `asset «${assetId}» не разрешён для этого прогона`,
+  ).toBeTruthy();
   const base = resolve(root);
   const path = resolve(base, entry!.relativePath);
   const rel = relative(base, path);
@@ -115,11 +126,17 @@ function resolveTestAsset(assetId: string): {
     rel !== "" && !rel.startsWith("..") && !isAbsolute(rel),
     `asset «${assetId}» указывает за пределы библиотеки тестовых данных`,
   ).toBeTruthy();
-  expect(existsSync(path), `файл asset «${entry!.fileName}» не найден`).toBeTruthy();
+  expect(
+    existsSync(path),
+    `файл asset «${entry!.fileName}» не найден`,
+  ).toBeTruthy();
   return { fileName: entry!.fileName, mimeType: entry!.mimeType, path };
 }
 
-function colorRatio(png: PNG, color: "red" | "green" | "blue" | "yellow"): number {
+function colorRatio(
+  png: PNG,
+  color: "red" | "green" | "blue" | "yellow",
+): number {
   let matched = 0;
   let opaque = 0;
   for (let i = 0; i < png.data.length; i += 4) {
@@ -171,6 +188,7 @@ export async function executeStep(
   step: Step,
   ctx: StepContext,
 ): Promise<void> {
+  assertStepAllowed(step.type, profile);
   switch (step.type) {
     case "open_page": {
       await page.goto(step.path, { waitUntil: "domcontentloaded" });
@@ -388,7 +406,10 @@ export async function executeStep(
     case "upload_asset": {
       const asset = resolveTestAsset(step.assetId);
       const input = page.locator(step.selector).first();
-      await expect(input, `${step.name}: input для файла должен быть доступен`).toBeAttached({
+      await expect(
+        input,
+        `${step.name}: input для файла должен быть доступен`,
+      ).toBeAttached({
         timeout: step.timeoutMs ?? timeouts.element,
       });
       await input.setInputFiles({
@@ -405,7 +426,10 @@ export async function executeStep(
     }
     case "expect_image_output": {
       const image = page.locator(step.selector).last();
-      await expect(image, `${step.name}: результат-изображение не появился`).toBeVisible({
+      await expect(
+        image,
+        `${step.name}: результат-изображение не появился`,
+      ).toBeVisible({
         timeout: step.timeoutMs ?? timeouts.chatReply,
       });
       if (step.expectedColor) {
@@ -483,7 +507,9 @@ export async function executeStep(
     case "logout": {
       // Сбрасываем сессию на бэке (cookie контекста уходит с запросом) и локально,
       // затем убеждаемся, что снова виден гостевой CTA «Войти».
-      await page.request.post(`${urls.api}/users/logout`).catch(() => undefined);
+      await page.request
+        .post(`${urls.api}/users/logout`)
+        .catch(() => undefined);
       await page.context().clearCookies();
       await page.goto("/chat", { waitUntil: "domcontentloaded" });
       await expect(

@@ -45,37 +45,56 @@ export function useFetch<T>(
 
   useEffect(() => {
     let cancelled = false;
-    let controller = new AbortController();
+    let controller: AbortController | null = null;
+    let latestRequest = 0;
+    let inFlight = false;
     setLoading(true);
 
-    const run = async (): Promise<void> => {
-      controller = new AbortController();
+    const run = async (clearData = false): Promise<void> => {
+      controller?.abort();
+      const request = ++latestRequest;
+      const currentController = new AbortController();
+      controller = currentController;
+      inFlight = true;
+      if (clearData) {
+        setData(null);
+        setError(null);
+        setUpdatedAt(null);
+        setLoading(true);
+      }
       try {
-        const result = await fetcherRef.current(controller.signal);
-        if (!cancelled) {
+        const result = await fetcherRef.current(currentController.signal);
+        if (!cancelled && request === latestRequest) {
           setData(result);
           setError(null);
           setUpdatedAt(Date.now());
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        if (!cancelled) setError(err);
+        if (!cancelled && request === latestRequest) setError(err);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && request === latestRequest) {
+          inFlight = false;
+          setLoading(false);
+        }
       }
     };
 
     void run();
-    const unsubscribe = onGlobalRefresh(() => void run());
+    const unsubscribe = onGlobalRefresh((clearData) => void run(clearData));
 
     let id: ReturnType<typeof setInterval> | undefined;
     if (intervalMs) {
-      id = setInterval(() => void run(), intervalMs);
+      // A slow healthy endpoint must be allowed to finish. Only an explicit
+      // refresh or project change supersedes work already in flight.
+      id = setInterval(() => {
+        if (!inFlight) void run();
+      }, intervalMs);
     }
 
     return () => {
       cancelled = true;
-      controller.abort();
+      controller?.abort();
       unsubscribe();
       if (id !== undefined) clearInterval(id);
     };
@@ -92,16 +111,16 @@ export function useFetch<T>(
 }
 
 /** Глобальная шина «обновить активный раздел» — используется хоткеем `r`. */
-const refreshListeners = new Set<() => void>();
+const refreshListeners = new Set<(clearData: boolean) => void>();
 
-function onGlobalRefresh(cb: () => void): () => void {
+function onGlobalRefresh(cb: (clearData: boolean) => void): () => void {
   refreshListeners.add(cb);
   return () => refreshListeners.delete(cb);
 }
 
 /** Вызвать обновление всех активных useFetch-подписчиков (текущий раздел). */
-export function emitGlobalRefresh(): void {
-  for (const cb of refreshListeners) cb();
+export function emitGlobalRefresh(options?: { clearData?: boolean }): void {
+  for (const cb of refreshListeners) cb(options?.clearData === true);
 }
 
 // ── Закрытие оверлея по Escape ──────────────────────────────────────────────
@@ -379,13 +398,13 @@ export type Theme =
 
 /** Список пресетов с подписями для селектора в сайдбаре. */
 export const THEME_OPTIONS: { value: Theme; label: string }[] = [
+  { value: "classic-dark", label: "Тёмная · Studio" },
   { value: "phosphor-green", label: "Фосфор — зелёный" },
   { value: "phosphor-amber", label: "Фосфор — янтарный" },
   { value: "phosphor-cyan", label: "Фосфор — ледяной" },
   { value: "phosphor-white", label: "Фосфор — белый" },
   { value: "phosphor-violet", label: "Фосфор — сиреневый" },
   { value: "phosphor-gold", label: "Золотая" },
-  { value: "classic-dark", label: "Строгая тёмная" },
 ];
 
 const THEME_STORAGE_KEY = "qa-panel-theme";
@@ -397,21 +416,31 @@ export function isPhosphorTheme(theme: Theme): boolean {
 }
 
 function readStoredTheme(): Theme {
-  const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-  if (stored !== null && (VALID_THEMES as readonly string[]).includes(stored)) {
-    return stored as Theme;
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (
+      stored !== null &&
+      (VALID_THEMES as readonly string[]).includes(stored)
+    ) {
+      return stored as Theme;
+    }
+  } catch {
+    // Storage can be unavailable in private/embedded browser contexts.
   }
-  // Миграция любых прежних значений (cyberpunk-*, dark/light, неизвестные) → дефолт.
-  return "phosphor-green";
+  return "classic-dark";
 }
 
-/** Хук темы: читает/пишет localStorage и проставляет `data-theme` на `<html>`. */
+/** Preserve an existing choice; new workspaces start with the quiet Studio theme. */
 export function useTheme(): [Theme, (next: Theme) => void] {
   const [theme, setTheme] = useState<Theme>(readStoredTheme);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // The current session can still change themes without persistent storage.
+    }
   }, [theme]);
 
   return [theme, setTheme];
@@ -622,6 +651,9 @@ export function useHotkeys(navigate: (route: Route) => void): void {
             break;
           case "s":
             navigate({ name: "schedules" });
+            break;
+          case "l":
+            navigate({ name: "llm" });
             break;
           case "a":
             navigate({ name: "accounts" });

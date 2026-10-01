@@ -245,7 +245,10 @@ test("ensureDefaultProject: старый default Maracuya становится �
   )!;
   assert.equal(migratedLegacy.isDefault, undefined);
   assert.equal(migratedLegacy.activeTargetId, "dev-target");
-  assert.equal((migratedLegacy.targets as Array<{ id: string }>)[0]?.id, "dev-target");
+  assert.equal(
+    (migratedLegacy.targets as Array<{ id: string }>)[0]?.id,
+    "dev-target",
+  );
   assert.ok(
     (migratedLegacy.packRefs as Array<{ id: string }>).some(
       (ref) => ref.id === "maracuya",
@@ -682,14 +685,11 @@ test("targets: activate/delete + POST /projects/:id/activate + GET /projects/act
 
 // ── gatewayTarget из активного проекта (де-хардкод) ──────────────────────────
 
-test("gatewayTargetFromActiveProject: резолвит адреса стенда ИЗ данных активного (дефолтного) проекта", async () => {
+test("gatewayTargetFromActiveProject: пустой нейтральный проект не использует продуктовые fallback URL", async () => {
   const { store } = makeStore();
   await ensureDefaultProject(store);
   const dev = await gatewayTargetFromActiveProject(store, "dev");
-  assert.deepEqual(dev, {
-    apiUrl: "https://api.maracuya.dev/gateway/api/v1",
-    webUrl: "https://chat.maracuya.dev",
-  });
+  assert.equal(dev, null);
 });
 
 test("gatewayTargetFromActiveProject: env есть в целях активного проекта — источник ИМЕННО проект, не BUILTIN", async () => {
@@ -723,12 +723,9 @@ test("gatewayTargetFromActiveProject: env есть в целях активно�
     webUrl: "https://s.example",
   });
 
-  // "prod" — нет в целях активного проекта, но есть в BUILTIN → фолбэк.
+  // Missing target never falls back to another product.
   const prodFallback = await gatewayTargetFromActiveProject(store, "prod", {});
-  assert.deepEqual(prodFallback, {
-    apiUrl: "https://api.maracuya.ru/gateway/api/v1",
-    webUrl: "https://chat.maracuya.ru",
-  });
+  assert.equal(prodFallback, null);
 
   // Ни в проекте, ни в BUILTIN, ни в env-оверрайде — null.
   const none = await gatewayTargetFromActiveProject(store, "qa-custom", {});
@@ -1303,4 +1300,153 @@ test("activeProjectStamp: реальная ошибка Mongo пробрасыв
     settings: new FakeCollection(),
   } as unknown as Store;
   await assert.rejects(() => activeProjectStamp(store), /connection reset/);
+});
+
+test("target edits preserve safety classification and trusted origins unless explicitly changed", async () => {
+  const { store } = makeStore();
+  const api = await startApi(store);
+  try {
+    const project = await req(`${api.url}/api/v1/qa/projects`, "POST", {
+      name: "Safety fixture",
+    });
+    const id = (project.json.project as { _id: string })._id;
+    const endpoint = `${api.url}/api/v1/qa/projects/${id}/targets`;
+    const target = {
+      name: "Production",
+      env: "prod",
+      webUrl: "https://example.test",
+    };
+    const created = await req(endpoint, "POST", {
+      ...target,
+      allowedOrigins: ["https://sso.example.test"],
+    });
+    assert.equal(created.status, 201);
+    assert.equal(
+      (created.json.target as { riskClass: string }).riskClass,
+      "live",
+    );
+    const targetId = (created.json.target as { id: string }).id;
+    const edited = await req(endpoint, "POST", {
+      ...target,
+      id: targetId,
+      name: "Renamed",
+    });
+    assert.equal(edited.status, 200);
+    assert.equal(
+      (edited.json.target as { riskClass: string }).riskClass,
+      "live",
+    );
+    assert.deepEqual(
+      (edited.json.target as { allowedOrigins: string[] }).allowedOrigins,
+      ["https://sso.example.test"],
+    );
+    assert.equal(
+      (
+        await req(endpoint, "POST", {
+          ...target,
+          id: targetId,
+          riskClass: "sfae",
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await req(endpoint, "POST", {
+          ...target,
+          id: targetId,
+          allowedOrigins: "https://other.test",
+        })
+      ).status,
+      400,
+    );
+    const explicit = await req(endpoint, "POST", {
+      ...target,
+      id: targetId,
+      riskClass: "safe",
+      allowedOrigins: [],
+    });
+    assert.equal(
+      (explicit.json.target as { riskClass: string }).riskClass,
+      "safe",
+    );
+    assert.equal(
+      (explicit.json.target as { allowedOrigins?: string[] }).allowedOrigins,
+      undefined,
+    );
+  } finally {
+    await api.close();
+  }
+});
+
+test("gateway probe resolution refuses ambiguous targets and propagates database errors", async () => {
+  const { store, projects } = makeStore();
+  const project = await ensureDefaultProject(store);
+  const target = {
+    id: "one",
+    name: "Local",
+    env: "local",
+    webUrl: "https://example.test",
+    apiUrl: "https://api.example.test",
+  };
+  await projects.updateOne(
+    { _id: project._id },
+    { $set: { targets: [target, { ...target, id: "two" }] } },
+  );
+  assert.equal(await gatewayTargetFromActiveProject(store, "local", {}), null);
+  const broken = {
+    projects: new FlakyFindOneCollection(),
+    settings: new FakeCollection(),
+  } as unknown as Store;
+  await assert.rejects(
+    () => gatewayTargetFromActiveProject(broken, "prod", {}),
+    /connection reset/,
+  );
+});
+
+test("project API normalizes legacy production risk for every target response without rewriting stored data", async () => {
+  const { store, projects } = makeStore();
+  const project = await ensureDefaultProject(store);
+  await projects.updateOne(
+    { _id: project._id },
+    {
+      $set: {
+        activeTargetId: "old-prod",
+        targets: [
+          {
+            id: "old-prod",
+            name: "Legacy",
+            env: "prod",
+            webUrl: "https://example.test",
+          },
+        ],
+      },
+    },
+  );
+  const api = await startApi(store);
+  try {
+    const active = await req(`${api.url}/api/v1/qa/projects/active`, "GET");
+    assert.equal(
+      (active.json.target as { riskClass: string }).riskClass,
+      "live",
+    );
+    assert.equal(
+      (active.json.project as { targets: { riskClass: string }[] }).targets[0]
+        ?.riskClass,
+      "live",
+    );
+    const listed = await req(`${api.url}/api/v1/qa/projects`, "GET");
+    assert.equal(
+      (listed.json.projects as { targets: { riskClass: string }[] }[])[0]
+        ?.targets[0]?.riskClass,
+      "live",
+    );
+    const persisted = await projects.findOne({ _id: project._id });
+    assert.equal(
+      (persisted?.targets as { riskClass?: string }[])[0]?.riskClass,
+      undefined,
+    );
+  } finally {
+    await api.close();
+  }
 });

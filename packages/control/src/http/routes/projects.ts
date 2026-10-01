@@ -6,6 +6,7 @@ import {
   ensureDefaultProject,
   getActiveProjectAndTarget,
   newTargetId,
+  targetRiskClass,
 } from "../../store/projects.js";
 import { validateLogSourceConfig } from "../../observability/validateLogSourceConfig.js";
 import type { Vault } from "../../vault/vault.js";
@@ -27,6 +28,7 @@ export function redactTarget(
   t: TargetProfile | null | undefined,
 ): TargetProfile | null | undefined {
   if (t == null) return t;
+  t = { ...t, riskClass: targetRiskClass(t) };
   if (
     t.logSource?.password === undefined &&
     t.logSource?.passwordEnc === undefined
@@ -43,7 +45,8 @@ export function redactTarget(
     logSource: {
       ...restLogSource,
       passwordSet:
-        passwordEnc !== undefined || (password !== undefined && password !== ""),
+        passwordEnc !== undefined ||
+        (password !== undefined && password !== ""),
     },
   };
 }
@@ -233,13 +236,41 @@ export function projectsRouter(deps: {
       res.status(400).json({ error: "webUrl должен быть HTTP(S) URL" });
       return;
     }
+    const targets = [...(project.targets ?? [])];
+    // Body с `id` существующей цели ⇒ обновление на месте; иначе — новая цель.
+    const existingIdx =
+      typeof body.id === "string" && body.id !== ""
+        ? targets.findIndex((t) => t.id === body.id)
+        : -1;
+    if (typeof body.id === "string" && body.id !== "" && existingIdx === -1) {
+      res.status(404).json({ error: "target not found" });
+      return;
+    }
+    if (
+      body.riskClass !== undefined &&
+      body.riskClass !== "live" &&
+      body.riskClass !== "safe"
+    ) {
+      res.status(400).json({ error: "riskClass должен быть safe или live" });
+      return;
+    }
     const riskClass =
-      body.riskClass === "live" || body.riskClass === "safe"
-        ? body.riskClass
-        : "safe";
-    const requestedOrigins = Array.isArray(body.allowedOrigins)
-      ? body.allowedOrigins
-      : [];
+      body.riskClass ??
+      (existingIdx >= 0
+        ? targetRiskClass(targets[existingIdx]!)
+        : targetRiskClass({ env }));
+    if (
+      body.allowedOrigins !== undefined &&
+      !Array.isArray(body.allowedOrigins)
+    ) {
+      res
+        .status(400)
+        .json({ error: "allowedOrigins должен быть массивом HTTP(S) origins" });
+      return;
+    }
+    const requestedOrigins =
+      body.allowedOrigins ??
+      (existingIdx >= 0 ? (targets[existingIdx]!.allowedOrigins ?? []) : []);
     const allowedOrigins: string[] = [];
     try {
       for (const value of requestedOrigins) {
@@ -256,16 +287,6 @@ export function projectsRouter(deps: {
       res.status(400).json({
         error: "allowedOrigins должен содержать только HTTP(S) origins",
       });
-      return;
-    }
-    const targets = [...(project.targets ?? [])];
-    // Body с `id` существующей цели ⇒ обновление на месте; иначе — новая цель.
-    const existingIdx =
-      typeof body.id === "string" && body.id !== ""
-        ? targets.findIndex((t) => t.id === body.id)
-        : -1;
-    if (typeof body.id === "string" && body.id !== "" && existingIdx === -1) {
-      res.status(404).json({ error: "target not found" });
       return;
     }
     const target: TargetProfile = {

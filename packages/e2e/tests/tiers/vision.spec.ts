@@ -67,9 +67,10 @@ test.describe("tiers · vision · чтение картинки моделью",
     await expect(chat.composer.sendState()).toBeVisible({ timeout: 60_000 });
 
     const reply = (await chat.messages.last().innerText()).trim().toLowerCase();
-    expect(reply.length, "ответ ассистента не должен быть пустым").toBeGreaterThan(
-      0,
-    );
+    expect(
+      reply.length,
+      "ответ ассистента не должен быть пустым",
+    ).toBeGreaterThan(0);
     const mentionsRed = RED_HINTS.some((hint) => reply.includes(hint));
     expect(
       mentionsRed,

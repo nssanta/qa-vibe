@@ -19,3 +19,6 @@ design/*shots
 **/.env
 env.dev
 env.prod
+
+platform-report
+platform-results

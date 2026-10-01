@@ -316,6 +316,7 @@ export class Vault {
     if (!ObjectId.isValid(id)) return { ok: false, error: "not-found" };
     const src = await this.store.vaultAccounts.findOne({
       _id: new ObjectId(id),
+      ...(await activeProjectListFilter(this.store)),
     });
     if (!src) return { ok: false, error: "not-found" };
 
@@ -535,7 +536,7 @@ export class Vault {
   async markSessionInvalid(id: string): Promise<boolean> {
     if (!ObjectId.isValid(id)) return false;
     const res = await this.store.vaultSessions.updateOne(
-      { _id: new ObjectId(id) },
+      { _id: new ObjectId(id), ...(await activeProjectListFilter(this.store)) },
       { $set: { invalid: true } },
     );
     return res.matchedCount > 0;
@@ -557,6 +558,7 @@ export class Vault {
     if (!ObjectId.isValid(id)) return null;
     const doc = await this.store.vaultSessions.findOne({
       _id: new ObjectId(id),
+      ...(await activeProjectListFilter(this.store)),
     });
     if (!doc) return null;
     return {
@@ -578,7 +580,7 @@ export class Vault {
     if (!ObjectId.isValid(id)) return false;
     const now = new Date();
     const res = await this.store.vaultSessions.updateOne(
-      { _id: new ObjectId(id) },
+      { _id: new ObjectId(id), ...(await activeProjectListFilter(this.store)) },
       { $set: { lastProbeAt: now, lastOkAt: now, invalid: false } },
     );
     return res.matchedCount > 0;
@@ -594,6 +596,7 @@ export class Vault {
     if (!ObjectId.isValid(id)) return false;
     const res = await this.store.vaultSessions.deleteOne({
       _id: new ObjectId(id),
+      ...(await activeProjectListFilter(this.store)),
     });
     return res.deletedCount > 0;
   }

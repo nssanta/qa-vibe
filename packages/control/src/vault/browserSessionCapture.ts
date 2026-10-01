@@ -1,3 +1,4 @@
+import { chromiumLaunchOptions } from "../runner/browserLaunch.js";
 import { randomUUID } from "node:crypto";
 import type { Browser, BrowserContext, Page } from "playwright";
 import type { LiveInputCmd } from "../live/hub.js";
@@ -12,12 +13,7 @@ import type { LiveInputCmd } from "../live/hub.js";
  */
 
 export type BrowserSessionCaptureStatus =
-  | "waiting_for_login"
-  | "saving"
-  | "saved"
-  | "cancelled"
-  | "expired"
-  | "error";
+  "waiting_for_login" | "saving" | "saved" | "cancelled" | "expired" | "error";
 
 export interface BrowserSessionCaptureSnapshot {
   id: string;
@@ -52,21 +48,30 @@ export interface BrowserSessionCaptureAdapter {
 }
 
 export interface BrowserSessionCaptureRegistryLike {
-  start(input: BrowserSessionCaptureStartInput): Promise<BrowserSessionCaptureSnapshot>;
+  start(
+    input: BrowserSessionCaptureStartInput,
+  ): Promise<BrowserSessionCaptureSnapshot>;
   get(id: string): BrowserSessionCaptureSnapshot | undefined;
   input(id: string, cmd: LiveInputCmd): Promise<BrowserSessionCaptureSnapshot>;
   frame(id: string): Promise<{ body: Buffer; contentType: string } | undefined>;
   /** Server-only capture identity; never send this result to the browser. */
-  identity(id: string): { env: string; role: "user" | "admin"; email: string } | undefined;
+  identity(
+    id: string,
+  ): { env: string; role: "user" | "admin"; email: string } | undefined;
   /** Returns the opaque storage state only to the route that immediately seals it in Vault. */
   takeStorageState(id: string): Promise<unknown>;
-  markSaved(id: string, sessionId: string): Promise<BrowserSessionCaptureSnapshot | undefined>;
+  markSaved(
+    id: string,
+    sessionId: string,
+  ): Promise<BrowserSessionCaptureSnapshot | undefined>;
   cancel(id: string): Promise<boolean>;
 }
 
 const DEFAULT_TTL_MS = 15 * 60_000;
 
-function safeLocation(raw: string): { origin: string; path: string } | undefined {
+function safeLocation(
+  raw: string,
+): { origin: string; path: string } | undefined {
   try {
     const url = new URL(raw);
     return { origin: url.origin, path: url.pathname };
@@ -92,8 +97,10 @@ class PlaywrightCaptureRuntime implements BrowserSessionCaptureRuntime {
       const x = Math.round(cmd.x * viewport.width);
       const y = Math.round(cmd.y * viewport.height);
       if (cmd.action === "move") await this.page.mouse.move(x, y);
-      else if (cmd.action === "down") await this.page.mouse.down({ button: cmd.button ?? "left" });
-      else if (cmd.action === "up") await this.page.mouse.up({ button: cmd.button ?? "left" });
+      else if (cmd.action === "down")
+        await this.page.mouse.down({ button: cmd.button ?? "left" });
+      else if (cmd.action === "up")
+        await this.page.mouse.up({ button: cmd.button ?? "left" });
       else await this.page.mouse.click(x, y, { button: cmd.button ?? "left" });
     } else if (cmd.type === "key") {
       if (cmd.text) await this.page.keyboard.insertText(cmd.text);
@@ -112,7 +119,11 @@ class PlaywrightCaptureRuntime implements BrowserSessionCaptureRuntime {
 
   async frame(): Promise<{ body: Buffer; contentType: string }> {
     const body = Buffer.from(
-      await this.page.screenshot({ type: "jpeg", quality: 55, animations: "disabled" }),
+      await this.page.screenshot({
+        type: "jpeg",
+        quality: 55,
+        animations: "disabled",
+      }),
     );
     return { body, contentType: "image/jpeg" };
   }
@@ -132,16 +143,16 @@ class PlaywrightCaptureRuntime implements BrowserSessionCaptureRuntime {
 }
 
 /** Starts an isolated ephemeral Chromium context; it never uses local browser profiles. */
-export class PlaywrightBrowserSessionCaptureAdapter
-  implements BrowserSessionCaptureAdapter
-{
+export class PlaywrightBrowserSessionCaptureAdapter implements BrowserSessionCaptureAdapter {
   async open(url: string): Promise<BrowserSessionCaptureRuntime> {
     const { chromium } = await import("playwright");
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch(chromiumLaunchOptions());
     try {
       // Do not add `storageState`, userDataDir or a persistent context here.
       // This is the security boundary that keeps Chrome/Yandex data out.
-      const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const context = await browser.newContext({
+        viewport: { width: 1280, height: 800 },
+      });
       const page = await context.newPage();
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
       await page.waitForTimeout(200);
@@ -174,7 +185,9 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
     private readonly ttlMs = DEFAULT_TTL_MS,
   ) {}
 
-  async start(input: BrowserSessionCaptureStartInput): Promise<BrowserSessionCaptureSnapshot> {
+  async start(
+    input: BrowserSessionCaptureStartInput,
+  ): Promise<BrowserSessionCaptureSnapshot> {
     const id = randomUUID();
     const now = Date.now();
     const runtime = await this.adapter.open(input.target.webUrl);
@@ -190,7 +203,12 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
       void this.expire(id);
     }, this.ttlMs);
     timer.unref?.();
-    this.captures.set(id, { snapshot, account: { ...input.account }, runtime, timer });
+    this.captures.set(id, {
+      snapshot,
+      account: { ...input.account },
+      runtime,
+      timer,
+    });
     await this.refreshFrame(id);
     return this.copy(snapshot);
   }
@@ -200,7 +218,10 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
     return record ? this.copy(record.snapshot) : undefined;
   }
 
-  async input(id: string, cmd: LiveInputCmd): Promise<BrowserSessionCaptureSnapshot> {
+  async input(
+    id: string,
+    cmd: LiveInputCmd,
+  ): Promise<BrowserSessionCaptureSnapshot> {
     const record = this.requireActive(id);
     await record.runtime.input(cmd);
     this.updateLocation(record);
@@ -208,13 +229,17 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
     return this.copy(record.snapshot);
   }
 
-  async frame(id: string): Promise<{ body: Buffer; contentType: string } | undefined> {
+  async frame(
+    id: string,
+  ): Promise<{ body: Buffer; contentType: string } | undefined> {
     const record = this.captures.get(id);
     if (!record?.frame) return undefined;
     return { body: record.frame.body, contentType: record.frame.contentType };
   }
 
-  identity(id: string): { env: string; role: "user" | "admin"; email: string } | undefined {
+  identity(
+    id: string,
+  ): { env: string; role: "user" | "admin"; email: string } | undefined {
     const account = this.captures.get(id)?.account;
     return account ? { ...account } : undefined;
   }
@@ -228,9 +253,13 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
     }
   }
 
-  async markSaved(id: string, sessionId: string): Promise<BrowserSessionCaptureSnapshot | undefined> {
+  async markSaved(
+    id: string,
+    sessionId: string,
+  ): Promise<BrowserSessionCaptureSnapshot | undefined> {
     const record = this.captures.get(id);
-    if (!record || record.snapshot.status !== "waiting_for_login") return undefined;
+    if (!record || record.snapshot.status !== "waiting_for_login")
+      return undefined;
     record.snapshot.status = "saved";
     record.snapshot.sessionId = sessionId;
     await this.closeRuntime(record);
@@ -245,7 +274,11 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
   async cancel(id: string): Promise<boolean> {
     const record = this.captures.get(id);
     if (!record) return false;
-    if (record.snapshot.status === "saved" || record.snapshot.status === "cancelled" || record.snapshot.status === "expired") {
+    if (
+      record.snapshot.status === "saved" ||
+      record.snapshot.status === "cancelled" ||
+      record.snapshot.status === "expired"
+    ) {
       return false;
     }
     record.snapshot.status = "cancelled";
@@ -290,7 +323,9 @@ export class BrowserSessionCaptureRegistry implements BrowserSessionCaptureRegis
     await record.runtime.close().catch(() => {});
   }
 
-  private copy(snapshot: BrowserSessionCaptureSnapshot): BrowserSessionCaptureSnapshot {
+  private copy(
+    snapshot: BrowserSessionCaptureSnapshot,
+  ): BrowserSessionCaptureSnapshot {
     return {
       ...snapshot,
       target: { ...snapshot.target },

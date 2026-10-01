@@ -146,7 +146,10 @@ const OVERRIDE_FIELDS = [
  * @param raw Сырое значение записи из тела запроса.
  * @returns Текст ошибки или null, если валидно.
  */
-function validateOverrideConfig(scenarioId: string, raw: unknown): string | null {
+function validateOverrideConfig(
+  scenarioId: string,
+  raw: unknown,
+): string | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return `overrides["${scenarioId}"] должен быть объектом`;
   }
@@ -156,7 +159,10 @@ function validateOverrideConfig(scenarioId: string, raw: unknown): string | null
       return `overrides["${scenarioId}"]: неизвестное поле "${k}"`;
     }
   }
-  if (o.env !== undefined && (typeof o.env !== "string" || o.env.trim() === "")) {
+  if (
+    o.env !== undefined &&
+    (typeof o.env !== "string" || o.env.trim() === "")
+  ) {
     return `overrides["${scenarioId}"].env должен быть непустой строкой`;
   }
   if (o.platforms !== undefined && typeof o.platforms !== "string") {
@@ -204,7 +210,9 @@ function validateOverridesMap(
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return "overrides должен быть объектом";
   }
-  for (const [scenarioId, cfg] of Object.entries(raw as Record<string, unknown>)) {
+  for (const [scenarioId, cfg] of Object.entries(
+    raw as Record<string, unknown>,
+  )) {
     if (!scenarioIds.includes(scenarioId)) {
       return `overrides ссылается на сценарий "${scenarioId}", которого нет в наборе`;
     }
@@ -590,7 +598,9 @@ export function scenarioGroupsRouter(deps: {
         ...(browserProfile ? { browserProfile } : {}),
         ...(g.config.timeouts ? { timeouts: g.config.timeouts } : {}),
         ...(typeof live === "boolean" ? { live } : {}),
-        ...(safetyMode === "confirmed" ? { safetyMode: "confirmed" as const } : {}),
+        ...(safetyMode === "confirmed"
+          ? { safetyMode: "confirmed" as const }
+          : {}),
         trigger: { type: "api", actor },
       });
       runs.push({ seq: run.seq, scenarios: g.scenarios, config: g.config });

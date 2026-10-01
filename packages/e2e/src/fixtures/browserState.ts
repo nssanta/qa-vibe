@@ -85,12 +85,22 @@ export interface BrowserStateEnv {
 export function parseNetworkProfile(raw: string): NetworkConditions | null {
   if (raw === "") return null;
   if (raw === "offline") {
-    return { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 };
+    return {
+      offline: true,
+      latency: 0,
+      downloadThroughput: 0,
+      uploadThroughput: 0,
+    };
   }
   if (raw === "slow-3g") {
     // Puppeteer PredefinedNetworkConditions «Slow 3G».
     const kb = Math.round(((500 * 1000) / 8) * 0.8);
-    return { offline: false, latency: 2000, downloadThroughput: kb, uploadThroughput: kb };
+    return {
+      offline: false,
+      latency: 2000,
+      downloadThroughput: kb,
+      uploadThroughput: kb,
+    };
   }
   if (raw === "fast-3g") {
     // Puppeteer PredefinedNetworkConditions «Fast 3G».

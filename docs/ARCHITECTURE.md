@@ -1,220 +1,158 @@
-# Архитектура qa-service
+# Architecture
 
-> Статус: Фаза 1 (ядро фреймворка). Документ дополняется по мере реализации фаз.
+[English overview](../README.md) · [Обзор на русском](../README.ru.md) · [Testing](TESTING.md)
 
-## Назначение
+QA Vibe is a TypeScript monorepo for trusted QA operators. It separates scenario definitions, execution, stored results, and presentation. The current runtime is one Express control plane with Playwright child processes and MongoDB, rather than a distributed execution service.
 
-Единая QA-платформа maracuya/mmemo: автоматические Playwright-тесты дневного чек-листа
-и регрессии, полуавтоматические проверки (human-in-the-loop через Telegram-бота),
-ручные пункты матрицы платформ в том же каталоге, веб-панель для QA и LLM-хуки
-на локальных моделях (`local/maracuya-*`).
+## Components
 
-## Слои (эталонная 4-слойная модель тест-платформ)
-
-| Слой | Реализация |
-|---|---|
-| Test suite | `packages/e2e` (Playwright, TS) + `packages/catalog` («головы» сценариев) |
-| Execution backbone | `packages/control`: очередь прогонов в Mongo, спавн `npx playwright test`, контейнер `qa-runner` |
-| Environments | Профили `local` / `dev` / `prod` (`packages/e2e/src/env`), capabilities + safety-политики |
-| Observability | Артефакты Playwright (trace/скриншоты/видео), Loki-выборки по `relatedServices`, LLM-диагноз |
-
-## Пакеты
-
-### `packages/catalog`
-«Источник истины» о сценариях. У каждого спека — сайдкар `<name>.meta.ts` c
-`export const meta = defineScenario({...})`: id, название, описание, список проверок
-(`checks[]` — мапятся на `test.step()`), суиты, платформы, требуемые capabilities,
-политика по окружениям, `relatedServices` (для выборки логов), HITL-спецификация,
-LLM-рубрики. Сборщик (`build.ts`) сканирует меты + ручной чек-лист (`manual/checklist.ts`)
-и генерирует `catalog.json` — его читают Telegram-бот, веб-панель и LLM-ассистент.
-
-Правка без кода: git — источник истины структуры; поверх — overrides в Mongo
-(enable/quarantine/params/расписания) и инстансы параметризованных шаблонов проверок
-(белый список: `page-opens`, `element-visible`, `chat-answer-contains`, `network-flag`,
-`toggle-persists`, `screenshot-matches`). Произвольный код из БД не исполняется.
-
-### `packages/e2e`
-Playwright-workspace:
-- `src/env` — профили окружений: URL-ы, capabilities (`mongo-direct`, `internal-seeding`,
-  `credit-topup`, `llm`, `chat-spend`), стратегия получения OTP (`mongo`/`env`/`hitl`),
-  safety-политики (`allowCreditSpend`, `allowDestructive`). Тест декларирует требования
-  через meta → self-skip, если окружение не даёт нужного.
-- `src/auth` — гостевой bootstrap, passwordless-логин, стратегии получения кода.
-- `src/seed` — сидинг: предверифицированные пользователи в `users_db.users`,
-  пополнение кредитов через payment-service internal API (эталон —
-  `api-gateway/test/integration/e2e_helpers_test.go`).
-- `src/selectors` — page-object слой (фронт почти без `data-testid`, якоримся на
-  accessible names; словари ru/en).
-- `src/visual` — пиксельные снапшоты (`toHaveScreenshot`, маски динамики) и
-  layout-ассерты (взаимное расположение, вписанность во вьюпорт).
-- `src/fixtures` — web/admin/telegram (+ hitl, llm — в следующих фазах).
-
-### `packages/control` *(Фаза 3)*
-Express 5 control-plane: run store (Mongo `qa_db`), очередь прогонов
-(claim через `findOneAndUpdate`), спавн раннера, ретенция артефактов,
-Telegram-бот (grammY, long-polling, whitelist по TG user id), HITL-брокер,
-vault кредов/сессий (AES-256-GCM; storageState переживает прогоны),
-cron-планировщик, Loki-клиент, REST `/api/v1/qa/*` (общий для бота и панели),
-статик-хостинг HTML-отчётов.
-
-### `packages/panel` *(Фаза 4)*
-React + Vite SPA: каталог (тумблеры/параметры), запуск, история прогонов,
-тренды (pass-rate, длительности), ассистент. Ходит в REST control-plane.
-
-## Матрица платформ (ярусы)
-
-- **A — авто (ежедневно):** chromium (Chrome + Яндекс≈Chromium), firefox,
-  webkit (≈Safari), mobile-эмуляция Pixel 7 / iPhone 14, Telegram Mini App через
-  стаб `Telegram.WebApp` (chromium + webkit).
-- **B — полуручной:** реальные iOS Safari / TG-приложения / desktop app /
-  OAuth / платежи — `kind: manual` в каталоге, бот собирает подтверждения
-  оператора; результат в той же сводке прогона.
-- **C — фермы девайсов:** не закладываем (каталог расширяем).
-
-## HITL
-
-`hitl.request('otp-email', {...})` в тесте → POST в control-plane → бот шлёт
-force-reply оператору → ответ резолвит промис → тест продолжается.
-Таймаут → аккуратный skip с аннотацией. HITL-тесты — отдельный serial-project.
-
-## Деплой
-
-Два контейнера: `qa-control` (node:24-alpine) и `qa-runner`
-(`mcr.microsoft.com/playwright:v1.61.1-noble`, `shm_size: 8g`), compose на
-dev-сервере, внутренние docker-сети (порты не публикуются). Прод тестируется
-снаружи по HTTPS в safe-профиле. TG-бот — long-polling (только исходящий трафик).
-
-## Аналитика прогонов (волна B)
-
-Quick-wins поверх run store, целиком в `packages/control` (чистая логика —
-`src/analytics/{key,diff,flaky}.ts`, роуты — `src/http/api.ts`).
-
-- **Дифф прогонов** — `GET /runs/:seq/diff?against=<seq|golden|prev>` (дефолт
-  `prev` — ближайший предыдущий прогон той же suite+env со статусом
-  passed/failed). Сравнение по стабильному testId (`scenarioId`, иначе
-  `title::project`) даёт `newlyFailed`/`fixed`/`stillFailing`/`flakyCandidates`
-  (`flakyCandidates` — тесты с upstream-статусом `flaky` в текущем прогоне).
-  Первый прогон suite+env (нет prev) и пропавшие из каталога тесты обрабатываются
-  без ошибок — см. юнит-тесты `diff.test.ts`.
-- **Golden run** — `POST /runs/:seq/golden {golden}` помечает/снимает эталон;
-  на suite+env — не более одного (снимается со старого при установке нового,
-  плюс частичный уникальный индекс `{suite,env}` при `golden:true` в Mongo).
-  `diff?against=golden` сравнивает с ним; если не назначен — 404.
-- **Флаки-радар** — `GET /flaky?window=20&env=` считает по последним N
-  completed-прогонам «перевороты» passed↔failed между соседними появлениями
-  теста (`flips`) и `score = flips/(appearances-1)`; топ по убыванию score.
-- **Known issues** — коллекция `known_issues` (`testId`, `reason`, `link?`,
-  `active`), CRUD `GET/POST /known-issues`, `DELETE /known-issues/:id`
-  (логическое — `active:false`, без физического удаления). В `GET /runs/:seq`
-  каждый `failed`-результат с активным known issue получает аннотацию
-  `knownIssue: {reason, link?}`; статус прогона/сводка не меняются.
-
-## Журнал шагов (run_events)
-
-Полный живой лог шагов прогона (в отличие от `progress.currentStep` — это
-только «текущий указатель», сбрасывается на каждом тесте). Хронология:
-`test-begin` / `test-end` / `step-end` каждого теста пишется в отдельную
-Mongo-коллекцию `run_events` ({`seq`, `ts`, `type`, `payload`}, индекс
-`{seq:1,_id:1}`); порядок `_id` == порядок вставки == хронология.
-
-- **Reporter** (`packages/e2e/src/reporters/controlReporter.ts`) шлёт новое
-  событие `step-end` из `onStepEnd`: именованные `test.step` — всегда, из
-  `pw:api` — только навигация/действия (goto/click/fill/press/check/
-  selectOption/upload и т.п. по префиксу человекочитаемого title; геттеры и
-  `expect` не попадают), глубина вложенности `depth` ≤ 2. `step-end` копится и
-  шлётся пачкой (не чаще раза в ~700мс + финальный flush в `onEnd`) одним
-  POST-массивом на `.../events` — эндпоинт принимает и одиночный объект
-  (обратная совместимость), и массив. Событие `step` (текущий шаг для
-  `progress.currentStep`) осталось без изменений.
-- **Control** (`src/runner/events.ts`): `parseRunEvents` разбирает тело
-  запроса (объект или массив); `applyRunEvents` за один `findOne` применяет
-  прогрессные обновления по каждому событию и одним `insertMany` пишет
-  `test-begin`/`test-end`/`step-end` в `run_events` (событие `step` в журнал
-  не попадает — оно эфемерно).
-- **Чтение** — `GET /runs/:seq/log?after=<id>&limit=<N≤500,деф.300>&onlyErrors=1`:
-  события по возрастанию `_id` после `after`, ответ
-  `{events:[{id,ts,type,payload}], nextAfter, hasMore}`.
-- **Ретенция**: `Runner.applyRetention` вместе со снятием `artifactsPath`
-  сверх лимита (`QA_RETENTION_RUNS`) чистит `run_events` этих прогонов
-  (`deleteMany({seq})`) — иначе журнал рос бы бесконечно даже после того, как
-  сами артефакты уже подчищены.
-
-## Кастомные сценарии и LLM (Фаза 5)
-
-Ядро волн C/D ревизии: «создание тестов без кода» + LLM-ассистент. Безопасно по
-построению — из БД исполняется только **белый список** параметризованных шагов,
-произвольный код никогда не запускается.
-
-### Шаблоны шагов (общий источник истины)
-
-Схемы шагов и их метаданные живут в `@qa/catalog` (`src/steps.ts`) — пакет уже в
-зависимостях и control-plane, и e2e, поэтому схема одна на оба (не дублируется).
-Белый список (zod + русское описание для UI/LLM): `open_page`, `element_visible`,
-`click`, `fill`, `expect_text`, `expect_no_errors`, `chat_ask`,
-`chat_expect_reply`, `wait` (≤10с). Взаимоисключающие `selector`/`text`
-проверяются `superRefine` (discriminatedUnion не принимает `.refine`).
-
-Разделение ответственности: **схемы** — в `@qa/catalog`; **исполнители**
-(маппинг `type` → функция на Playwright) — в
-`packages/e2e/src/templates/registry.ts` (переиспользуют page-object слой:
-чат-шаги ходят через `Composer`/`MessageList`).
-
-Форма шага (пример):
-```json
-{ "type": "chat_expect_reply", "containsAny": ["4"], "minLength": 1 }
+```text
+                         React + Vite panel
+                                │
+                     same-origin REST / SSE
+                                │
+                         Express control plane
+                          /              \
+                   MongoDB              Playwright processes
+            configuration + queue        /              \
+            snapshots + results    target application   artifact directory
+                                        │
+                              console / network / steps
+                                        │
+                              reporter → control plane
 ```
 
-### Хранилище и CRUD
+| Component             | Entry points and responsibilities                                                                                                                                      |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Panel                 | `packages/panel/src/App.tsx`, `sections/`, `components/`, and `api/`: project context, run history, catalog, editor, live execution, analytics, accounts, and settings |
+| HTTP application      | `packages/control/src/app.ts` assembles Express. `server.ts` connects MongoDB, prepares defaults, starts the runner and schedulers, and manages shutdown               |
+| API                   | `packages/control/src/http/api.ts` and `http/routes/`: validation, project-aware operations, run requests, artifacts, and integration endpoints                        |
+| Persistence           | `packages/control/src/store/`: MongoDB collections, indexes, project/target configuration, run state, and shared types                                                 |
+| Execution             | `packages/control/src/runner/`: queue claiming, execution selection, browser profiles, session materialization, event ingestion, subprocess lifecycle, and retention   |
+| Scenario contracts    | `packages/catalog/src/`: shared Zod schemas, typed metadata, generic/domain step definitions, catalog construction, pack manifests, and inventories                    |
+| Browser engine        | `packages/e2e/`: Playwright projects, environment profiles, fixtures, step executors, authentication helpers, and reporters                                            |
+| Optional integrations | `packages/control/src/llm`, `observability`, `schedules`, `webhooks`, `hitl`, `vault`, `visual`, and `testAssets`                                                      |
 
-Коллекция `custom_scenarios` (Mongo control): `{ id: "custom.<slug>", title,
-description?, steps[], suites:["custom"], envPolicy, archived, version,
-createdAt, updatedAt }`. REST под `/api/v1/qa`:
+## Project and execution identity
 
-- `GET /custom-scenarios` (по умолчанию без архивных; `?archived=true` — со всеми);
-- `GET /custom-scenarios/:id`;
-- `POST /custom-scenarios` — валидация шагов общим zod, генерация `id`, version 1;
-- `PUT /custom-scenarios/:id` — обновление, бамп version;
-- `DELETE /custom-scenarios/:id` — **архив** (`archived:true`), не физическое удаление.
+A project owns target profiles and test-pack references. Targets describe the tested application's URLs, optional authentication conventions, environment, safety classification, and log-source configuration. Accounts, sessions, scenarios, and other project-aware records carry project identifiers.
 
-Каталог: `GET /catalog` подмешивает активные custom-сценарии (`kind:"custom"`),
-чтобы панель видела их без отдельного эндпоинта.
+A new database begins with a neutral, empty project. It does not automatically create a live product target or provide a working account. The local demo is a separate, deliberately seeded experience.
 
-### Исполнение custom-раннером
+At enqueue time, run records can capture an immutable execution context and scenario snapshot: project, target, selected account/session, browser profile, pack versions, and scenario definitions. These snapshots let run history refer to the original execution inputs rather than whatever is selected or edited later.
 
-Generic-спека `packages/e2e/tests/web/custom/custom-scenarios.spec.ts` (проект
-`web-guest`) читает JSON-файл сценариев из `QA_CUSTOM_SCENARIOS_FILE` и генерит
-`test()` c шагами через `test.step()` по реестру. Скип, если файла нет/пуст.
+The active project is currently stored as a shared control-plane setting. Project scoping is useful organization within a trusted workspace; it is not user identity, role-based access control, or tenant isolation.
 
-Раннер: `scenarioStages` отделяет id `custom.*` в `customIds`; `claimAndRun`
-выгружает их из Mongo во временный файл `<artifacts>/custom-scenarios.json`,
-добавляет стадию с generic-спекой (workers=1) и прокидывает путь через env
-стадии. Запуск — тем же механизмом `POST /runs {scenarios:["custom.<id>"]}`.
+## Scenario sources
 
-### LLM-ассистент
+### Repository scenarios
 
-Конфиг: `QA_LLM_BASE_URL`/`QA_LLM_API_KEY`/`QA_LLM_MODEL` (+ `*_PRO`) —
-OpenAI-совместимый vLLM (`/chat/completions`, plus1/pro1.maracuya.ru). Клиент —
-узкий интерфейс `LlmClient` (fake в юнит-тестах). Пустой конфиг → ai/* отдают 503.
+Playwright specs can have adjacent `*.meta.ts` files using `defineScenario()`. Metadata describes IDs, titles, checks, suites, platforms, requirements, environment policy, and related services. The catalog builder scans both `packages/e2e/tests` and `tests-local`, adds manual checklist entries, validates metadata and duplicate IDs, then writes `packages/catalog/catalog.json`.
 
-- `GET /ai/step-templates` — белый список шаблонов (для UI-конструктора; без LLM).
-- `POST /ai/draft {description}` — русский текст → строгий JSON steps[] (temperature 0),
-  валидация общим zod, 1 ретрай с указанием ошибки, иначе 422. Таймаут 60с.
-- `POST /ai/diagnose {runSeq, testId}` — контекст (ошибка теста + мета) → диагноз
-  по-русски (3–5 предложений). Кэш в `ai_diagnoses` по (runSeq, testId).
+Run `npm run catalog` after changing repository scenario metadata. Do not edit the generated catalog as the source of truth.
 
-### Медиа в результатах
+### Custom scenarios
 
-`parseResults` вытаскивает из JSON-репортера Playwright attachments (video /
-screenshot / trace) по каждому тесту в `RunTestResult.attachments[{kind, path}]`.
-Каждая стадия пишет output в `<artifacts>/run-N/test-results-<i>` (флаг
-`--output`), пути релятивизируются к artifactsDir и раздаются статикой
-`/artifacts/<path>?token=`. Медиа при провале — из штатного профиля
-(`video: retain-on-failure`, `screenshot: only-on-failure`, `trace:
-on-first-retry` при `--retries=1`).
+The panel stores custom scenarios in MongoDB. Step shapes and labels come from the shared catalog package; Playwright implementations live in `packages/e2e/src/templates/registry.ts`, with domain-specific behavior under `src/domains/`.
 
-## Безопасность
+Examples of generic steps include opening a page, finding or filling an element, checking text/URLs/counts, uploading a stored asset, and collecting visual evidence. Product-specific steps are enabled through packs.
 
-- `X-Internal-Secret` (constant-time) на внутренних ручках control-plane.
-- Секреты vault — AES-256-GCM (`VAULT_KEY` из env), в бот/панель — только маски.
-- Prod-профиль: read-only smoke, списания кредитов только явным флагом запуска.
-- Whitelist Telegram user id для всех команд бота.
+The step schema constrains structure, not all effects. In particular, `eval_js` intentionally executes a scenario author's JavaScript in the browser page. It can read or change page state with the active browser session. Known custom steps check spend/destructive permissions, and `eval_js` requires both. Generic click/key actions and arbitrary target behavior cannot be completely classified by those guards. Treat authors, generated drafts, and imported scenarios as executable input requiring review.
+
+### Versioned product packs
+
+`packages/catalog/src/packs.ts` defines generic and product-specific manifests. The `packs/maracuya` tree contains immutable acceptance-suite snapshots and inventories. A manifest includes runtime location, supported projects, endpoint/credential requirements, safety capabilities, and source provenance where available.
+
+Pack selection resolves inventory entries rather than accepting arbitrary Playwright command-line arguments. A pack's counts and version are properties of its manifest, not the platform's current pass rate. Known product gaps remain distinct from platform implementation failures.
+
+## Run lifecycle
+
+1. The panel or API selects a project, target, scenarios or pack inventory, browser configuration, and any test session
+2. The control plane validates the request and places a run in the MongoDB queue with its execution identity
+3. The runner claims queued work, prepares the selected runtime and session files, then starts Playwright subprocesses
+4. Reporters send progress and test/step events back to the control plane; MongoDB keeps run state and the chronological event log
+5. Playwright writes result files and supported artifacts to the run directory. The control plane normalizes results and serves them to the panel
+6. Completion can trigger configured webhooks and optional diagnosis. Retention removes older artifacts and associated event data according to configured policy
+
+Supported run states distinguish queued/running work from passed, failed, stopped, and infrastructure-error outcomes. A stopped or failed process is not equivalent to a completed passing test suite.
+
+### Scheduled runs
+
+Schedules retain a concrete project/target execution context. The selected target must match the requested environment; if several targets share that environment, a specific target ID is required. Enabling a live-target schedule requires explicit confirmed safety mode. Changing its target or execution selection requires reevaluating that approval.
+
+Older schedules without a captured execution context must be reviewed and saved again before they can fire. They must not silently execute against whichever project is currently active.
+
+The default control plane starts execution itself. `Dockerfile.runner` and the runner Compose profile are supporting packaging, not an independently managed distributed queue-worker topology.
+
+## Live view and investigation
+
+The live hub relays browser frames and interaction data between the runner and panel. Its Chromium CDP-based capture path has different support constraints from an ordinary headless run; do not assume live view works identically for every browser engine.
+
+Run detail brings together status, test results, step events, and available artifacts. Console/network evidence and server logs depend on capture configuration and source availability. Traces, screenshots, and videos are generated according to Playwright settings; absence of an artifact should not be interpreted as proof that nothing happened.
+
+Analytics cover previous/golden-run comparisons, trends, flaky signals, known-issue annotations, and visual baselines. These describe recorded runs and may have small or incomplete samples. Known-issue annotations do not turn a failing test into a passing one.
+
+## API surface
+
+The main API prefix is `/api/v1/qa`. Useful areas include:
+
+| Area                    | Representative routes                                                            |
+| ----------------------- | -------------------------------------------------------------------------------- |
+| Operational status      | `/health`, `/healthz` (outside the API prefix); `/ready`, `/version` (inside it) |
+| Workspace configuration | `/projects`, `/projects/active`, `/browser-profiles`                             |
+| Test definitions        | `/catalog`, `/custom-scenarios`, `/test-packs`                                   |
+| Execution               | `/runs`, `/runs/:seq`, `/runs/:seq/stop`, `/runs/:seq/log`, `/runs/:seq/live`    |
+| Investigation           | `/runs/:seq/diff`, `/runs/:seq/golden`, `/trends`, `/flaky`, `/known-issues`     |
+| Operator participation  | `/hitl`, `/hitl/pending`, `/hitl/:id/answer`                                     |
+| Optional AI             | `/ai/step-templates`, `/ai/draft`, `/ai/diagnose`                                |
+
+Use the route implementations and tests as the detailed request/response contract. `/health` is a liveness check, not proof that every integration or test target is ready.
+
+## Configuration and data
+
+The control plane reads environment variables in `packages/control/src/config.ts`. It does not automatically read the root `env.example`; deployment tooling or the calling shell supplies values. The E2E package separately loads its optional `.env`, without overriding already supplied environment variables; `QA_LOAD_ENV=0` disables this for isolated harnesses. `QA_AUTH_DIR` selects isolated session storage.
+
+Important configuration groups:
+
+- `PORT`, `QA_PANEL_ACCESS_MODE`, `QA_LISTEN_HOST`, and `INTERNAL_SECRET`: HTTP access boundary
+- `QA_MONGO_URI` and `QA_DB_NAME`: persistent state
+- `QA_E2E_DIR`, `QA_PANEL_DIR`, and `QA_ARTIFACTS_DIR`: runtime and build locations
+- `QA_RETENTION_RUNS` and `QA_MAX_CONCURRENT_RUNS`: retention and runner capacity
+- `QA_BROWSER_EXECUTABLE_PATH`: optional operator-selected Chromium binary for managed installations
+- `QA_VAULT_KEY`: persistent vault encryption key, 32 bytes encoded as 64 hexadecimal characters
+- `QA_LLM_*`, `QA_LLM_CUSTOM_HOST_ALLOWLIST`, and optional web-fetch settings: external model/browser-assistance integrations
+- `QA_TEST_ASSETS_DIR` and `QA_FIXTURE_SANDBOX_URL`: stored fixtures and optional generated-file service
+
+Artifacts and temporarily materialized sessions exist on disk. Database backups alone are not a complete backup of reports, test assets, or the vault key. Store keys separately and plan backup/retention around the actual configured directories.
+
+## Trust boundaries
+
+### Operator access
+
+Local development is for loopback access. Local mode defaults to binding `127.0.0.1`; proxy mode defaults to `0.0.0.0`. The explicit `QA_LISTEN_HOST` override supports private container networking; using `0.0.0.0` in local mode provides no token authentication and is safe only behind an intentionally private boundary such as a loopback-only Docker port mapping. A shared installation requires its own authenticated gateway, TLS, and network policy. In proxy mode, the gateway supplies the internal service secret on the server side. Do not place that secret in frontend configuration, URLs, screenshots, or public logs.
+
+This application does not provide a complete public-facing, multi-tenant security layer. A browser test runner with trusted sessions should not be exposed as an unauthenticated internet service.
+
+### Secrets and artifacts
+
+Vault encryption uses AES-256-GCM when configured with a valid key. Supported local plaintext mode is a convenience for disposable development, not protection for real credentials. Preserve the encryption key across restarts; generating a new one does not decrypt old records.
+
+Reports, traces, screenshots, logs, and generated files may contain sensitive application data. Masking a credential in the panel does not sanitize every artifact created by the target application.
+
+### Target and model access
+
+Browser actions run against configured targets and can use stored sessions. Navigation constraints and safety checks reduce mistakes, but they do not guarantee that arbitrary product code or scenario steps cannot mutate data or spend money. Use least-privileged test accounts and isolated target environments.
+
+LLM drafting/diagnosis can transmit scenario text, page context, and failure evidence to the configured provider. Generated drafts require review. An LLM endpoint is optional; the core catalog, panel, and test execution do not require one.
+
+### Generated-file service
+
+The optional fixture broker creates constrained, temporary Docker jobs for generated files. Job controls include resource limits, no network, a read-only root filesystem, and a non-root user. The broker itself mounts the host Docker socket, which is privileged access. Keep it on a private boundary and review this operational risk before enabling it. It is not needed for the standard local demo.
+
+## Current boundaries
+
+- Browser emulation is not certification on real iOS/Android devices or installed Telegram clients
+- Product packs retain product-specific endpoints, selectors, and authentication assumptions; they are not universal tests for arbitrary websites
+- Shared active-project state is not designed as per-user multi-tenant state
+- Unit tests, fixture-based platform browser tests, live product acceptance, and optional integration/deployment checks are separate validation layers
+- Historical planning documents may describe earlier designs; use the current source and the guides linked from the root README for setup

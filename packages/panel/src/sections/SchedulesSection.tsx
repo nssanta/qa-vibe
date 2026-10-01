@@ -59,12 +59,22 @@ export function SchedulesSection(): JSX.Element {
   /** Быстрый тумблер вкл/выкл прямо в таблице — без открытия формы правки. */
   const toggleEnabled = async (s: Schedule, next: boolean): Promise<void> => {
     if (s._id === undefined) return;
+    const context = s.executionContext;
+    const live =
+      context?.target.riskClass === "live" ||
+      (context?.target.riskClass === undefined && s.env === "prod");
+    if (next && (!context || (live && context.safetyMode !== "confirmed"))) {
+      openEdit(s);
+      return;
+    }
     try {
       await updateSchedule(s._id, { enabled: next });
       pushSuccessToast(next ? `«${s.name}» включено` : `«${s.name}» выключено`);
       refresh();
     } catch (err) {
-      pushErrorToast(`Не удалось изменить: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось изменить: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   };
 
@@ -82,7 +92,9 @@ export function SchedulesSection(): JSX.Element {
       pushSuccessToast("Расписание удалено");
       refresh();
     } catch (err) {
-      pushErrorToast(`Не удалось удалить: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не удалось удалить: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   };
 
@@ -91,13 +103,26 @@ export function SchedulesSection(): JSX.Element {
 
   return (
     <div className="page">
-      <section className="panel-block" data-augmented-ui="tl-clip br-clip border">
+      <section
+        className="panel-block"
+        data-augmented-ui="tl-clip br-clip border"
+      >
         <div className="panel-block__header">
           <h2>Расписания</h2>
           <div className="panel-block__header-actions">
-            {!notConnected && <LiveDot updatedAt={updatedAt} intervalMs={POLL_MS} stalled={error !== null} />}
+            {!notConnected && (
+              <LiveDot
+                updatedAt={updatedAt}
+                intervalMs={POLL_MS}
+                stalled={error !== null}
+              />
+            )}
             {!notConnected && !formOpen && (
-              <button type="button" className="new-test-btn" onClick={openCreate}>
+              <button
+                type="button"
+                className="new-test-btn"
+                onClick={openCreate}
+              >
                 ➕ Новое расписание
               </button>
             )}
@@ -105,34 +130,48 @@ export function SchedulesSection(): JSX.Element {
         </div>
 
         <p className="help-lead">
-          <strong>Автопрогон</strong> — это когда тест сам запускается по таймеру: настраиваешь cron-выражение один
-          раз, и дальше не нужно каждый раз нажимать «Запустить» вручную — прогон стартует сам, а результат можно
-          посмотреть в любое удобное время (например, утром — лог уже готов).
+          <strong>Автопрогон</strong> — это когда тест сам запускается по
+          таймеру: настраиваешь cron-выражение один раз, и дальше не нужно
+          каждый раз нажимать «Запустить» вручную — прогон стартует сам, а
+          результат можно посмотреть в любое удобное время (например, утром —
+          лог уже готов).
         </p>
 
         {notConnected && (
-          <Banner kind="info">Модуль расписаний скоро появится — control-plane ещё не поддерживает /schedules.</Banner>
+          <Banner kind="info">
+            Модуль расписаний скоро появится — control-plane ещё не поддерживает
+            /schedules.
+          </Banner>
         )}
         {error !== null && !notConnected && <ApiErrorBanner error={error} />}
 
         {formOpen && !notConnected && (
-          <ScheduleForm schedule={editing} onSaved={onSaved} onCancel={closeForm} />
+          <ScheduleForm
+            key={editing?._id ?? "new"}
+            schedule={editing}
+            onSaved={onSaved}
+            onCancel={closeForm}
+          />
         )}
 
         {showSkeleton && <SkeletonRows rows={3} cols={5} />}
 
-        {!showSkeleton && !notConnected && schedules.length === 0 && !formOpen && (
-          <div className="empty-state schedule-empty">
-            <div className="schedule-empty__icon" aria-hidden="true">
-              <IconSchedule size={40} />
+        {!showSkeleton &&
+          !notConnected &&
+          schedules.length === 0 &&
+          !formOpen && (
+            <div className="empty-state schedule-empty">
+              <div className="schedule-empty__icon" aria-hidden="true">
+                <IconSchedule size={40} />
+              </div>
+              <div className="empty-state__title">▸ Расписаний пока нет</div>
+              <div className="empty-state__hint">
+                Автопрогон — тест сам запустится по таймеру, и не нужно будет
+                жать «Запустить» вручную каждый раз. Жми «➕ Новое расписание»
+                выше, выбери набор, окружение и время срабатывания.
+              </div>
             </div>
-            <div className="empty-state__title">▸ Расписаний пока нет</div>
-            <div className="empty-state__hint">
-              Автопрогон — тест сам запустится по таймеру, и не нужно будет жать «Запустить» вручную каждый раз.
-              Жми «➕ Новое расписание» выше, выбери набор, окружение и время срабатывания.
-            </div>
-          </div>
-        )}
+          )}
 
         {schedules.length > 0 && (
           <div className="table-wrap">
@@ -151,55 +190,64 @@ export function SchedulesSection(): JSX.Element {
                 {schedules.map((s) => {
                   const nextRun = s.enabled ? nextRunAfter(s.cron) : null;
                   return (
-                  <tr key={s._id ?? `${s.name}-${s.cron}`}>
-                    <td>{s.name}</td>
-                    <td>
-                      <div>{describeCron(s.cron)}</div>
-                      <span className="hint">{s.cron}</span>
-                      {nextRun !== null && (
-                        <div className="hint schedule-next-run">▸ ближайший: {formatNextRunAt(nextRun)}</div>
-                      )}
-                    </td>
-                    <td>
-                      {s.suite ?? "—"} <span className="hint">· {s.env}</span>
-                    </td>
-                    <td>
-                      <Switch
-                        checked={s.enabled}
-                        onChange={(next) => void toggleEnabled(s, next)}
-                        label=""
-                      />
-                    </td>
-                    <td>
-                      {s.lastRunAt !== undefined ? (
-                        <>
-                          {formatDateTime(s.lastRunAt)}
-                          {s.lastRunSeq !== undefined && (
-                            <>
-                              {" "}
-                              · <a href={`#/runs/${s.lastRunSeq}`}>#{s.lastRunSeq}</a>
-                            </>
-                          )}
-                        </>
-                      ) : (
-                        <span className="hint">ещё не запускалось</span>
-                      )}
-                    </td>
-                    <td>
-                      <div className="schedule-actions">
-                        <button type="button" className="btn-sm" onClick={() => openEdit(s)}>
-                          Править
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm btn-sm--danger"
-                          onClick={() => void onDelete(s)}
-                        >
-                          Удалить
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
+                    <tr key={s._id ?? `${s.name}-${s.cron}`}>
+                      <td>{s.name}</td>
+                      <td>
+                        <div>{describeCron(s.cron)}</div>
+                        <span className="hint">{s.cron}</span>
+                        {nextRun !== null && (
+                          <div className="hint schedule-next-run">
+                            ▸ ближайший: {formatNextRunAt(nextRun)}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        {s.suite ?? "—"} <span className="hint">· {s.env}</span>
+                      </td>
+                      <td>
+                        <Switch
+                          checked={s.enabled}
+                          onChange={(next) => void toggleEnabled(s, next)}
+                          label=""
+                        />
+                      </td>
+                      <td>
+                        {s.lastRunAt !== undefined ? (
+                          <>
+                            {formatDateTime(s.lastRunAt)}
+                            {s.lastRunSeq !== undefined && (
+                              <>
+                                {" "}
+                                ·{" "}
+                                <a href={`#/runs/${s.lastRunSeq}`}>
+                                  #{s.lastRunSeq}
+                                </a>
+                              </>
+                            )}
+                          </>
+                        ) : (
+                          <span className="hint">ещё не запускалось</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="schedule-actions">
+                          <button
+                            type="button"
+                            className="btn-sm"
+                            onClick={() => openEdit(s)}
+                          >
+                            Править
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-sm btn-sm--danger"
+                            onClick={() => void onDelete(s)}
+                          >
+                            Удалить
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
                   );
                 })}
               </tbody>

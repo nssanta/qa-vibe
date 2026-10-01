@@ -1,7 +1,7 @@
 import type { Store } from "../store/mongo.js";
 import {
   BUILTIN_GATEWAY_TARGETS,
-  getActiveProjectAndTarget,
+  getActiveProjectDoc,
 } from "../store/projects.js";
 
 /**
@@ -15,7 +15,7 @@ import {
  * здесь: {@link gatewayTargetFromActiveProject} резолвит их из АКТИВНОГО
  * проекта; {@link gatewayTargetFromEnv} (BUILTIN + env-оверрайд) остаётся как
  * низкоуровневый фолбэк — на случай стенда без проектов (напр. неполный
- * тестовый стор) или окружения, для которого в активном проекте цели нет.
+ * тестовый стор) безопасный fallback только для старых embedded-store без поддержки проектов.
  * Переопределяются через env `QA_GATEWAY_API_URL_<ENV>` /
  * `QA_GATEWAY_WEB_URL_<ENV>` (по образцу QA_GRAFANA_URL_<ENV> в
  * observability/loki.ts).
@@ -52,32 +52,26 @@ export function gatewayTargetFromEnv(
 }
 
 /**
- * Резолвит {@link GatewayTarget} по имени окружения ИЗ АКТИВНОГО ПРОЕКТА: ищет
- * среди целей активного проекта ту, чей `TargetProfile.env` совпадает с
- * `envName` — так адреса стенда берутся из данных проекта, а не из хардкода.
- *
- * Фолбэк на {@link gatewayTargetFromEnv} (BUILTIN + env-оверрайд), если:
- *  - активный проект не резолвится (неполный стор — напр. тестовый мок без
- *    коллекций projects/settings — ошибка гасится, трактуется как «проекта нет»);
- *  - у активного проекта нет цели с таким env.
- *
- * @param store   Store (для резолва активного проекта/целей).
- * @param envName Имя окружения (env аккаунта/сессии vault).
- * @param env     Словарь окружения (по умолчанию process.env) — для фолбэка.
- * @returns Адреса стенда или null, если ни проект, ни фолбэк не знают стенд.
+ * Resolve only one explicitly configured target in a project-aware store.
+ * Missing/ambiguous targets fail closed: probing a generic project's session
+ * must never send its cookies to a product-specific fallback. Database failures
+ * propagate instead of silently changing the destination. Only old embedded
+ * stores without project support retain the environment compatibility fallback.
  */
 export async function gatewayTargetFromActiveProject(
   store: Store,
   envName: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<GatewayTarget | null> {
-  try {
-    const { project } = await getActiveProjectAndTarget(store);
-    const target = (project.targets ?? []).find((t) => t.env === envName);
-    if (target?.apiUrl) return { apiUrl: target.apiUrl, webUrl: target.webUrl };
-  } catch {
-    // Неполный/тестовый стор (нет коллекций projects/settings) — считаем,
-    // что активного проекта нет, и просто уходим в фолбэк ниже.
-  }
-  return gatewayTargetFromEnv(envName, env);
+  if (!store.projects || !store.settings)
+    return gatewayTargetFromEnv(envName, env);
+  const project = await getActiveProjectDoc(store);
+  const targets = (project.targets ?? []).filter(
+    (target) => target.env === envName,
+  );
+  if (targets.length !== 1) return null;
+  const target = targets[0]!;
+  return target.apiUrl
+    ? { apiUrl: target.apiUrl, webUrl: target.webUrl }
+    : null;
 }

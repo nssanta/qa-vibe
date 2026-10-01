@@ -51,7 +51,9 @@ interface NoteItem {
   name: string;
 }
 /** GET /notes отдаёт голый массив заметок (терпим и обёртку `{ notes }` — на всякий случай). */
-function noteList(json: NoteItem[] | { notes?: NoteItem[] } | null): NoteItem[] {
+function noteList(
+  json: NoteItem[] | { notes?: NoteItem[] } | null,
+): NoteItem[] {
   if (Array.isArray(json)) return json;
   return json?.notes ?? [];
 }
@@ -239,7 +241,10 @@ test.describe("tiers · лимиты функций Free", () => {
         "15MB должно поместиться в квоту 25MB",
       ).toHaveCount(0);
       const saveA = dialogA.getByRole("button", { name: "Сохранить" });
-      await expect(saveA, "«Сохранить» включается по завершении загрузок").toBeEnabled({
+      await expect(
+        saveA,
+        "«Сохранить» включается по завершении загрузок",
+      ).toBeEnabled({
         timeout: 90_000,
       });
       await saveA.click();
@@ -254,7 +259,10 @@ test.describe("tiers · лимиты функций Free", () => {
           : null,
       );
       noteId = notes.find((n) => n.name === nbName)?.id ?? "";
-      expect(noteId, `созданный блокнот "${nbName}" должен быть в списке`).toBeTruthy();
+      expect(
+        noteId,
+        `созданный блокнот "${nbName}" должен быть в списке`,
+      ).toBeTruthy();
 
       await expect(async () => {
         const st = await page.request.get(
@@ -285,9 +293,9 @@ test.describe("tiers · лимиты функций Free", () => {
       await dialogB
         .locator('input[type="file"]')
         .setInputFiles(files("over", 3)); // +15MB → >25MB
-      await expect(
-        chat.upgradeModalByTitle("Хранилище заполнено"),
-      ).toBeVisible({ timeout: 20_000 });
+      await expect(chat.upgradeModalByTitle("Хранилище заполнено")).toBeVisible(
+        { timeout: 20_000 },
+      );
     } finally {
       // ── Уборка: удаляем каждый блокнот (папка A + любой черновик) ──────
       await clearNotebooks().catch(() => {});

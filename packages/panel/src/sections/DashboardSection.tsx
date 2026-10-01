@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
 import {
   ApiError,
@@ -22,6 +22,12 @@ import {
   type BrowserState,
 } from "../components/BrowserStateControls";
 import { DashboardNow } from "../components/DashboardNow";
+import {
+  IconCatalog,
+  IconPlay,
+  IconPlus,
+  IconProjects,
+} from "../components/icons";
 import { InfoTip } from "../components/InfoTip";
 import { LiveDot } from "../components/LiveDot";
 import { PassRateDonut } from "../components/PassRateDonut";
@@ -93,11 +99,24 @@ function scenarioTitlesTooltip(
 export function DashboardSection({
   navigate,
   theme,
+  showWelcome = false,
+  onStartTour,
+  onDismissWelcome,
 }: {
   navigate: (route: Route) => void;
   theme: Theme;
+  showWelcome?: boolean;
+  onStartTour?: () => void;
+  onDismissWelcome?: () => void;
 }): JSX.Element {
   const phosphor = isPhosphorTheme(theme);
+  const launchRef = useRef<HTMLElement>(null);
+  const [runSearch, setRunSearch] = useState("");
+  const [runFilter, setRunFilter] = useState("all");
+  const focusLauncher = (): void => {
+    launchRef.current?.scrollIntoView({ block: "start", behavior: "auto" });
+    launchRef.current?.focus({ preventScroll: true });
+  };
   const runsQuery = useFetch((signal) => getRuns(50, signal), {
     intervalMs: 5000,
   });
@@ -137,7 +156,9 @@ export function DashboardSection({
   const activePackRef =
     runnableCandidates.find(
       (ref) => `${ref.id}@${ref.version}` === selectedPackKey,
-    ) ?? runnableCandidates[0] ?? null;
+    ) ??
+    runnableCandidates[0] ??
+    null;
   const activePackVersion = activePackRef?.version ?? "";
   // Inventory берём только для версии, подключённой к АКТИВНОМУ проекту.
   // Если ref не имеет runnable inventory, автоматически пробуем следующий.
@@ -205,7 +226,9 @@ export function DashboardSection({
 
   const [suiteSelect, setSuiteSelect] = useState(KNOWN_SUITES[0] ?? "daily");
   const [suiteCustom, setSuiteCustom] = useState("");
+  const suiteManuallySelected = useRef(false);
   const [env, setEnv] = useSelectedEnv();
+  const [selectedTargetId, setSelectedTargetId] = useState("");
   const [platforms, setPlatforms] = useState<Set<string>>(new Set());
   const [live, setLive] = useState(false);
   const [account] = useSelectedAccount();
@@ -250,14 +273,22 @@ export function DashboardSection({
     suiteCustom.trim() !== "" ? suiteCustom.trim() : suiteSelect;
   const projectTargets = activeProject?.targets ?? [];
   const selectedTarget =
-    projectTargets.find((target) => target.env === env) ?? null;
+    projectTargets.find((target) => target.id === selectedTargetId) ??
+    projectTargets.find((target) => target.env === env) ??
+    projectTargets.find((target) => target.id === activeTarget?.id) ??
+    projectTargets[0] ??
+    null;
+  useEffect(() => {
+    if (selectedTarget !== null && selectedTarget.env !== env)
+      setEnv(selectedTarget.env);
+  }, [selectedTarget, env, setEnv]);
   const needsTarget = activeProject !== null && selectedTarget === null;
   const isLiveTarget = selectedTarget?.riskClass === "live";
   const targetOptions =
     activeProject === null
       ? KNOWN_ENVS.map((value) => ({ value, label: value }))
       : projectTargets.map((target) => ({
-          value: target.env,
+          value: target.id,
           label: `${target.name} · ${target.webUrl}`,
         }));
   const envWarning = isLiveTarget
@@ -338,8 +369,15 @@ export function DashboardSection({
 
   const onSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
+    if (selectedPresetEmpty) {
+      setSubmitError(
+        "В выбранном наборе нет сценариев. Выберите другой набор или создайте тест.",
+      );
+      return;
+    }
     if (needsTarget) {
-      const message = "Сначала добавь цель сайта в разделе «Проекты» — без адреса запуск невозможен.";
+      const message =
+        "Сначала добавь цель сайта в разделе «Проекты» — без адреса запуск невозможен.";
       setSubmitError(message);
       pushErrorToast(message);
       navigate({ name: "projects" });
@@ -355,7 +393,8 @@ export function DashboardSection({
       return;
     }
     if (activePackRef && activePackInventory === null) {
-      const message = "Состав автотестов проекта ещё загружается. Подожди секунду и повтори запуск.";
+      const message =
+        "Состав автотестов проекта ещё загружается. Подожди секунду и повтори запуск.";
       setSubmitError(message);
       pushErrorToast(message);
       return;
@@ -365,7 +404,9 @@ export function DashboardSection({
       activePackInventory !== null &&
       suiteSelect !== "all" &&
       suiteSelect !== "recommended" &&
-      !activePackInventory.projects.some((project) => project.id === suiteSelect)
+      !activePackInventory.projects.some(
+        (project) => project.id === suiteSelect,
+      )
     ) {
       const message =
         "Выбранный набор уже не входит в источник автотестов проекта. Выбери «Обычный запуск», «Все автотесты» или Playwright-проект.";
@@ -443,6 +484,21 @@ export function DashboardSection({
 
   const runs = runsQuery.data?.runs ?? [];
   const lastRun = runs[0];
+  const visibleRuns = runs.filter((run) => {
+    const matchesStatus =
+      runFilter === "all" ||
+      (runFilter === "active" && ["running", "queued"].includes(run.status)) ||
+      (runFilter === "issues" && ["failed", "error"].includes(run.status)) ||
+      run.status === runFilter;
+    const query = runSearch.trim().toLocaleLowerCase();
+    return (
+      matchesStatus &&
+      (!query ||
+        `#${run.seq} ${describeRunWhat(run)} ${run.env} ${run.status}`
+          .toLocaleLowerCase()
+          .includes(query))
+    );
+  });
   // Завершённые прогоны (со stats) — единая база для всех графиков сводки:
   // кольца pass-rate, тренда и разбивки по наборам (см. runStats.ts — считаем
   // ОДИНАКОВО везде в панели, чтобы цифры на Дашборде не расходились с Аналитикой).
@@ -513,10 +569,142 @@ export function DashboardSection({
     }
   }, [activePackRef, suiteCustom, suiteSelect, suitePresets]);
 
+  // Choose a runnable starting preset without changing an explicit user choice.
+  useEffect(() => {
+    if (
+      activePackRef ||
+      catalogQuery.data === null ||
+      suiteManuallySelected.current
+    )
+      return;
+    if (suiteCustom.trim() !== "") return;
+    const currentCount = suiteScenarioCount(suiteSelect, scenarios);
+    // A pack can briefly leave its "recommended" selection while discovery
+    // falls back to the generic catalog. Wait for a known preset first.
+    if (currentCount === null) return;
+    if (currentCount > 0) return;
+    const available = SUITE_PRESETS.find(
+      (preset) => (suiteScenarioCount(preset.id, scenarios) ?? 0) > 0,
+    );
+    if (available) setSuiteSelect(available.id);
+  }, [activePackRef, catalogQuery.data, scenarios, suiteCustom, suiteSelect]);
+
+  const selectedPresetCount =
+    suiteCustom.trim() !== ""
+      ? null
+      : (inventorySuiteCount(suiteSelect) ??
+        (catalogQuery.data !== null
+          ? suiteScenarioCount(suiteSelect, scenarios)
+          : null));
+  const selectedPresetEmpty = selectedPresetCount === 0;
+
   const showSkeleton = runsQuery.loading && runsQuery.data === null;
 
   return (
-    <div className="page">
+    <div className="page dashboard-page">
+      <header className="workspace-heading">
+        <div>
+          <div className="workspace-heading__eyebrow">
+            {activeProject?.name ?? "Рабочее пространство"}
+          </div>
+          <h1>Обзор качества</h1>
+          <p>
+            Запускайте проверки, разбирайте ошибки и следите за результатами.
+          </p>
+        </div>
+        <div className="workspace-heading__actions">
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => {
+              runsQuery.refresh();
+              catalogQuery.refresh();
+            }}
+            disabled={runsQuery.loading}
+          >
+            {runsQuery.loading ? "Обновляем…" : "Обновить"}
+          </button>
+          <button
+            type="button"
+            className="button-primary"
+            onClick={focusLauncher}
+          >
+            <IconPlay size={15} /> Новый прогон
+          </button>
+        </div>
+      </header>
+
+      {showWelcome && (
+        <section className="welcome-card" aria-label="Начало работы">
+          <div className="welcome-card__copy">
+            <span className="workspace-heading__eyebrow">
+              Начните с главного
+            </span>
+            <h2>От первого теста до полной картины качества</h2>
+            <p>
+              Добавьте цель, выберите готовый сценарий или создайте свой.
+              Результаты, логи и артефакты останутся в журнале прогонов.
+            </p>
+            <button type="button" className="link-button" onClick={onStartTour}>
+              Короткий обзор платформы →
+            </button>
+          </div>
+          <div className="welcome-card__steps">
+            <button
+              type="button"
+              onClick={() => navigate({ name: "projects" })}
+            >
+              <IconProjects />
+              <span>
+                <strong>1. Настройте проект</strong>
+                <small>Сайт и окружение для проверки</small>
+              </span>
+              <span aria-hidden="true">↗</span>
+            </button>
+            <button type="button" onClick={() => navigate({ name: "gallery" })}>
+              <IconCatalog />
+              <span>
+                <strong>2. Выберите тесты</strong>
+                <small>Начните с готового шаблона</small>
+              </span>
+              <span aria-hidden="true">↗</span>
+            </button>
+            <button type="button" onClick={focusLauncher}>
+              <IconPlay />
+              <span>
+                <strong>3. Запустите проверку</strong>
+                <small>Следите за результатом вживую</small>
+              </span>
+              <span aria-hidden="true">↓</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            className="welcome-card__dismiss"
+            onClick={onDismissWelcome}
+            aria-label="Скрыть подсказки начала работы"
+          >
+            ×
+          </button>
+        </section>
+      )}
+
+      {runsQuery.error !== null && (
+        <div className="dashboard-error">
+          <ApiErrorBanner error={runsQuery.error} />
+          <div className="dashboard-error__actions">
+            <span className="hint">
+              {runsQuery.data !== null
+                ? "Показаны последние полученные данные. Автообновление повторит запрос."
+                : "Данные пока не загружены. Проверьте соединение и повторите запрос."}
+            </span>
+            <button type="button" onClick={runsQuery.refresh}>
+              Повторить запрос
+            </button>
+          </div>
+        </div>
+      )}
+
       {showSkeleton ? (
         <SkeletonStatCards />
       ) : (
@@ -587,7 +775,7 @@ export function DashboardSection({
         </div>
       )}
 
-      {!showSkeleton && (
+      {!showSkeleton && finishedRuns.length > 0 && (
         <section
           className="panel-block dash-charts"
           data-augmented-ui="tl-clip br-clip border"
@@ -623,6 +811,9 @@ export function DashboardSection({
 
       <section
         className="panel-block mission-console"
+        ref={launchRef}
+        tabIndex={-1}
+        aria-label="Настройка нового прогона"
         data-augmented-ui="tl-clip br-clip border"
       >
         <div className="panel-block__header">
@@ -636,7 +827,7 @@ export function DashboardSection({
               onClick={() => navigate({ name: "create" })}
               title="Создать новый тест по описанию словами (с помощью ИИ) или вручную"
             >
-              ➕ Новый тест
+              <IconPlus size={15} /> Новый тест
             </button>
           </div>
         </div>
@@ -702,7 +893,10 @@ export function DashboardSection({
                     key={s.id}
                     className={`mission-card ${active ? "mission-card--active" : ""}`}
                     title={s.desc}
+                    aria-pressed={active}
+                    disabled={count === 0}
                     onClick={() => {
+                      suiteManuallySelected.current = true;
                       setSuiteSelect(s.id);
                       setSuiteCustom("");
                     }}
@@ -778,13 +972,16 @@ export function DashboardSection({
                   type="text"
                   placeholder="например, web.chat-guest.smoke"
                   value={suiteCustom}
-                  onChange={(e) => setSuiteCustom(e.target.value)}
+                  onChange={(e) => {
+                    suiteManuallySelected.current = true;
+                    setSuiteCustom(e.target.value);
+                  }}
                 />
               </label>
             )}
             {needsTarget ? (
               <div className="env-selector__warning" data-tour="env">
-                В этом проекте пока нет сайта для проверки. {" "}
+                В этом проекте пока нет сайта для проверки.{" "}
                 <button
                   type="button"
                   className="link-button"
@@ -800,8 +997,22 @@ export function DashboardSection({
                   <InfoTip text="Конкретный сайт проекта, на котором выполняются тесты. Для живой цели платформа отдельно попросит подтверждение." />
                 </span>
                 <Select
-                  value={env}
-                  onChange={setEnv}
+                  value={
+                    activeProject === null ? env : (selectedTarget?.id ?? "")
+                  }
+                  onChange={(value) => {
+                    if (activeProject === null) {
+                      setEnv(value);
+                      return;
+                    }
+                    const target = projectTargets.find(
+                      (item) => item.id === value,
+                    );
+                    if (target) {
+                      setSelectedTargetId(target.id);
+                      setEnv(target.env);
+                    }
+                  }}
                   options={targetOptions}
                   ariaLabel="Цель запуска"
                 />
@@ -835,9 +1046,9 @@ export function DashboardSection({
                 parsedAccount?.role === "user" &&
                 !accountEnvMismatch && (
                   <span className="hint">
-                    Выбранные аккаунт и сессия передаются в запуск. Если источник
-                    выполняет свой отдельный вход, это зафиксировано в его
-                    исходных автотестах.
+                    Выбранные аккаунт и сессия передаются в запуск. Если
+                    источник выполняет свой отдельный вход, это зафиксировано в
+                    его исходных автотестах.
                   </span>
                 )}
             </label>
@@ -878,7 +1089,7 @@ export function DashboardSection({
               type="submit"
               className="launch-btn"
               data-augmented-ui="br-clip border"
-              disabled={submitting || needsTarget}
+              disabled={submitting || needsTarget || selectedPresetEmpty}
             >
               <span className="launch-btn__text">
                 {submitting
@@ -892,14 +1103,19 @@ export function DashboardSection({
               )}
             </button>
             <span className="mission-form__target hint">
-              {needsTarget ? (
+              {selectedPresetEmpty ? (
+                <>
+                  В наборе нет сценариев. Выберите другой набор или создайте
+                  тест.
+                </>
+              ) : needsTarget ? (
                 <>сначала добавь цель сайта в проект</>
               ) : (
                 <>
                   набор: <strong>{effectiveSuite}</strong> · env{" "}
                   <strong>{env}</strong> · цель{" "}
                   <strong>
-                    {resolveTargetHost(activeProject, activeTarget, env)}
+                    {resolveTargetHost(activeProject, selectedTarget, env)}
                   </strong>
                 </>
               )}
@@ -907,7 +1123,7 @@ export function DashboardSection({
           </div>
         </form>
         {submitError !== null && (
-          <div className="banner banner--error">
+          <div className="banner banner--error" role="alert">
             Не удалось запустить: {submitError}
           </div>
         )}
@@ -929,13 +1145,15 @@ export function DashboardSection({
           Что выполняется прямо сейчас и что ждёт очереди — обновляется само.
         </p>
 
-        {runsQuery.error !== null && <ApiErrorBanner error={runsQuery.error} />}
-
         {showSkeleton ? (
           <SkeletonRows rows={2} cols={4} />
-        ) : (
-          <DashboardNow runs={runs} navigate={navigate} />
-        )}
+        ) : runsQuery.data !== null ? (
+          <DashboardNow
+            runs={runs}
+            navigate={navigate}
+            onLaunch={focusLauncher}
+          />
+        ) : null}
       </section>
 
       <section
@@ -952,27 +1170,93 @@ export function DashboardSection({
           />
         </div>
         <p className="help-lead">
-          Лента последних прогонов — что и когда происходило. Клик по строке
-          открывает деталку.
+          Последние 50 прогонов. Откройте прогон, чтобы посмотреть тесты, логи и
+          артефакты.
         </p>
 
-        {runsQuery.error !== null && <ApiErrorBanner error={runsQuery.error} />}
-
-        {showSkeleton && <SkeletonRows rows={6} cols={7} />}
-
-        {!showSkeleton && runs.length === 0 && (
-          <div className="empty-state">
-            <div className="empty-state__title">▸ Прогонов пока нет</div>
-            <div className="empty-state__hint">
-              Запусти первый прогон формой выше ↑: выбери набор и жми
-              «Запустить».
-            </div>
+        {runs.length > 0 && (
+          <div className="run-history-toolbar">
+            <label className="run-history-search">
+              <span className="sr-only">Поиск по журналу прогонов</span>
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                aria-hidden="true"
+              >
+                <circle cx="8.5" cy="8.5" r="5.5" />
+                <path d="m13 13 4 4" />
+              </svg>
+              <input
+                type="search"
+                value={runSearch}
+                onChange={(event) => setRunSearch(event.target.value)}
+                placeholder="Номер, набор или окружение…"
+              />
+            </label>
+            <Select
+              value={runFilter}
+              onChange={setRunFilter}
+              ariaLabel="Статус прогонов"
+              options={[
+                { value: "all", label: "Все статусы" },
+                { value: "active", label: "В работе и в очереди" },
+                { value: "issues", label: "С ошибками" },
+                { value: "passed", label: "Успешные" },
+                { value: "stopped", label: "Остановленные" },
+              ]}
+            />
+            <span className="hint run-history-count" role="status">
+              {visibleRuns.length} из {runs.length}
+            </span>
           </div>
         )}
 
-        {!showSkeleton && runs.length > 0 && (
+        {showSkeleton && <SkeletonRows rows={6} cols={7} />}
+
+        {!showSkeleton && runsQuery.data !== null && runs.length === 0 && (
+          <div className="empty-state">
+            <div className="empty-state__title">
+              Здесь будет история проверок
+            </div>
+            <div className="empty-state__hint">
+              После первого запуска здесь появятся статусы, длительность и
+              подробные отчёты.
+            </div>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={focusLauncher}
+            >
+              Настроить первый прогон
+            </button>
+          </div>
+        )}
+
+        {!showSkeleton && runs.length > 0 && visibleRuns.length === 0 && (
+          <div className="empty-state">
+            <div className="empty-state__title">Подходящих прогонов нет</div>
+            <div className="empty-state__hint">
+              Измените поиск или выберите другой статус.
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setRunSearch("");
+                setRunFilter("all");
+              }}
+            >
+              Сбросить фильтры
+            </button>
+          </div>
+        )}
+
+        {!showSkeleton && visibleRuns.length > 0 && (
           <div className="dash-feed">
-            {runs.map((run) => {
+            {visibleRuns.map((run) => {
               // seq у прогона — всегда число из control-plane; но защищаемся от
               // «дырявых» данных (осиротевший/частично записанный прогон): без
               // валидного seq строка не кликабельна и не ведёт в /runs/undefined.

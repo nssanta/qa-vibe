@@ -201,7 +201,9 @@ export async function runLoad(
 
   const totalRequests = samples.length;
   const okCount = samples.filter((s) => s.outcome === "ok").length;
-  const httpErrorCount = samples.filter((s) => s.outcome === "http-error").length;
+  const httpErrorCount = samples.filter(
+    (s) => s.outcome === "http-error",
+  ).length;
   const networkErrorCount = samples.filter((s) => s.outcome === "error").length;
   const errorCount = httpErrorCount + networkErrorCount;
   const errorRate = totalRequests === 0 ? 0 : errorCount / totalRequests;

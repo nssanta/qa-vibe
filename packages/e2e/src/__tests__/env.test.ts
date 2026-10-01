@@ -10,8 +10,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolveProfile } from "../env";
 
-test("дефолт = prod (полный режим, как dev — по решению владельца)", () => {
-  const p = resolveProfile({});
+test("прод требует явного разрешения на трату и деструктивные операции", () => {
+  const p = resolveProfile({ QA_ENV: "prod" });
   assert.equal(p.name, "prod");
   assert.equal(p.urls.web, "https://chat.maracuya.ru");
   assert.equal(p.urls.admin, "https://admin-panel.maracuya.ru");
@@ -22,8 +22,8 @@ test("дефолт = prod (полный режим, как dev — по реше
   assert.deepEqual(p.capabilities, []);
   assert.equal(p.codeRetrieval, "env");
   assert.deepEqual(p.safety, {
-    allowCreditSpend: true,
-    allowDestructive: true,
+    allowCreditSpend: false,
+    allowDestructive: false,
   });
   assert.deepEqual(p.authConfig, {
     guestPath: "/users/guest",
@@ -221,4 +221,55 @@ test("resolveProfile возвращает независимые объекты 
   assert.equal(b.urls.web, "https://chat.maracuya.dev");
   assert.equal(b.capabilities.filter((c) => c === "llm").length, 1);
   assert.equal(b.authConfig.verifyPath, "/users/verify");
+});
+
+test("без QA_ENV выбирается только локальный стек", () => {
+  for (const env of [{}, { QA_ENV: "" }]) {
+    const p = resolveProfile(env);
+    assert.equal(p.name, "local");
+    for (const url of Object.values(p.urls)) {
+      assert.ok(["localhost", "127.0.0.1"].includes(new URL(url).hostname));
+    }
+  }
+});
+
+test("capabilities не разрешают трату или деструктив на проде", () => {
+  const p = resolveProfile({
+    QA_ENV: "prod",
+    QA_CAPABILITIES: "llm,chat-spend,internal-seeding",
+  });
+  assert.deepEqual(p.safety, {
+    allowCreditSpend: false,
+    allowDestructive: false,
+  });
+});
+
+test("разрешения на проде независимы и только 1 включает опасные действия", () => {
+  assert.deepEqual(
+    resolveProfile({ QA_ENV: "prod", QA_ALLOW_CREDIT_SPEND: "1" }).safety,
+    {
+      allowCreditSpend: true,
+      allowDestructive: false,
+    },
+  );
+  assert.deepEqual(
+    resolveProfile({ QA_ENV: "prod", QA_ALLOW_DESTRUCTIVE: "1" }).safety,
+    {
+      allowCreditSpend: false,
+      allowDestructive: true,
+    },
+  );
+  for (const value of ["", "0", "false", "true", "yes", " 1 "]) {
+    assert.deepEqual(
+      resolveProfile({
+        QA_ENV: "prod",
+        QA_ALLOW_CREDIT_SPEND: value,
+        QA_ALLOW_DESTRUCTIVE: value,
+      }).safety,
+      {
+        allowCreditSpend: false,
+        allowDestructive: false,
+      },
+    );
+  }
 });

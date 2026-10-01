@@ -5,8 +5,21 @@ import { ApiError, ApiUnavailableError } from "../api";
 type BannerKind = "error" | "info";
 
 /** Простой цветной баннер сообщения. */
-export function Banner({ kind, children }: { kind: BannerKind; children: ReactNode }): JSX.Element {
-  return <div className={`banner banner--${kind}`}>{children}</div>;
+export function Banner({
+  kind,
+  children,
+}: {
+  kind: BannerKind;
+  children: ReactNode;
+}): JSX.Element {
+  return (
+    <div
+      className={`banner banner--${kind}`}
+      role={kind === "error" ? "alert" : "status"}
+    >
+      {children}
+    </div>
+  );
 }
 
 /**
@@ -16,7 +29,11 @@ export function Banner({ kind, children }: { kind: BannerKind; children: ReactNo
  */
 export function ApiErrorBanner({ error }: { error: unknown }): JSX.Element {
   if (error instanceof ApiUnavailableError) {
-    return <Banner kind="error">Control-plane недоступен. Проверьте, что сервис запущен.</Banner>;
+    return (
+      <Banner kind="error">
+        Control-plane недоступен. Проверьте, что сервис запущен.
+      </Banner>
+    );
   }
   if (error instanceof ApiError) {
     return (

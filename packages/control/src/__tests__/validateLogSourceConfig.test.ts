@@ -23,7 +23,10 @@ test("validateLogSourceConfig: provider=none — без прочих полей 
 });
 
 test("validateLogSourceConfig: provider=grafana-loki без обязательных полей → ошибка", () => {
-  const res = validateLogSourceConfig({ provider: "grafana-loki", url: "https://g" });
+  const res = validateLogSourceConfig({
+    provider: "grafana-loki",
+    url: "https://g",
+  });
   assert.equal(res.ok, false);
 });
 
@@ -55,10 +58,16 @@ test("validateLogSourceConfig: provider=grafana-loki с полным набор�
 
 test("validateLogSourceConfig: provider=loki без url → ошибка; с url — ок (user/password опциональны)", () => {
   assert.equal(validateLogSourceConfig({ provider: "loki" }).ok, false);
-  const res = validateLogSourceConfig({ provider: "loki", url: "http://loki.internal:3100" });
+  const res = validateLogSourceConfig({
+    provider: "loki",
+    url: "http://loki.internal:3100",
+  });
   assert.equal(res.ok, true);
   if (res.ok) {
-    assert.deepEqual(res.config, { provider: "loki", url: "http://loki.internal:3100" });
+    assert.deepEqual(res.config, {
+      provider: "loki",
+      url: "http://loki.internal:3100",
+    });
   }
 });
 

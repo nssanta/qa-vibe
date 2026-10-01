@@ -82,7 +82,9 @@ test("assertProdSafety: прод-хост БЕЗ allow — бросает", () =
 });
 
 test("assertProdSafety: прод-хост С allow=true — не бросает", () => {
-  assert.doesNotThrow(() => assertProdSafety("https://chat.maracuya.ru/x", true));
+  assert.doesNotThrow(() =>
+    assertProdSafety("https://chat.maracuya.ru/x", true),
+  );
 });
 
 test("assertProdSafety: не-прод хост — не бросает даже без allow", () => {

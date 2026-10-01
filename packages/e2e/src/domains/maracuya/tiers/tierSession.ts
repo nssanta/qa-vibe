@@ -12,6 +12,7 @@ import type { Cookie } from "@playwright/test";
 import {
   auth,
   env,
+  profile,
   seedTargets,
   storageState,
   tierSessionEnv,
@@ -19,7 +20,7 @@ import {
 } from "../../../config";
 import { sessionFromToken } from "../../../auth/gateway";
 import { passwordLoginCapture } from "../../../auth/captureSession";
-import { hasEnvCapability } from "../../../capabilities";
+import { isSeedingAllowed } from "../../../env/safety";
 import { bcryptHasher, seedVerifiedUser, setSubscription } from "./seed";
 import type { PaidTier } from "./tiers";
 
@@ -82,7 +83,7 @@ export async function setupTierSession(
 ): Promise<boolean> {
   const outPath = storageState.tiers[tier];
 
-  if (hasEnvCapability("internal-seeding")) {
+  if (isSeedingAllowed(profile)) {
     try {
       const email = tierEmail(tier);
       const seeded = await seedVerifiedUser(seedTargets, {
@@ -106,6 +107,10 @@ export async function setupTierSession(
       notes.push(`tier ${tier}: сидинг не удался — ${(err as Error).message}`);
       // падаем в фолбэк ниже, если он настроен для этого стенда
     }
+  } else if (profile.capabilities.includes("internal-seeding")) {
+    notes.push(
+      `tier ${tier}: сидинг запрещён — требуется QA_ALLOW_DESTRUCTIVE=1`,
+    );
   }
 
   const cookieToken = tierSessionEnv[tier];
@@ -119,7 +124,7 @@ export async function setupTierSession(
 
   await writeFile(outPath, JSON.stringify(EMPTY_STATE, null, 2), "utf8");
   notes.push(
-    `tier ${tier}: недоступен — нет internal-seeding и не задан E2E_SESSION_${tier.toUpperCase()}`,
+    `tier ${tier}: недоступен — сидинг не выполнен и не задан E2E_SESSION_${tier.toUpperCase()}`,
   );
   return false;
 }

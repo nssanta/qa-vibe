@@ -1,7 +1,11 @@
 import { ObjectId } from "mongodb";
 import { MARACUYA_PACK } from "@qa/catalog";
 import type { Store } from "./mongo.js";
-import type { ProjectDoc, TargetProfile } from "./types.js";
+import type {
+  ExecutionTargetSnapshot,
+  ProjectDoc,
+  TargetProfile,
+} from "./types.js";
 
 /**
  * Фундамент мульти-проектности: проект держит НЕСКОЛЬКО {@link TargetProfile}
@@ -70,6 +74,36 @@ export const BUILTIN_GATEWAY_TARGETS: Record<
     sessionCookieDomain: "localhost",
   },
 };
+
+/** Legacy production targets remain live until explicitly classified otherwise. */
+export function targetRiskClass(
+  target: Pick<TargetProfile, "env" | "riskClass">,
+): "safe" | "live" {
+  return target.riskClass ?? (target.env === "prod" ? "live" : "safe");
+}
+
+/** Capture executable target fields only; log-source credentials never enter runs. */
+export function snapshotTarget(target: TargetProfile): ExecutionTargetSnapshot {
+  return {
+    id: target.id,
+    name: target.name,
+    env: target.env,
+    webUrl: target.webUrl,
+    riskClass: targetRiskClass(target),
+    ...(target.allowedOrigins
+      ? { allowedOrigins: [...target.allowedOrigins] }
+      : {}),
+    ...(target.apiUrl ? { apiUrl: target.apiUrl } : {}),
+    ...(target.adminUrl ? { adminUrl: target.adminUrl } : {}),
+    ...(target.endpoints ? { endpoints: { ...target.endpoints } } : {}),
+    ...(target.sessionCookieName
+      ? { sessionCookieName: target.sessionCookieName }
+      : {}),
+    ...(target.sessionCookieDomain
+      ? { sessionCookieDomain: target.sessionCookieDomain }
+      : {}),
+  };
+}
 
 /** Генерирует стабильный id цели в рамках проекта (не Mongo _id документа). */
 export function newTargetId(): string {
@@ -212,9 +246,7 @@ function isLegacyMaracuyaDefault(project: ProjectDoc): boolean {
   }
   return (
     project.packRefs?.some((ref) => ref.id === "maracuya") === true ||
-    (project.targets ?? []).some((target) =>
-      isMaracuyaTargetUrl(target.webUrl),
-    )
+    (project.targets ?? []).some((target) => isMaracuyaTargetUrl(target.webUrl))
   );
 }
 

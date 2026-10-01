@@ -23,7 +23,10 @@ test("describeEvalResult: короткое значение возвращает
   assert.equal(describeEvalResult("привет"), '"привет"');
   assert.equal(describeEvalResult(true), "true");
   assert.equal(describeEvalResult(null), "null");
-  assert.equal(describeEvalResult({ a: [1, 2], b: null }), '{"a":[1,2],"b":null}');
+  assert.equal(
+    describeEvalResult({ a: [1, 2], b: null }),
+    '{"a":[1,2],"b":null}',
+  );
 });
 
 test("describeEvalResult: undefined (void-выражение) сериализуется как строка «undefined»", () => {
@@ -34,7 +37,10 @@ test("describeEvalResult: длинное значение усекается с 
   const long = "x".repeat(EVAL_RESULT_MAX_CHARS + 500);
   const out = describeEvalResult(long);
   // JSON.stringify оборачивает строку в кавычки — усечение считается уже от JSON.
-  assert.ok(out.length < long.length + 2, "результат должен быть короче исходного JSON");
+  assert.ok(
+    out.length < long.length + 2,
+    "результат должен быть короче исходного JSON",
+  );
   assert.match(out, /… \(усечено, всего \d+ симв\.\)$/);
 });
 
@@ -89,8 +95,10 @@ test("assertEvalResult: expectEquals — примитив и составное 
   assert.equal(assertEvalResult({ expectEquals: 2 }, 2).ok, true);
   assert.equal(assertEvalResult({ expectEquals: 2 }, 3).ok, false);
   assert.equal(
-    assertEvalResult({ expectEquals: { a: [1, 2], b: null } }, { a: [1, 2], b: null })
-      .ok,
+    assertEvalResult(
+      { expectEquals: { a: [1, 2], b: null } },
+      { a: [1, 2], b: null },
+    ).ok,
     true,
   );
   assert.equal(
@@ -152,5 +160,8 @@ test("withTimeout: исходный промис реджектится рань
   const failing = new Promise<string>((_resolve, reject) =>
     setTimeout(() => reject(boom), 5),
   );
-  await assert.rejects(withTimeout(failing, 200, "таймаут"), (err) => err === boom);
+  await assert.rejects(
+    withTimeout(failing, 200, "таймаут"),
+    (err) => err === boom,
+  );
 });

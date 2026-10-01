@@ -509,7 +509,10 @@ export function apiRouter(deps: {
         });
         return;
       }
-      const { pack, inventory } = await activePackInventory(req.params.id, version);
+      const { pack, inventory } = await activePackInventory(
+        req.params.id,
+        version,
+      );
       res.json({
         kind: "runnable",
         projectId: String(project._id),
@@ -823,8 +826,11 @@ export function apiRouter(deps: {
       });
       return;
     }
-    const assetProjectId = existing.projectId ??
-      (deps.testAssetsDir ? String((await getActiveProjectDoc(deps.store))._id) : undefined);
+    const assetProjectId =
+      existing.projectId ??
+      (deps.testAssetsDir
+        ? String((await getActiveProjectDoc(deps.store))._id)
+        : undefined);
     if (deps.testAssetsDir && assetProjectId) {
       try {
         await ensureScenarioAssetsAvailable(
@@ -2131,7 +2137,9 @@ export function apiRouter(deps: {
         root: deps.testAssetsDir,
         maxBytes: deps.testAssetMaxBytes,
         projectMaxBytes: deps.testAssetProjectMaxBytes,
-        ...(deps.testAssetGenerator ? { generator: deps.testAssetGenerator } : {}),
+        ...(deps.testAssetGenerator
+          ? { generator: deps.testAssetGenerator }
+          : {}),
       }),
     );
   }
@@ -2150,7 +2158,9 @@ export function apiRouter(deps: {
         ? { dryRunTimeoutMs: deps.agentDryRunTimeoutMs }
         : {}),
       ...(deps.testAssetsDir ? { testAssetsDir: deps.testAssetsDir } : {}),
-      ...(deps.testAssetGenerator ? { testAssetGenerator: deps.testAssetGenerator } : {}),
+      ...(deps.testAssetGenerator
+        ? { testAssetGenerator: deps.testAssetGenerator }
+        : {}),
     }),
   );
 

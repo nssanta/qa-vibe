@@ -72,7 +72,9 @@ export interface BrowserProfileInput {
 export function getBrowserProfiles(
   signal?: AbortSignal,
 ): Promise<{ profiles: BrowserProfile[] }> {
-  return apiFetch<{ profiles: BrowserProfile[] }>("/browser-profiles", { signal });
+  return apiFetch<{ profiles: BrowserProfile[] }>("/browser-profiles", {
+    signal,
+  });
 }
 
 /** POST /browser-profiles — создать профиль (409 при дубле `name` в скоупе активного проекта). */
@@ -103,7 +105,10 @@ export function updateBrowserProfile(
 
 /** DELETE /browser-profiles/:name — удалить профиль (в т.ч. встроенный — он равноправен с созданными вручную). */
 export function deleteBrowserProfile(name: string): Promise<{ ok: boolean }> {
-  return apiFetch<{ ok: boolean }>(`/browser-profiles/${encodeURIComponent(name)}`, {
-    method: "DELETE",
-  });
+  return apiFetch<{ ok: boolean }>(
+    `/browser-profiles/${encodeURIComponent(name)}`,
+    {
+      method: "DELETE",
+    },
+  );
 }

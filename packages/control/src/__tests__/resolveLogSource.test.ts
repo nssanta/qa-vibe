@@ -30,7 +30,11 @@ function fakeFetchOk(): typeof fetch {
     })) as unknown as typeof fetch;
 }
 
-function makeStore(): { store: Store; projects: FakeCollection; settings: FakeCollection } {
+function makeStore(): {
+  store: Store;
+  projects: FakeCollection;
+  settings: FakeCollection;
+} {
   const projects = new FakeCollection();
   const settings = new FakeCollection();
   const store = { projects, settings } as unknown as Store;
@@ -39,7 +43,12 @@ function makeStore(): { store: Store; projects: FakeCollection; settings: FakeCo
 
 test("resolveLogSource: неполный стор (нет projects/settings) + env сконфигурирован → фолбэк на env", async () => {
   const bareStore = {} as unknown as Store;
-  const resolved = await resolveLogSource(bareStore, "dev", ENV_DEV, fakeFetchOk());
+  const resolved = await resolveLogSource(
+    bareStore,
+    "dev",
+    ENV_DEV,
+    fakeFetchOk(),
+  );
   assert.ok(resolved);
   assert.equal(resolved?.source, "env");
 });
@@ -59,7 +68,13 @@ test("resolveLogSource: активный проект есть, но ни одн
     createdAt: new Date(),
     isDefault: true,
     targets: [
-      { id: "t1", name: "Прод", env: "prod", webUrl: "https://w", apiUrl: "https://a" },
+      {
+        id: "t1",
+        name: "Прод",
+        env: "prod",
+        webUrl: "https://w",
+        apiUrl: "https://a",
+      },
     ],
     activeTargetId: "t1",
   });
@@ -81,7 +96,13 @@ test("resolveLogSource: цель совпадает по env, но logSource н�
     createdAt: new Date(),
     isDefault: true,
     targets: [
-      { id: "t1", name: "Дев", env: "dev", webUrl: "https://w", apiUrl: "https://a" },
+      {
+        id: "t1",
+        name: "Дев",
+        env: "dev",
+        webUrl: "https://w",
+        apiUrl: "https://a",
+      },
     ],
     activeTargetId: "t1",
   });
@@ -100,7 +121,9 @@ test("resolveLogSource: цель с logSource provider=grafana-loki → берё
   let seenUrl = "";
   const fetchImpl = (async (url: string) => {
     seenUrl = url;
-    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+    return new Response(JSON.stringify({ data: { result: [] } }), {
+      status: 200,
+    });
   }) as unknown as typeof fetch;
   projects.docs.push({
     _id: projectId,
@@ -132,7 +155,11 @@ test("resolveLogSource: цель с logSource provider=grafana-loki → берё
   );
   const resolved = await resolveLogSource(store, "dev", ENV_DEV, fetchImpl);
   assert.equal(resolved?.source, "target");
-  await resolved!.provider.fetchLogs({ services: ["svc"], from: new Date(), to: new Date() });
+  await resolved!.provider.fetchLogs({
+    services: ["svc"],
+    from: new Date(),
+    to: new Date(),
+  });
   assert.ok(seenUrl.startsWith("https://grafana.own-stack.example"));
   assert.ok(seenUrl.includes("OWN_UID"));
 });
@@ -143,7 +170,9 @@ test("resolveLogSource: цель с logSource provider=loki (без Grafana) →
   let seenUrl = "";
   const fetchImpl = (async (url: string) => {
     seenUrl = url;
-    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+    return new Response(JSON.stringify({ data: { result: [] } }), {
+      status: 200,
+    });
   }) as unknown as typeof fetch;
   projects.docs.push({
     _id: projectId,
@@ -169,8 +198,14 @@ test("resolveLogSource: цель с logSource provider=loki (без Grafana) →
   );
   const resolved = await resolveLogSource(store, "dev", ENV_DEV, fetchImpl);
   assert.equal(resolved?.source, "target");
-  await resolved!.provider.fetchLogs({ services: ["svc"], from: new Date(), to: new Date() });
-  assert.ok(seenUrl.startsWith("http://loki.internal:3100/loki/api/v1/query_range"));
+  await resolved!.provider.fetchLogs({
+    services: ["svc"],
+    from: new Date(),
+    to: new Date(),
+  });
+  assert.ok(
+    seenUrl.startsWith("http://loki.internal:3100/loki/api/v1/query_range"),
+  );
 });
 
 test("resolveLogSource: цель с logSource provider=none → null БЕЗ фолбэка на env (явное выключение)", async () => {

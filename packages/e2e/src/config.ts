@@ -3,12 +3,16 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { resolveProfile } from "./env";
 import type { EnvProfile } from "./env";
+import { isChatAllowed } from "./env/safety";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const rootDir = resolve(here, "..");
 
-// Load .env from the e2e root if present (does not override real env vars).
-loadEnv({ path: resolve(rootDir, ".env") });
+// Isolated fixture/unit harnesses explicitly opt out of local credentials.
+// Existing CLI runs still load .env without overriding real env vars.
+if (process.env.QA_LOAD_ENV !== "0") {
+  loadEnv({ path: resolve(rootDir, ".env") });
+}
 
 // Экспортируем: тот же хелпер переиспользуют другие модули пакета (напр.
 // `templates/registry.ts` — дефолт провайдера моделей `create_agent`), чтобы не
@@ -30,7 +34,7 @@ function timeoutEnv(name: string, fallback: number): number {
   return Math.max(1, Number(env(name, String(fallback))) || fallback);
 }
 
-// Активный профиль окружения: встроенный (по QA_ENV, default prod) + env-оверрайды.
+// Активный профиль окружения: встроенный (по QA_ENV, default local) + env-оверрайды.
 // Публичные экспорты ниже (urls, sessionCookieDomain, ...) собираются из профиля,
 // поэтому прежние импорты в tests/ и src/ продолжают работать без правок.
 export const profile: EnvProfile = resolveProfile(process.env);
@@ -180,17 +184,16 @@ export const timeouts = {
 } as const;
 
 export const flags = {
-  // allowChat: явный E2E_ALLOW_CHAT=1 ИЛИ профиль умеет 'chat-spend' и списание
-  // кредитов не запрещено предохранителем (safety.allowCreditSpend).
-  allowChat:
-    env("E2E_ALLOW_CHAT", "0") === "1" ||
-    (profile.capabilities.includes("chat-spend") &&
-      profile.safety.allowCreditSpend),
+  // E2E_ALLOW_CHAT не может обойти запрет QA_ALLOW_CREDIT_SPEND=0.
+  allowChat: isChatAllowed(profile, process.env),
   ci: !!process.env.CI,
 } as const;
 
 // Where global-setup writes the storage-state files consumed by the projects.
-export const authDir = resolve(rootDir, ".auth");
+export const authDir = resolve(
+  rootDir,
+  process.env.QA_AUTH_DIR?.trim() || ".auth",
+);
 export const storageState = {
   guest: resolve(authDir, "guest.json"),
   user: resolve(authDir, "user.json"),

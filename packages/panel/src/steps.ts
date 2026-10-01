@@ -415,7 +415,9 @@ export function describeDraftStep(step: DraftStep): string {
     case "upload_file":
       return `Приложить файл ${s("fileName") ? q(s("fileName")) : "по умолчанию"}`;
     case "eval_js":
-      return s("label") ? q(s("label")) : `Выполнить JS: ${q(s("expression"), 40)}`;
+      return s("label")
+        ? q(s("label"))
+        : `Выполнить JS: ${q(s("expression"), 40)}`;
     default:
       return stepTypeLabel(step.type);
   }

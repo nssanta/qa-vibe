@@ -70,7 +70,8 @@ export function accountsRouter(deps: {
   sessionCaptures?: BrowserSessionCaptureRegistryLike;
 }): Router {
   const r = Router();
-  const sessionCaptures = deps.sessionCaptures ?? new BrowserSessionCaptureRegistry();
+  const sessionCaptures =
+    deps.sessionCaptures ?? new BrowserSessionCaptureRegistry();
 
   // ── Managed browser session capture ──────────────────────────────────────
   // A capture is a fresh temporary Playwright context. It starts only at an
@@ -91,36 +92,51 @@ export function accountsRouter(deps: {
       !body.targetId ||
       !VAULT_ROLES.includes(body.role as VaultRole)
     ) {
-      res.status(400).json({ error: "env, role, email и targetId обязательны" });
+      res
+        .status(400)
+        .json({ error: "env, role, email и targetId обязательны" });
       return;
     }
     if (!deps.vault.readiness().encrypted) {
       // A hand-captured OAuth/cookie session is never allowed to fall back to
       // the local plaintext Vault mode, even though older manual imports keep
       // their backwards-compatible local-dev behavior.
-      res.status(503).json({ error: "для входа через браузер настрой QA_VAULT_KEY: сессия должна храниться зашифрованно" });
+      res.status(503).json({
+        error:
+          "для входа через браузер настрой QA_VAULT_KEY: сессия должна храниться зашифрованно",
+      });
       return;
     }
     const { project } = await getActiveProjectAndTarget(deps.store);
-    const target = (project.targets ?? []).find((item) => item.id === body.targetId);
+    const target = (project.targets ?? []).find(
+      (item) => item.id === body.targetId,
+    );
     if (!target) {
       res.status(404).json({ error: "цель не найдена в активном проекте" });
       return;
     }
     if (target.env !== env) {
-      res.status(400).json({ error: "окружение QA-аккаунта не совпадает с выбранной целью" });
+      res.status(400).json({
+        error: "окружение QA-аккаунта не совпадает с выбранной целью",
+      });
       return;
     }
     try {
       const url = new URL(target.webUrl);
-      if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error();
+      if (url.protocol !== "http:" && url.protocol !== "https:")
+        throw new Error();
     } catch {
       res.status(400).json({ error: "у выбранной цели некорректный webUrl" });
       return;
     }
     try {
       const capture = await sessionCaptures.start({
-        target: { id: target.id, name: target.name, env: target.env, webUrl: target.webUrl },
+        target: {
+          id: target.id,
+          name: target.name,
+          env: target.env,
+          webUrl: target.webUrl,
+        },
         account: { env, role: body.role as VaultRole, email },
       });
       res.status(201).json({ capture });
@@ -161,7 +177,9 @@ export function accountsRouter(deps: {
       const capture = await sessionCaptures.input(req.params.id, input);
       res.json({ capture });
     } catch {
-      res.status(409).json({ error: "временный браузер уже закрыт или недоступен" });
+      res
+        .status(409)
+        .json({ error: "временный браузер уже закрыт или недоступен" });
     }
   });
 
@@ -174,7 +192,9 @@ export function accountsRouter(deps: {
       authMethod?: unknown;
     };
     if (body.confirmed !== true) {
-      res.status(400).json({ error: "сохранение должно быть явно подтверждено QA" });
+      res
+        .status(400)
+        .json({ error: "сохранение должно быть явно подтверждено QA" });
       return;
     }
     const capture = sessionCaptures.get(req.params.id);
@@ -183,18 +203,25 @@ export function accountsRouter(deps: {
       return;
     }
     if (capture.status !== "waiting_for_login") {
-      res.status(409).json({ error: "временный браузер уже закрыт или сохраняется" });
+      res
+        .status(409)
+        .json({ error: "временный браузер уже закрыт или сохраняется" });
       return;
     }
     let storageState: unknown;
     try {
       storageState = await sessionCaptures.takeStorageState(req.params.id);
     } catch {
-      res.status(502).json({ error: "не удалось прочитать временную QA-сессию" });
+      res
+        .status(502)
+        .json({ error: "не удалось прочитать временную QA-сессию" });
       return;
     }
     if (!hasUsableStorageState(storageState)) {
-      res.status(409).json({ error: "в сессии пока нет cookie или localStorage — закончи вход и попробуй снова" });
+      res.status(409).json({
+        error:
+          "в сессии пока нет cookie или localStorage — закончи вход и попробуй снова",
+      });
       return;
     }
     const authMethod =
@@ -214,9 +241,15 @@ export function accountsRouter(deps: {
         identity.email,
         JSON.stringify(storageState),
         {
-          ...(typeof body.name === "string" && body.name.trim() !== "" ? { name: body.name.trim() } : {}),
-          ...(typeof body.label === "string" && body.label.trim() !== "" ? { label: body.label.trim() } : {}),
-          ...(typeof body.service === "string" && body.service.trim() !== "" ? { service: body.service.trim() } : {}),
+          ...(typeof body.name === "string" && body.name.trim() !== ""
+            ? { name: body.name.trim() }
+            : {}),
+          ...(typeof body.label === "string" && body.label.trim() !== ""
+            ? { label: body.label.trim() }
+            : {}),
+          ...(typeof body.service === "string" && body.service.trim() !== ""
+            ? { service: body.service.trim() }
+            : {}),
           ...(authMethod ? { authMethod } : {}),
           domains: storageStateDomains(storageState),
         },
@@ -224,7 +257,9 @@ export function accountsRouter(deps: {
       const saved = await sessionCaptures.markSaved(req.params.id, sessionId);
       res.status(201).json({ capture: saved, sessionId });
     } catch {
-      res.status(502).json({ error: "не удалось зашифрованно сохранить QA-сессию" });
+      res
+        .status(502)
+        .json({ error: "не удалось зашифрованно сохранить QA-сессию" });
     }
   });
 

@@ -1,139 +1,189 @@
-# qa-service
+# QA Vibe
 
-**Мультиплатформенная** QA-платформа: автотесты (дневной чек-лист, регрессия,
-тарифы, нагрузка) под ЛЮБОЙ сайт/продукт, control-plane с очередью прогонов и
-HITL, веб-панель для QA + LLM-хуки на локальных моделях. Первая цель — maracuya
-(её тесты/специфика изолированы в доменных пакетах `src/domains/maracuya`), а
-ядро — generic: сменные «цель проекта» (URL/куки/эндпоинты авторизации), DSL,
-профили браузера, источники логов.
+### Browser testing, with the whole investigation in one workspace
 
-Возможности: **проекты** (независимые окружения — свой сайт/креды/цели),
-запуск прогонов и **живой экран браузера**, **создание тестов словами через ИИ**
-(смотрит реальный DOM цели), шаг **`eval_js`** (JS-консоль как шаг),
-**наблюдаемость прогона** — вкладки Консоль / Сеть (раскрываемая, как F12) / SSE /
-логи сервера, **ИИ-диагноз падений** (читает эти артефакты), гибкий per-test
-конфиг, профили браузера (движок/устройство/сеть), гибкие источники логов (не
-привязка к стеку), нагрузочный HTTP-харнесс, видеозапись, тренды/карантин/флаки,
-7 тем, тур и справка. Ядро (`packages/e2e`) самодостаточно — тесты как код на
-Playwright работают и без панели.
+[![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![TypeScript 5.9](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Playwright 1.62](https://img.shields.io/badge/Playwright-1.62-2EAD33)](https://playwright.dev/)
+[![React 18](https://img.shields.io/badge/React-18-149ECA?logo=react&logoColor=white)](https://react.dev/)
+[![Vite 6](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
+[![MongoDB 7](https://img.shields.io/badge/MongoDB-7-47A248?logo=mongodb&logoColor=white)](https://www.mongodb.com/)
 
----
+**English** · [Русский](README.ru.md)
 
-## Требования
+QA Vibe is a self-hosted workspace for authoring browser checks, running Playwright, and understanding failures. Organize projects and targets, build reusable scenarios, watch execution, and inspect the evidence without stitching together a terminal, a report folder, and a spreadsheet.
 
-- **Node.js ≥ 24** и npm
-- **Docker** (для локальной MongoDB)
-- Linux/macOS (проверено на Linux)
+The platform combines a React panel, an Express control plane, a MongoDB run store, and a TypeScript test engine. Generic web scenarios work alongside explicitly enabled product-specific test packs. AI assistance is optional; the panel currently uses Russian interface labels.
 
-## Запуск за 3 команды
+[Quick start](#quick-start) · [Features](#what-you-can-do) · [Architecture](docs/ARCHITECTURE.md) · [Testing](docs/TESTING.md) · [Verification](docs/VERIFICATION.md) · [Contributing](CONTRIBUTING.md)
 
-```bash
-npm install                                  # 1. зависимости (версии из package-lock.json)
-npm run install:browsers --workspace @qa/e2e # 2. браузеры Playwright
-make local                                   # 3. поднять стол: Mongo + control-plane + панель
-```
+![QA Vibe dashboard showing project context, run health, and recent runs](docs/screenshots/dashboard.png)
 
-Готово → открой **http://127.0.0.1:8091**. Остановить: `make local-down`.
+> Actual screenshots of the running local panel. The sample project and preloaded history/metrics are synthetic; new demo runs execute real Playwright checks against the bundled local fixture. These are not live product results.
 
-### По операционным системам
+## What you can do
 
-**macOS / Linux** — как выше (нужны Node 24 + Docker Desktop запущен). Если нет
-Node: `nvm install 24` (или с nodejs.org). `make` есть из коробки.
+| Workflow        | Included capabilities                                                                                                                   |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **Organize**    | Projects, target environments, browser profiles, test accounts, scenario groups, and versioned test packs                               |
+| **Author**      | A visual step builder, reusable templates, typed scenario metadata, assertions, uploads, and optional AI-assisted drafts                |
+| **Execute**     | Queued Playwright runs, selected scenarios, repeat/stop controls, browser and device profiles, schedules, and human-in-the-loop prompts |
+| **Investigate** | Live browser view, step timeline, console/network evidence, Playwright reports, screenshots, traces, and video when captured            |
+| **Compare**     | Run diffs, golden baselines, trends, flaky-test signals, known issues, and visual comparisons                                           |
+| **Extend**      | REST API, completion webhooks, configurable log sources, LLM provider routing, and product-specific Playwright packs                    |
 
-**Windows** — проще всего через **WSL2 (Ubuntu)**: внутри WSL те же три команды,
-что и для Linux. Нативно (без WSL) `make` и bash-скрипты не работают — тогда
-запускай без `make`:
+### A catalog you can work from
 
-```bash
-docker run -d --name qa-mongo-local -p 27077:27017 mongo:7
-npm run build --workspace @qa/panel
-cd packages/control
-# PowerShell:
-$env:PORT=8091; $env:QA_MONGO_URI="mongodb://127.0.0.1:27077"; $env:QA_E2E_DIR="../e2e"; $env:QA_PANEL_DIR="../panel/dist"; npx tsx src/server.ts
-```
+![QA Vibe scenario catalog with groups and reusable checks](docs/screenshots/catalog.png)
 
-Порт панели тот же — http://127.0.0.1:8091.
+### Evidence stays with the run
 
-Дальше в панели: **➕ Новый тест** → опиши проверку по-русски → «🤖 Собрать шаги с
-ИИ» → сохрани → включи «👁 Смотреть вживую» → запусти → смотри живой экран и лог.
+![QA Vibe run detail with execution results and investigation tools](docs/screenshots/run-detail.png)
 
-> `make local` тратит кредиты dev-аккаунта (прогоны идут против `chat.maracuya.dev`).
+## Quick start
 
-## Для Claude Code / Opus (поднять с агентом)
+### 1. Install prerequisites
 
-Открой папку в Claude Code и скажи: «подними QA-стол по README». Агент выполнит
-три команды выше. Полезные цели: `make install`, `make local`, `make local-down`,
-`make test` (юнит-тесты), `make typecheck`.
+- **Node.js 24 or newer** and npm
+- Git to clone the repository
+- A supported Playwright host with Chromium system dependencies
+- Internet access for the initial npm, browser, and demo MongoDB binary downloads
 
-## Ключевые версии
+Docker and model credentials are **not required for the demo**. On Windows, use WSL2 for the shell-based development commands. Exact dependency versions are recorded in `package-lock.json`.
 
-Node ≥24 · Playwright 1.49 · TypeScript 5.9 · Express 5 · React 18 · Vite 6 ·
-MongoDB-драйвер 7 · zod 3 · node-cron 4 · framer-motion 11. Точные версии
-зафиксированы в `package-lock.json` — `npm install` ставит воспроизводимо.
-
-## ⚠️ Секреты (файл `packages/e2e/.env`)
-
-В архиве `.env` идёт **с рабочими значениями** (QA-аккаунт + LLM-ключи vLLM) —
-чтобы ИИ-фичи и авторизованные тесты работали **из коробки**. Это **секреты**:
-архив и репозиторий **не публиковать наружу**, только внутренняя передача. Свой
-аккаунт/ключи (и при необходимости Grafana/Loki) меняются в `packages/e2e/.env`.
-Сессии (`.auth/`) в архив НЕ входят — при первом авторизованном прогоне
-выполните `QA_ENV=dev npm run auth:capture --workspace @qa/e2e` (логин по паролю
-из `.env`), либо добавьте аккаунт в панели (**Аккаунты → Добавить сессию**:
-вставить куку / видимый браузер).
-
-## Состав (npm workspaces)
-
-| Пакет | Роль |
-|---|---|
-| `packages/e2e` | Playwright-workspace: тесты web/admin/telegram, ООП page-object слой (`src/pages`), env-профили, сидинг, захват сессий. |
-| `packages/catalog` | «Головы» тестов: zod-схема сценария, `defineScenario()`, ручной чек-лист, сборка `catalog.json` (83 сценария). Ядро DSL — generic; chat/agent-шаги maracuya — в `src/domains/maracuya`. |
-| `packages/control` | Control-plane: очередь прогонов → спавн Playwright → результаты в Mongo (`qa_db`), REST `/api/v1/qa/*`, HITL-брокер, vault (AES-256-GCM), Loki-логи, cron, раздача панели. |
-| `packages/panel` | Веб-панель QA (React+Vite, русская, тёмная/светлая): дашборд, прогоны, каталог с тумблерами, тренды, HITL. |
-
-## Быстрый старт (локально)
+### 2. Start the local demo
 
 ```bash
-npm install
+git clone https://github.com/nssanta/qa-vibe.git
+cd qa-vibe
+npm ci
 npm run install:browsers --workspace @qa/e2e
-
-# 1. Только тесты (без control-plane):
-cd packages/e2e && cp .env.example .env   # QA_ENV=dev, креды QA-аккаунта
-QA_ENV=dev npx playwright test --project=web-guest
-
-# 2. Авторизованный тир: одноразовый захват сессии (нужны E2E_USER_EMAIL/PASSWORD в .env)
-QA_ENV=dev npm run auth:capture --workspace @qa/e2e
-
-# 3. Весь стол (API + панель): Mongo + control-plane + панель
-docker run -d --name qa-mongo-local -p 27077:27017 mongo:7
-cd packages/control && PORT=8091 QA_MONGO_URI=mongodb://127.0.0.1:27077 \
-  QA_E2E_DIR=$(realpath ../e2e) npx tsx src/server.ts
-# Панель: собранная раздаётся самим control-plane на http://127.0.0.1:8091
-# (нужен `npm run build --workspace @qa/panel`), либо dev-режим:
-npm run dev --workspace @qa/panel        # http://localhost:5173, проксирует /api на 8091
+npm run demo
 ```
 
-Прогон через API: `POST /api/v1/qa/runs {"suite":"daily","env":"dev"}` — суиты
-резолвятся по каталогу («головам»), HTML-отчёт каждого прогона доступен из панели.
+Open **http://127.0.0.1:8091**, or the URL printed in the terminal if you set `QA_DEMO_PORT`. The demo starts a real control plane, an isolated MongoDB instance, and a local fixture website with clearly labeled sample data. It does not need a production account or an LLM key. The first launch downloads MongoDB 7.0.24; subsequent launches reuse `node_modules/.cache/mongodb-binaries` (override with `MONGOMS_DOWNLOAD_DIR`).
 
-## Окружения и безопасность
+Keep the terminal open and use `Ctrl+C` to stop. The demo database, auth state, and artifacts are temporary and removed on a normal shutdown. The harness excludes inherited service credentials and disables loading the E2E `.env` file. For persistent work, use the local development setup below.
 
-- `QA_ENV=dev` — полный режим (трата кредитов/деструктив разрешены), `prod` — read-only smoke.
-- Секреты (пароли аккаунтов, storageState сессий) — в vault (AES-256-GCM, `QA_VAULT_KEY`).
-- Флаки — тег `@quarantine` (исключён из прогонов, возвращается `QA_INCLUDE_QUARANTINE=1`).
-- Найденные баги фронта фиксируются `test.fixme` с цитатами кода — видны в отчётах.
-
-## Проверки качества
+On Linux, if Chromium reports missing system libraries, install Playwright's host dependencies using the supported package manager for your distribution:
 
 ```bash
-npm run typecheck   # все пакеты (0 ошибок)
-npm test            # юниты catalog/control + конфиг e2e
-npm run catalog     # сборка catalog.json (валидация «голов», дубли id = ошибка)
-npm run fmt:check
+npx playwright install-deps chromium
 ```
 
-## Документация
+This command can require administrator privileges.
 
-- `docs/ARCHITECTURE.md` — архитектура, слои, потоки данных.
-- `packages/e2e/README.md` — как устроены тесты и тиры авторизации.
-- `env.example` — все переменные окружения control-plane.
+### 3. Try the workflow
+
+1. Explore the sample dashboard, catalog, and run details
+2. Create a small scenario for the demo's local target, such as opening a page and checking visible text
+3. Run it, then inspect its status, steps, and available artifacts
+4. When ready to use your own application, create a project and explicitly configure its target URL and any required test session
+
+Only run checks against systems you own or have permission to test. Review the target, scenario steps, and any side effects before starting a run.
+
+## Persistent local development
+
+Use a running Docker Engine for MongoDB, plus Node.js 24+, Bash, `make`, and `curl`:
+
+```bash
+npm ci
+npm run install:browsers --workspace @qa/e2e
+make local
+```
+
+The panel is served at **http://127.0.0.1:8091**. A fresh database starts with an empty project; add your target in **Проекты** (Projects). Model access and product credentials must be configured separately.
+
+The helper rebuilds the catalog and panel on every start, publishes MongoDB on loopback, and only stops the server recorded for this checkout. It does not source `.env` files into the shell or import LLM settings automatically; supply control-plane variables explicitly in its process environment. Use `QA_PORT` / `QA_MONGO_PORT` if the default ports are occupied.
+
+```bash
+make local-down        # Stop the local control plane; keep MongoDB and its data
+docker stop qa-mongo-local  # Optionally stop the retained local database
+```
+
+For panel development with hot reload, start the control plane first, then run:
+
+```bash
+npm run dev --workspace @qa/panel
+```
+
+The Vite development server proxies `/api` to the local control plane on port 8091. See [env.example](env.example) for control-plane settings and [the E2E guide](packages/e2e/README.md) for target-test configuration. The control plane reads process environment variables; it does not automatically load the root `env.example` file.
+
+## Architecture at a glance
+
+```text
+React panel / REST client
+          │
+          ▼
+Express control plane ───── MongoDB
+          │                 projects · queue · results · configuration
+          ▼
+Playwright runner ───────── Authorized target application
+          │
+          └──────────────── Reports · traces · screenshots · video
+```
+
+| Location                   | Responsibility                                                                           |
+| -------------------------- | ---------------------------------------------------------------------------------------- |
+| `packages/panel`           | React + Vite interface, scenario editor, live view, and investigation screens            |
+| `packages/control`         | Express API, MongoDB state, queue/runner, vault, schedules, webhooks, and integrations   |
+| `packages/catalog`         | Shared Zod schemas, step vocabulary, scenario metadata, and test-pack manifests          |
+| `packages/e2e`             | Playwright configuration, fixtures, step execution, reporters, and target-specific tests |
+| `packs/maracuya`           | Versioned, product-specific acceptance-suite snapshots and inventories                   |
+| `packages/fixture-sandbox` | Optional Docker-based service for generated test files                                   |
+
+The control plane currently launches Playwright child processes itself. A separate runner image is available, but this is not a distributed worker-cluster claim. See [the architecture guide](docs/ARCHITECTURE.md) for execution flow and trust boundaries.
+
+## Quality checks
+
+Run these from the repository root:
+
+```bash
+npm run check          # Typecheck, unit tests, catalog, build, and secret checks
+npm run test:platform  # Browser tests of this platform using isolated local fixtures
+```
+
+Useful focused commands:
+
+| Command                                   | Purpose                                                                   |
+| ----------------------------------------- | ------------------------------------------------------------------------- |
+| `npm test`                                | Platform unit tests across catalog, control, and E2E helpers              |
+| `npm run typecheck`                       | TypeScript checks for all workspaces                                      |
+| `npm run catalog`                         | Build and validate scenario metadata                                      |
+| `npm run build`                           | Build the control plane and panel                                         |
+| `npm run check:secrets`                   | Check tracked content for known secret patterns                           |
+| `npm run test:e2e -- --project=web-guest` | Explicit target-product testing; configure and authorize the target first |
+
+`test:platform` and `test:e2e` have different purposes. A passing platform check does not establish that an external product's acceptance suite passes. See [the testing guide](docs/TESTING.md) for coverage and prerequisites.
+
+## Configuration and safety
+
+QA Vibe is a **trusted-operator tool**. It runs browser automation with the permissions and sessions you give it; project separation is not a multi-tenant authentication or authorization system.
+
+- **Keep local services private.** Use loopback access for development. A shared deployment needs an authenticated gateway, TLS, access controls, and a reviewed network boundary. In `proxy` mode, the gateway supplies `X-Internal-Secret` server-side; do not embed this secret in browser code
+- **Protect credentials.** No working account credentials or API keys are included. Configure a persistent 64-character hexadecimal `QA_VAULT_KEY` before storing real secrets. With no key, supported local vault storage can be plaintext; back up the key separately from the database
+- **Review executable content.** Product packs are trusted repository code. The advanced `eval_js` step executes JavaScript in the target page and can act with its session. Schema validation does not make arbitrary checks harmless
+- **Treat artifacts as sensitive.** Screenshots, traces, network evidence, logs, and reports can contain user data and tokens. Review them before sharing, and set retention appropriate to your environment
+- **Make side effects explicit.** Authentication, chat completion, uploads, deletion, and load tests can change data or incur cost. A profile name or a UI confirmation is not a sandbox
+- **Configure integrations deliberately.** LLM features send relevant prompts and investigation context to the provider you configure. Webhooks and log sources also cross system boundaries. Review destinations and data handling before enabling them
+
+### Optional integrations
+
+| Integration                | Setup / boundary                                                                                                                           |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| LLM drafting and diagnosis | Configure provider connections/routes in the panel or the `QA_LLM_*` environment settings; provider access and any usage charges are yours |
+| Log sources                | Configure a target's supported log source and credentials; unavailable sources should not be mistaken for empty application logs           |
+| Completion webhooks        | Register an endpoint you control; inspect the delivery data before enabling external notifications                                         |
+| Generated test files       | Requires the fixture-sandbox service; its broker has Docker socket access and must remain private                                          |
+| Product acceptance packs   | Enable the relevant pack, review its inventory, and supply only the test accounts/endpoints it needs                                       |
+
+## Documentation
+
+- [Architecture and execution model](docs/ARCHITECTURE.md)
+- [Testing and validation](docs/TESTING.md)
+- [Contributing](CONTRIBUTING.md)
+- [Playwright and target-product tests](packages/e2e/README.md)
+- [Docker and deployment considerations](DOCKER.md)
+- [Control-plane configuration](env.example)
+
+The built-in product suites carry product-specific selectors, authentication assumptions, and known gaps. Browser emulation does not replace real-device testing. Optional provider, remote target, and Docker deployment paths require validation in your environment.

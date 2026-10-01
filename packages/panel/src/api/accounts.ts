@@ -180,10 +180,13 @@ export interface BrowserSessionCapture {
 export function startBrowserSessionCapture(
   body: BrowserSessionCaptureRequest,
 ): Promise<{ capture: BrowserSessionCapture }> {
-  return apiFetch<{ capture: BrowserSessionCapture }>("/vault/session-captures", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+  return apiFetch<{ capture: BrowserSessionCapture }>(
+    "/vault/session-captures",
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
 }
 
 export function getBrowserSessionCapture(
@@ -197,7 +200,13 @@ export function getBrowserSessionCapture(
 export function sendBrowserSessionCaptureInput(
   id: string,
   input:
-    | { type: "mouse"; action: "click" | "move" | "down" | "up"; x: number; y: number; button?: "left" | "right" | "middle" }
+    | {
+        type: "mouse";
+        action: "click" | "move" | "down" | "up";
+        x: number;
+        y: number;
+        button?: "left" | "right" | "middle";
+      }
     | { type: "key"; key?: string; text?: string }
     | { type: "scroll"; x: number; y: number; deltaX?: number; deltaY: number },
 ): Promise<{ capture: BrowserSessionCapture }> {
@@ -224,7 +233,9 @@ export function saveBrowserSessionCapture(
   );
 }
 
-export function cancelBrowserSessionCapture(id: string): Promise<{ ok: boolean }> {
+export function cancelBrowserSessionCapture(
+  id: string,
+): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>(
     `/vault/session-captures/${encodeURIComponent(id)}`,
     { method: "DELETE" },
@@ -232,7 +243,10 @@ export function cancelBrowserSessionCapture(id: string): Promise<{ ok: boolean }
 }
 
 /** Frame is memory-only, no-store and never becomes a run artifact. */
-export function browserSessionCaptureFrameUrl(id: string, revision: number): string {
+export function browserSessionCaptureFrameUrl(
+  id: string,
+  revision: number,
+): string {
   return `${apiUrl(`/vault/session-captures/${encodeURIComponent(id)}/frame`)}?v=${revision}`;
 }
 

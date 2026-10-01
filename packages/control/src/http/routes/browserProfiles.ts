@@ -1,7 +1,10 @@
 import { Router } from "express";
 import type { UpdateFilter } from "mongodb";
 import type { Store } from "../../store/mongo.js";
-import type { BrowserProfileDoc, RunNetworkProfile } from "../../store/types.js";
+import type {
+  BrowserProfileDoc,
+  RunNetworkProfile,
+} from "../../store/types.js";
 import {
   activeProjectListFilter,
   activeProjectStamp,
@@ -149,7 +152,9 @@ export function browserProfilesRouter(deps: { store: Store }): Router {
   });
 
   r.post("/browser-profiles", async (req, res) => {
-    const { name, ...rest } = req.body as { name?: string } & BrowserProfileBody;
+    const { name, ...rest } = req.body as {
+      name?: string;
+    } & BrowserProfileBody;
     const trimmedName = typeof name === "string" ? name.trim() : "";
     if (!SLUG_RE.test(trimmedName)) {
       res

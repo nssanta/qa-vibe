@@ -56,7 +56,13 @@ test("materializeSession: пробрасывает projectId в source.getSessio
   );
   assert.ok(result);
   assert.deepEqual(calls, [
-    { env: "dev", role: "user", email: "u@x.io", name: "second", projectId: "proj-a" },
+    {
+      env: "dev",
+      role: "user",
+      email: "u@x.io",
+      name: "second",
+      projectId: "proj-a",
+    },
   ]);
   const written = await readFile(result!.path, "utf8");
   assert.equal(written, JSON.stringify({ cookies: [], origins: [] }));
@@ -68,7 +74,13 @@ test("materializeSession: projectId не задан ⇒ вызывается к�
   const result = await materializeSession(source, "dev", "user");
   assert.ok(result);
   assert.deepEqual(calls, [
-    { env: "dev", role: "user", email: undefined, name: undefined, projectId: undefined },
+    {
+      env: "dev",
+      role: "user",
+      email: undefined,
+      name: undefined,
+      projectId: undefined,
+    },
   ]);
   await result!.cleanup();
 });

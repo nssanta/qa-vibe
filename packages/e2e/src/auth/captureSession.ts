@@ -46,7 +46,10 @@
  */
 import { chromium, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { urls, auth, storageState } from "../config";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { urls, auth, storageState, profile } from "../config";
+import { browserLaunchOptions } from "../browserLaunch";
 
 /** Таймаут ожидания ручного входа (`E2E_CAPTURE_HEADED=1`). */
 const MANUAL_LOGIN_TIMEOUT_MS = 5 * 60_000;
@@ -103,7 +106,10 @@ export async function passwordLoginCapture(
     ((await metaRes.json()) as { version?: unknown }).version ?? "",
   );
 
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({
+    ...browserLaunchOptions(),
+    headless: true,
+  });
   try {
     const context = await browser.newContext({
       baseURL: opts.webUrl,
@@ -219,7 +225,10 @@ async function main(): Promise<void> {
     const appVersion = String(
       ((await metaRes.json()) as { version?: unknown }).version ?? "",
     );
-    const browser = await chromium.launch({ headless: false });
+    const browser = await chromium.launch({
+      ...browserLaunchOptions(),
+      headless: false,
+    });
     const context = await browser.newContext({
       baseURL: urls.web,
       locale: "ru-RU",
@@ -285,7 +294,7 @@ async function main(): Promise<void> {
  * (QA_CONTROL_URL пуст) — локальный файл storageState в любом случае сохранён.
  *
  * Роль берётся из E2E_CAPTURE_ROLE (admin|user, по умолчанию user), окружение —
- * из QA_ENV (по умолчанию dev).
+ * из активного профиля QA_ENV (по умолчанию local).
  *
  * @param outPath Путь к сохранённому storageState.
  * @param email   Email аккаунта (метаданные сессии).
@@ -297,7 +306,7 @@ async function uploadSessionToVault(
   const controlUrl = (process.env.QA_CONTROL_URL ?? "").trim();
   if (!controlUrl) return;
   const secret = (process.env.QA_INTERNAL_SECRET ?? "").trim();
-  const env = (process.env.QA_ENV ?? "dev").trim() || "dev";
+  const env = profile.name;
   const role =
     (process.env.E2E_CAPTURE_ROLE ?? "").trim() === "admin" ? "admin" : "user";
   const storageStateJson = await readFile(outPath, "utf8");
@@ -316,8 +325,15 @@ async function uploadSessionToVault(
   );
 }
 
-main().catch((err) => {
-  // eslint-disable-next-line no-console
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+// This module is also imported by global-setup for passwordLoginCapture.
+// Importing it must never perform a login, launch a browser, or exit the runner.
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main().catch((err) => {
+    // eslint-disable-next-line no-console
+    console.error(err instanceof Error ? err.message : err);
+    process.exitCode = 1;
+  });
+}

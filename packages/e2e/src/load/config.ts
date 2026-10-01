@@ -224,7 +224,9 @@ export function readLoadConfig(env: EnvVars = process.env): CliLoadConfig {
     "QA_LOAD_TIMEOUT_MS",
   );
   if (timeoutMs === 0) {
-    throw new Error("load/config: QA_LOAD_TIMEOUT_MS должен быть положительным.");
+    throw new Error(
+      "load/config: QA_LOAD_TIMEOUT_MS должен быть положительным.",
+    );
   }
 
   const headers = parseHeaders(read(env, "QA_LOAD_HEADERS") ?? "{}");

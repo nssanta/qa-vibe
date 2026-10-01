@@ -21,7 +21,11 @@
  * пользуются НОВЫЕ провайдеры, чтобы не дублировать логику.
  */
 
-import { buildLogQlSelector, buildQueryRangeParams, fetchLogQlRange } from "./logql.js";
+import {
+  buildLogQlSelector,
+  buildQueryRangeParams,
+  fetchLogQlRange,
+} from "./logql.js";
 import type { LogLine, LogQuery } from "./logSource.js";
 
 /** Настройки подключения к одному стенду Grafana. */

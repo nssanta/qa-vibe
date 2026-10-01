@@ -1,6 +1,16 @@
-import { readFileSync } from "node:fs";
-import { defineConfig, devices, type Project } from "@playwright/test";
+import {
+  defineConfig,
+  devices,
+  type Project,
+  type PlaywrightTestOptions,
+  type PlaywrightWorkerOptions,
+} from "@playwright/test";
 import { urls, storageState, flags, timeouts } from "./src/config";
+import { browserLaunchOptions } from "./src/browserLaunch";
+import { customStorageState } from "./src/customSession";
+
+type BrowserProject = Project<PlaywrightTestOptions, PlaywrightWorkerOptions>;
+const customOnly = process.env.QA_CUSTOM_ONLY === "1";
 
 /**
  * Спеки, которые НЕ должны исполняться в гостевых web-проектах:
@@ -16,56 +26,20 @@ import { urls, storageState, flags, timeouts } from "./src/config";
 const WEB_TEST_IGNORE = ["**/auth/**", "**/custom/**"];
 
 /**
- * Проверяет, есть ли захваченный ПОЛНЫЙ storageState пользователя (куки +
- * localStorage). Такой файл создаёт `auth:capture` реальным UI-логином; непустой
- * `origins` — признак настоящей авторизованной сессии (см. src/global-setup.ts).
- *
- * @returns true, если `.auth/user.json` содержит непустой `origins`.
- */
-function hasCapturedUserState(): boolean {
-  try {
-    const parsed = JSON.parse(readFileSync(storageState.user, "utf8")) as {
-      origins?: unknown[];
-    };
-    return Array.isArray(parsed.origins) && parsed.origins.length > 0;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * storageState для проекта `web-auth` (обычные авторизованные веб-тесты).
  *
  * Мульти-аккаунт: если раннер control-plane материализовал storageState
  * КОНКРЕТНОГО аккаунта из vault (файл на диске, путь передан через
  * `QA_AUTH_STORAGE_STATE`) — используем его; иначе — обычная захваченная
- * сессия единственного QA-аккаунта (`storageState.user`, как раньше). Тот же
- * паттерн, что `customStorageState()` ниже для `custom-auth`/
- * `QA_CUSTOM_STORAGE_STATE` — не путать одно с другим, у проектов разное
- * назначение (обычные тесты vs. кастомные сценарии конструктора).
+ * сессия единственного QA-аккаунта (`storageState.user`, как раньше).
+ * Только продуктовые тесты используют этот фолбэк: generic custom-сценарии
+ * получают явно выбранный snapshot или пустое состояние (см. customSession).
  *
  * @returns Путь к storageState для проекта web-auth.
  */
 function authStorageState(): string {
   const forced = (process.env.QA_AUTH_STORAGE_STATE ?? "").trim();
   return forced !== "" ? forced : storageState.user;
-}
-
-/**
- * storageState для проекта `custom-auth` (кастомные сценарии конструктора).
- *
- * Источник решения — раннер control-plane: он прокидывает выбранный путь через
- * `QA_CUSTOM_STORAGE_STATE` (авторизованная сессия, если захвачена; иначе гость).
- * Для ручного запуска (переменная не задана) — фолбэк: захваченная сессия, если
- * она есть, иначе гость. Ошибку «нет файла» не кидаем никогда: гостевой
- * `guest.json` всегда создаётся global-setup.
- *
- * @returns Путь к storageState для проекта custom-auth.
- */
-function customStorageState(): string {
-  const forced = (process.env.QA_CUSTOM_STORAGE_STATE ?? "").trim();
-  if (forced !== "") return forced;
-  return hasCapturedUserState() ? storageState.user : storageState.guest;
 }
 
 /**
@@ -163,7 +137,7 @@ function lookupDevice(name: string): DeviceDescriptor | undefined {
  * @returns `use`-фрагмент, готовый к спреду в `Project.use`.
  * @throws Error При невалидном `QA_BROWSER_ENGINE` либо неизвестном `QA_DEVICE`.
  */
-function browserMatrixUse(): Project["use"] {
+function browserMatrixUse(): BrowserProject["use"] {
   const engine = resolveBrowserEngine(
     (process.env.QA_BROWSER_ENGINE ?? "").trim(),
   );
@@ -190,14 +164,14 @@ function browserMatrixUse(): Project["use"] {
   };
 }
 
-function buildProjects(): Project[] {
+function buildProjects(): BrowserProject[] {
   const extras = extraPlatforms();
   // Базовый `use`-фрагмент движка/канала/устройства (issue #31, фундамент) —
   // общий для "веб"-проектов ниже (web-guest/web-auth/custom-auth/tiers/admin).
   // Считаем один раз: он детерминирован (чистая функция env) и переиспользуется
   // 8 проектами, а при невалидном значении падает сразу одной ошибкой, а не 8.
   const baseUse = browserMatrixUse();
-  const projects: Project[] = [
+  const projects: BrowserProject[] = [
     {
       name: "web-guest",
       testDir: "./tests/web",
@@ -218,10 +192,8 @@ function buildProjects(): Project[] {
       },
     },
     {
-      // Кастомные сценарии конструктора: тот же веб-фронт, но под захваченной
-      // авторизованной сессией (storageState — см. customStorageState), чтобы
-      // бот отвечал под логином, а не упирался в дневной лимит гостя. Фолбэк на
-      // гостя, если сессии нет. Запускается раннером при scenarios=["custom.*"].
+      // Generic-сценарии: только явно выбранная сессия или пустой контекст.
+      // Продуктовые .auth/user.json и guest.json сюда не подмешиваются.
       name: "custom-auth",
       testDir: "./tests/web/custom",
       use: {
@@ -343,7 +315,25 @@ function buildProjects(): Project[] {
       },
     });
   }
-  return projects;
+  // A Chromium executable must never be passed to Firefox/WebKit matrix jobs.
+  // The override belongs to the selected primary engine (including QA_DEVICE).
+  const primaryEngine =
+    baseUse?.browserName ?? baseUse?.defaultBrowserType ?? "chromium";
+  const selectedProjects = customOnly
+    ? projects.filter((project) => project.name === "custom-auth")
+    : projects;
+  return selectedProjects.map((project) => ({
+    ...project,
+    use: {
+      ...project.use,
+      launchOptions:
+        (project.use?.browserName ??
+          project.use?.defaultBrowserType ??
+          "chromium") === primaryEngine
+          ? browserLaunchOptions()
+          : {},
+    },
+  }));
 }
 
 export default defineConfig({
@@ -361,8 +351,10 @@ export default defineConfig({
   reporter: flags.ci
     ? [["github"], ["html", { open: "never" }], ["list"]]
     : [["list"], ["html", { open: "never" }]],
-  globalSetup: "./src/global-setup.ts",
+  // Generic runs must not bootstrap product guests, log in, or seed tier users.
+  ...(customOnly ? {} : { globalSetup: "./src/global-setup.ts" }),
   use: {
+    launchOptions: browserLaunchOptions(),
     trace: "on-first-retry",
     screenshot: "only-on-failure",
     video: "on",

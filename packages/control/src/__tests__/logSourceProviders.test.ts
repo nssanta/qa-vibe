@@ -48,7 +48,11 @@ test("buildLogQlSelector: с extraLabels — добавляются следом
 test("buildQueryRangeParams: без contains — нет |~, окно/лимит/направление корректны", () => {
   const from = new Date("2026-01-01T00:00:00.000Z");
   const to = new Date("2026-01-01T01:00:00.000Z");
-  const params = buildQueryRangeParams('{service_name="x"}', { from, to, limit: 42 });
+  const params = buildQueryRangeParams('{service_name="x"}', {
+    from,
+    to,
+    limit: 42,
+  });
   assert.equal(params.get("query"), '{service_name="x"}');
   assert.equal(params.get("start"), `${from.getTime()}000000`);
   assert.equal(params.get("end"), `${to.getTime()}000000`);
@@ -107,12 +111,27 @@ test("fetchLogQlRange: HTTP-ошибка — одна диагностическ
 test("fetchLogQlRange: заголовок Authorization пробрасывается ровно тогда, когда задан", async () => {
   let seenAuth: string | undefined;
   const fakeFetch = (async (_url: string, init?: RequestInit) => {
-    seenAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
-    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+    seenAuth = (init?.headers as Record<string, string> | undefined)
+      ?.Authorization;
+    return new Response(JSON.stringify({ data: { result: [] } }), {
+      status: 200,
+    });
   }) as unknown as typeof fetch;
-  await fetchLogQlRange("https://x", new URLSearchParams(), "Basic zzz", "svc", fakeFetch);
+  await fetchLogQlRange(
+    "https://x",
+    new URLSearchParams(),
+    "Basic zzz",
+    "svc",
+    fakeFetch,
+  );
   assert.equal(seenAuth, "Basic zzz");
-  await fetchLogQlRange("https://x", new URLSearchParams(), undefined, "svc", fakeFetch);
+  await fetchLogQlRange(
+    "https://x",
+    new URLSearchParams(),
+    undefined,
+    "svc",
+    fakeFetch,
+  );
   assert.equal(seenAuth, undefined);
 });
 
@@ -123,8 +142,11 @@ test("createGrafanaLokiProvider: URL через datasource-proxy, basic-auth и�
   let seenAuth: string | undefined;
   const fakeFetch = (async (url: string, init?: RequestInit) => {
     seenUrl = url;
-    seenAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
-    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+    seenAuth = (init?.headers as Record<string, string> | undefined)
+      ?.Authorization;
+    return new Response(JSON.stringify({ data: { result: [] } }), {
+      status: 200,
+    });
   }) as unknown as typeof fetch;
   const cfg: LogSourceConfig = {
     provider: "grafana-loki",
@@ -149,14 +171,19 @@ test("createGrafanaLokiProvider: URL через datasource-proxy, basic-auth и�
     new URL(seenUrl).searchParams.get("query"),
     '{service_name="llm-orchestrator-prod"}',
   );
-  assert.equal(seenAuth, "Basic " + Buffer.from("admin:secret").toString("base64"));
+  assert.equal(
+    seenAuth,
+    "Basic " + Buffer.from("admin:secret").toString("base64"),
+  );
 });
 
 test("createGrafanaLokiProvider: кастомный serviceLabel + extraLabels попадают в селектор", async () => {
   let seenUrl = "";
   const fakeFetch = (async (url: string) => {
     seenUrl = url;
-    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+    return new Response(JSON.stringify({ data: { result: [] } }), {
+      status: 200,
+    });
   }) as unknown as typeof fetch;
   const cfg: LogSourceConfig = {
     provider: "grafana-loki",
@@ -168,8 +195,15 @@ test("createGrafanaLokiProvider: кастомный serviceLabel + extraLabels �
     extraLabels: { namespace: "qa" },
   };
   const provider = createGrafanaLokiProvider(cfg, fakeFetch);
-  await provider.fetchLogs({ services: ["svc"], from: new Date(), to: new Date() });
-  assert.equal(new URL(seenUrl).searchParams.get("query"), '{job="svc", namespace="qa"}');
+  await provider.fetchLogs({
+    services: ["svc"],
+    from: new Date(),
+    to: new Date(),
+  });
+  assert.equal(
+    new URL(seenUrl).searchParams.get("query"),
+    '{job="svc", namespace="qa"}',
+  );
 });
 
 test("createDirectLokiProvider: URL напрямую в Loki (без Grafana-proxy), без auth-заголовка при пустых user/password", async () => {
@@ -177,21 +211,36 @@ test("createDirectLokiProvider: URL напрямую в Loki (без Grafana-pro
   let seenAuth: string | undefined;
   const fakeFetch = (async (url: string, init?: RequestInit) => {
     seenUrl = url;
-    seenAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
-    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+    seenAuth = (init?.headers as Record<string, string> | undefined)
+      ?.Authorization;
+    return new Response(JSON.stringify({ data: { result: [] } }), {
+      status: 200,
+    });
   }) as unknown as typeof fetch;
-  const cfg: LogSourceConfig = { provider: "loki", url: "http://loki.internal:3100" };
+  const cfg: LogSourceConfig = {
+    provider: "loki",
+    url: "http://loki.internal:3100",
+  };
   const provider = createDirectLokiProvider(cfg, fakeFetch);
-  await provider.fetchLogs({ services: ["svc"], from: new Date(), to: new Date() });
-  assert.ok(seenUrl.startsWith("http://loki.internal:3100/loki/api/v1/query_range?"));
+  await provider.fetchLogs({
+    services: ["svc"],
+    from: new Date(),
+    to: new Date(),
+  });
+  assert.ok(
+    seenUrl.startsWith("http://loki.internal:3100/loki/api/v1/query_range?"),
+  );
   assert.equal(seenAuth, undefined);
 });
 
 test("createDirectLokiProvider: basic-auth добавляется, если задан user/password", async () => {
   let seenAuth: string | undefined;
   const fakeFetch = (async (_url: string, init?: RequestInit) => {
-    seenAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
-    return new Response(JSON.stringify({ data: { result: [] } }), { status: 200 });
+    seenAuth = (init?.headers as Record<string, string> | undefined)
+      ?.Authorization;
+    return new Response(JSON.stringify({ data: { result: [] } }), {
+      status: 200,
+    });
   }) as unknown as typeof fetch;
   const cfg: LogSourceConfig = {
     provider: "loki",
@@ -213,7 +262,9 @@ test("createGrafanaLokiProvider/createDirectLokiProvider: несколько с�
     b: [["1000000000000000", "first"]],
   };
   const fakeFetch = (async (url: string) => {
-    const svc = new URL(url).searchParams.get("query")!.includes('"a"') ? "a" : "b";
+    const svc = new URL(url).searchParams.get("query")!.includes('"a"')
+      ? "a"
+      : "b";
     return new Response(
       JSON.stringify({ data: { result: [{ values: responses[svc] }] } }),
       { status: 200 },
@@ -225,7 +276,10 @@ test("createGrafanaLokiProvider/createDirectLokiProvider: несколько с�
     from: new Date(),
     to: new Date(),
   });
-  assert.deepEqual(lines.map((l) => l.line), ["first", "second"]); // отсортировано по ts
+  assert.deepEqual(
+    lines.map((l) => l.line),
+    ["first", "second"],
+  ); // отсортировано по ts
 });
 
 test("createLogProvider: реестр возвращает провайдер по имени, null для none/неизвестного", () => {
@@ -241,7 +295,9 @@ test("createLogProvider: реестр возвращает провайдер п
   assert.ok(createLogProvider({ provider: "loki", url: "http://loki" }));
   assert.equal(createLogProvider({ provider: "none" }), null);
   assert.equal(
-    createLogProvider({ provider: "unknown-future-provider" } as unknown as LogSourceConfig),
+    createLogProvider({
+      provider: "unknown-future-provider",
+    } as unknown as LogSourceConfig),
     null,
   );
 });
@@ -271,7 +327,9 @@ test("queryLoki: URL/суффикс/лейбл — поведение НЕ из�
   const fakeFetch = (async (url: string) => {
     seenUrl = url;
     return new Response(
-      JSON.stringify({ data: { result: [{ values: [["1000000000000000", "line1"]] }] } }),
+      JSON.stringify({
+        data: { result: [{ values: [["1000000000000000", "line1"]] }] },
+      }),
       { status: 200 },
     );
   }) as unknown as typeof fetch;
