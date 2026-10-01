@@ -3,10 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { PNG } from "pngjs";
 import type { Step } from "@qa/catalog";
-import {
-  createStepContext,
-  executeStep,
-} from "../../../src/templates/registry";
+import { createStepContext, executeStep } from "../../src/templates/registry";
 
 function redPng(): Buffer {
   const png = new PNG({ width: 8, height: 8 });

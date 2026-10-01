@@ -2,6 +2,10 @@ import { Router } from "express";
 import { ObjectId } from "mongodb";
 import cron from "node-cron";
 import { z } from "zod";
+import {
+  MANAGED_PLATFORMS_ERROR,
+  managedPlatformsError,
+} from "../../runner/managedPlatforms.js";
 import type { Store } from "../../store/mongo.js";
 import type {
   ExecutionContext,
@@ -57,6 +61,11 @@ const ScheduleInputSchema = z
       .trim()
       .refine((value) => cron.validate(value), "невалидный cron"),
     env: z.string().trim().min(1),
+    platforms: z
+      .unknown()
+      .refine((value) => !managedPlatformsError(value), MANAGED_PLATFORMS_ERROR)
+      .transform(() => "")
+      .optional(),
     suite: z.string().trim().optional(),
     scenarios: z.array(z.string().trim().min(1)).optional(),
     accountId: z.string().trim().optional(),

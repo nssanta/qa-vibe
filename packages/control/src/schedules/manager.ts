@@ -2,6 +2,7 @@ import cron from "node-cron";
 import { ObjectId } from "mongodb";
 import type { Store } from "../store/mongo.js";
 import type { Runner } from "../runner/runner.js";
+import { assertManagedPlatforms } from "../runner/managedPlatforms.js";
 import type { ScheduleDoc } from "../store/types.js";
 import { log } from "../log.js";
 
@@ -149,6 +150,7 @@ export class ScheduleManager {
    */
   private async fire(doc: ScheduleDoc): Promise<void> {
     try {
+      assertManagedPlatforms(doc.platforms);
       if (this.store.projects && this.store.settings) {
         // Old schedules have no immutable identity. Never run them against
         // whichever project happens to be selected when the timer fires.

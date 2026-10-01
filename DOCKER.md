@@ -30,11 +30,9 @@ The repository also includes deployment building blocks:
 | Asset                        | Intended role                                                                                     |
 | ---------------------------- | ------------------------------------------------------------------------------------------------- |
 | `Dockerfile`                 | Combined Node.js control plane, panel, and Chromium runtime                                       |
-| `Dockerfile.control`         | Separate control-plane image; review runtime dependencies and execution topology before use       |
 | `Dockerfile.runner`          | Separate Playwright runner image; keep its browser version compatible with the workspace packages |
 | `Dockerfile.fixture-sandbox` | Optional private broker for generated-file jobs                                                   |
 | `docker-compose.yml`         | Local-container topology with MongoDB, control, and an opt-in fixture service                     |
-| `docker-compose.dev.yaml`    | Environment-specific topology requiring external network and configuration                        |
 
 These files are **deployment references, not a verified turnkey production configuration**. The normal control plane launches Playwright itself; merely adding a runner container does not move execution into it.
 
@@ -58,7 +56,7 @@ Proxy mode defaults to listening on all interfaces inside its environment, so it
 
 - Provide test credentials through local configuration; never commit them. Supply your own test accounts and optional provider credentials using private deployment configuration
 - `env.example` documents the control-plane variables. `packages/e2e/.env.example` documents target-test settings; do not treat a sample file as authorization to test a live product
-- Use Docker Compose **2.24 or newer** for the local topology: its `packages/e2e/.env` file is optional (`required: false`). The separate environment-specific Compose file still requires `env.dev` and an existing external Docker network
+- Use Docker Compose **2.24 or newer** for the local topology: its `packages/e2e/.env` file is optional (`required: false`). The main topology uses its own Compose network
 - Set and preserve a valid `QA_VAULT_KEY` before storing real secrets. Keep a recoverable key backup separately from MongoDB
 - Review `QA_DAILY_CRON` and stored schedules before startup. Do not enable scheduled target tests as an incidental part of deploying the panel
 - Keep the Node.js and Playwright/browser versions in selected images aligned with the lockfile. `Dockerfile.runner` currently pins Playwright 1.62.0

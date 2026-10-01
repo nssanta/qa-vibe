@@ -95,11 +95,6 @@ const TIMEOUT_FIELDS: {
     hint: "Появление/видимость элемента на странице.",
   },
   {
-    key: "chatReply",
-    label: "Ответ бота",
-    hint: "Ожидание ответа LLM/бота в чате — обычно самое долгое.",
-  },
-  {
     key: "download",
     label: "Скачивание файла",
     hint: "Ожидание завершения загрузки файла.",
@@ -113,14 +108,13 @@ const EMPTY_TIMEOUTS_BUFFER: Record<keyof TimeoutsConfig, string> = {
   navigation: "",
   expect: "",
   element: "",
-  chatReply: "",
   download: "",
 };
 
 /** Сколько полей таймаутов реально заданы — для бейджа на кнопке ячейки. */
 function timeoutsCount(t: TimeoutsConfig | undefined): number {
   if (t === undefined) return 0;
-  return Object.values(t).filter((v) => v !== undefined).length;
+  return TIMEOUT_FIELDS.filter(({ key }) => t[key] !== undefined).length;
 }
 
 export function ScenarioGroupConfigPanel({
@@ -249,7 +243,7 @@ export function ScenarioGroupConfigPanel({
     });
   };
 
-  // ── Редактор таймаутов (компактная модалка на 7 полей) ────────────────────
+  // ── Редактор таймаутов (компактная модалка таймаутов) ────────────────────
   const [timeoutsEditingId, setTimeoutsEditingId] = useState<string | null>(
     null,
   );
@@ -268,7 +262,6 @@ export function ScenarioGroupConfigPanel({
       navigation: t.navigation !== undefined ? String(t.navigation) : "",
       expect: t.expect !== undefined ? String(t.expect) : "",
       element: t.element !== undefined ? String(t.element) : "",
-      chatReply: t.chatReply !== undefined ? String(t.chatReply) : "",
       download: t.download !== undefined ? String(t.download) : "",
     });
     setTimeoutsEditingId(id);
@@ -325,7 +318,9 @@ export function ScenarioGroupConfigPanel({
       env,
       ...Object.values(draft)
         .map((override) => override.env)
-        .filter((value): value is string => value !== undefined && value !== ""),
+        .filter(
+          (value): value is string => value !== undefined && value !== "",
+        ),
     ]);
     const liveTargets = (activeProject?.targets ?? []).filter(
       (target) => effectiveEnvs.has(target.env) && target.riskClass === "live",

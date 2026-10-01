@@ -80,10 +80,20 @@ try {
     animations: "disabled",
     path: join(directory, "mobile.png"),
   });
+  const targetPage = await browser.newPage({
+    viewport: { width: 1200, height: 850 },
+  });
+  await targetPage.goto(app.fixtureURL);
+  await targetPage.getByRole("heading", { name: "Atlas Store" }).waitFor();
+  await targetPage.screenshot({
+    animations: "disabled",
+    path: join(directory, "atlas-store.png"),
+  });
+  await targetPage.close();
   if (errors.length)
     throw new Error(`Browser exceptions: ${errors.join("; ")}`);
   console.log(
-    `Saved four real panel screenshots. Run #${seq}: ${run.status}. Historical overview uses labeled synthetic sample data.`,
+    `Saved four real panel screenshots and a separate Atlas target preview. Run #${seq}: ${run.status}. Historical overview uses labeled synthetic sample data.`,
   );
 } finally {
   await browser?.close();

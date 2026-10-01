@@ -79,6 +79,8 @@ async function issueRequest(
       method: config.method,
       headers: config.headers,
       signal: controller.signal,
+      // Never follow a local target redirect into an unapproved remote load.
+      redirect: "error",
     };
     if (config.body !== undefined) init.body = config.body;
 

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -114,6 +115,8 @@ export async function startPlatform({
       INTERNAL_SECRET: "",
       QA_MONGO_URI: mongo.getUri(),
       QA_DB_NAME: "qa_vibe_demo",
+      // Disposable demo-only encryption key; never inherited, logged or persisted.
+      QA_VAULT_KEY: randomBytes(32).toString("hex"),
       QA_E2E_DIR: join(ROOT, "packages/e2e"),
       QA_PANEL_DIR: join(ROOT, "packages/panel/dist"),
       QA_ARTIFACTS_DIR: join(work, "artifacts"),
@@ -121,15 +124,12 @@ export async function startPlatform({
       QA_AUTO_DIAGNOSE: "0",
       QA_DAILY_CRON: "",
       QA_ENV: "local",
-      E2E_CODE_STRATEGY: "none",
       QA_LOAD_ENV: "0",
       QA_ALLOW_CREDIT_SPEND: "0",
       QA_ALLOW_DESTRUCTIVE: "0",
       QA_AUTH_DIR: join(work, "auth"),
       WEB_URL: fixture.url,
       API_URL: `${fixture.url}/api`,
-      ADMIN_URL: fixture.url,
-      TELEGRAM_URL: fixture.url,
     });
     child = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], {
       cwd: join(ROOT, "packages/control"),

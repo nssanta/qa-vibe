@@ -1,16 +1,23 @@
 # Verification report · 2026-10-01
 
-This reference records local checks and an explicitly opted-in public practice example. Checks run locally; no GitHub Actions workflow is required. It is not a certification of every integration or a live target product.
+This report separates current-tree local validation from retained evidence of
+an explicitly opted-in public practice-site example. Checks run locally;
+GitHub Actions workflows are intentionally not included.
 
-Recorded behavioral baseline: [`84b88ff`](https://github.com/nssanta/qa-vibe/commit/84b88ff021270c6fd92229bbaa923b95bfb5b6f8). These are dated results, not a live coverage badge. Re-run the commands below for a later revision.
+The results below were recorded against the generic-platform replacement on
+2026-10-01. They are a dated verification record, not a live coverage badge.
+Re-run the commands for later revisions.
 
 ## Environment and method
 
-- Node.js 24.19, TypeScript 5.9, Playwright 1.62
-- Real Chromium 151 on Linux; local MongoDB 7.0.24
-- Real Express control plane, real run queue, real Playwright child processes, the bundled loopback-only fixture, and a separate public practice-site example
-- Synthetic projects, accounts in unit fixtures, and example history only; no production accounts, paid model calls, external messages, or live product mutations
-- README images captured from the running application by `npm run screenshots`; historical overview data is synthetic, while the pictured scenario result was actually executed
+The local validation uses Node.js 24, TypeScript 5.9, Playwright 1.62, Chromium
+on Linux, and a real local MongoDB 7.0.24 instance. It exercises the Express
+control plane, run queue, Playwright child processes, and the bundled Atlas
+loopback fixture with synthetic state.
+
+Optional paid providers, real user accounts, external notifications, and shared
+production deployments require separate validation. Atlas is a synthetic local
+application; its checks do not make claims about other websites.
 
 ## Reproduce
 
@@ -18,22 +25,46 @@ Recorded behavioral baseline: [`84b88ff`](https://github.com/nssanta/qa-vibe/com
 npm ci
 npm run install:browsers --workspace @qa/e2e
 npm run check
+npm run test:e2e
+npm run test:local --workspace @qa/e2e
 npm run test:platform
+npm run audit:pack
 npm audit
 npm run screenshots
 ```
 
-`QA_BROWSER_EXECUTABLE_PATH` may select a compatible installed Chromium when the managed browser download is unavailable. Run browser commands in an environment that supports Chromium's normal local process/socket requirements.
+`QA_BROWSER_EXECUTABLE_PATH` may select a compatible installed Chromium when
+the managed browser download is unavailable. Install Playwright's recorder
+with `npx playwright install ffmpeg` when using a preinstalled browser. Browser
+commands need Chromium's normal local process/socket support.
 
-## Recorded local results
+## Current-tree validation
 
-- `npm run check`: passed. **815 tests**, zero failures and zero skipped: catalog 62, control 546, E2E core 202, panel utilities 3, tooling environment guards 2
-- All workspace type checks, control/panel builds, formatting and tracked-file secret checks passed
-- Catalog compiled: 83 scenarios across 7 suites
-- `npm run test:platform`: **15/15 passed** against real local MongoDB, API and Chromium
-- `npm audit`: **0 reported vulnerabilities**, including development dependencies, at the time of this check
-- `npm run screenshots`: four real panel screenshots generated and visually reviewed
-- Shell syntax and relative documentation links checked successfully
+| Check                                    | Result                                                                                                                             |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`                          | Passed: **872 tests**, zero failures/skips; all workspace typechecks, builds, formatting, publication guard and dependency notices |
+| Test breakdown                           | Catalog 65; control 563; E2E core 167; panel utilities 17; tooling 60                                                              |
+| Catalog                                  | **10 scenarios / 3 suites**: 3 Atlas examples and 7 universal manual reviews                                                       |
+| `npm run test:e2e`                       | **3 Atlas tests passed**; one empty custom-scenario placeholder intentionally skipped because no custom file was provided          |
+| `npm run test:local --workspace @qa/e2e` | **6/6 passed**, real Chromium and local fixture                                                                                    |
+| `npm run test:platform`                  | **23/23 passed**, real MongoDB, API, Chromium and child runners                                                                    |
+| `npm run audit:pack`                     | Atlas source/inventory checksum and exact inventory verified                                                                       |
+| Clean dependency installation            | Fresh `npm ci`, then typecheck, catalog, build, pack audit and notices passed                                                      |
+| `npm audit`                              | **0 reported vulnerabilities**, including development dependencies, at check time                                                  |
+| `npm run screenshots`                    | Four fresh panel screenshots plus a separate Atlas target preview generated and visually reviewed                                  |
+
+The platform workflows cover success/failure/retry and reports, persistence,
+project/target boundaries, immutable queued scenarios, cancellation, schedules
+and browser profiles, error recovery and slow polling, responsive navigation,
+live custom runs, real imported-pack execution and frames, retired-pack repair,
+pack editor Save/Cancel/reload, and browser-capture confirmation, project
+switching, guest isolation, late startup, saving, and expired-capture dismissal.
+
+Exact pack selection also has real Playwright discovery regressions for
+regex-sensitive/case-sensitive filenames and nonstandard test directories.
+Captured-state tests include cookies, localStorage and IndexedDB using only
+synthetic local data. Managed runs select one engine/device/profile; unsupported
+matrix flags are rejected, including on queued or repeated historical runs.
 
 ## Real external practice-site results
 
@@ -47,27 +78,47 @@ After the local regression pass, QA Vibe executed the [The Internet Dynamic Cont
 
 The external example explicitly preserves existing standard proxy routing where needed; it changes no network settings and still excludes application/LLM credentials. Pure environment tests cover default isolation and the opt-in behavior.
 
+The generic runner was also rechecked on 2026-10-01: 31/31 steps, including
+21 assertions, passed in 15.921s with one attempt and no retries. See the
+[current result metadata](examples/external-generic-run.json) and its actual
+panel screenshot. The strict failure and independent earlier run remain
+separate dated evidence.
+
 ## Coverage boundaries
 
-| Surface                             | Evidence obtained                                                                                                                                    | Limits                                                                                                        |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Catalog and DSL                     | Schema, validation, inventory, template and safety regressions; catalog compilation                                                                  | Does not prove every scenario against every target                                                            |
-| Projects and targets                | Real Mongo/API project switching and isolation; custom `staging` target executed                                                                     | Shared multi-user/RBAC isolation is not a supported product claim                                             |
-| Scenario execution                  | Real success, intentional failure, retry, reload/persistence, step events and HTML report retrieval                                                  | Local fixture plus the explicitly scoped public practice example; not arbitrary production targets            |
-| Queue and snapshots                 | Queue-time edit/archive regression; run definitions stay tied to captured inputs                                                                     | External source-pack deployments were not exercised                                                           |
-| Live browser                        | Real Chromium JPEG frames over SSE and keyboard input applied to the local form; closed-stream and late-input behavior                               | Popups, real user takeover and non-Chromium live mode were not tested                                         |
-| Schedules and profiles              | Real CRUD/persistence without triggering external jobs; extensive mocked timer/safety/scope regressions                                              | Long-running cron operation and real outgoing webhooks were not observed                                      |
-| Panel                               | Every implemented route renders; modal cancellation/reopen/save, error/retry, slow requests, navigation, theme persistence and keyboard/focus checks | Route rendering alone does not prove every control on every page                                              |
-| Responsive UI                       | Chromium at 320, 390, 768 and 1440px; no page-width overflow in reviewed views                                                                       | Physical mobile devices and browser engines other than Chromium were not tested                               |
-| Vault and authentication            | Encryption, redaction, project scoping, selected-state and poisoned-state regression tests                                                           | Real identity-provider login, production credentials and external authenticated session capture were not used |
-| Access modes                        | Local startup/binding and token middleware/configuration tests                                                                                       | An external proxy/SSO/shared deployment was not provisioned                                                   |
-| Optional AI, logs and notifications | Local/unit fakes and unavailable-service behavior                                                                                                    | No real LLM provider, Grafana/Loki, Telegram or external webhook integration was exercised                    |
-| Docker and fixture broker           | Configuration and documentation reviewed; privileged broker made opt-in                                                                              | Docker image builds, Compose runtime and Docker-sandbox fixture generation were not run                       |
+- Local unit and adapter tests cover schemas, generic steps, inventory,
+  validation, runner helpers, session policy, UI utilities, and tooling
+- Whole-platform tests exercise real MongoDB, HTTP, Playwright execution,
+  project/target scoping, snapshots, events, artifacts, and the affected panel
+  flows against the local fixture
+- Guest execution uses empty browser state. Authenticated execution needs an
+  explicitly selected snapshot. Synthetic-state tests do not validate a real
+  identity provider or an external user's session
+- Scheduled-run CRUD and mocked timer checks do not establish long-running cron
+  reliability. Outgoing webhooks need separately authorized delivery tests
+- Chromium desktop/mobile viewports do not establish behavior on physical
+  devices or every browser engine. Live CDP capture is engine-specific
+- Local startup and token middleware tests do not provision or validate an
+  authenticated proxy, SSO, or multi-user deployment
+- Model providers, log sources, fixture-broker Docker jobs, image builds, and
+  Compose runtime are unverified unless a specific result above says otherwise
 
-Generic custom runs explicitly skip product-specific authentication setup. A guest run uses an empty browser state; an authenticated run needs the exact selected Vault snapshot. The tests exercise these boundaries with synthetic state, without reading a user's real captured sessions.
+## Screenshot provenance
 
-## Remaining engineering limits
+- `dashboard.png`, `catalog.png`, `run-detail.png`, and `mobile.png` show the
+  actual local QA Vibe panel. Preloaded history is synthetic; the pictured
+  scenario result comes from a real run against Atlas
+- `atlas-store.png` is a separate direct-browser preview of the local Atlas
+  fixture. It is not a runner frame or evidence that a test passed
+- External screenshots retain their functional/strict labels; the new generic-runner
+  result has its own dated metadata. The
+  successful target frame comes from the actual runner video; the target
+  preview was captured separately. See the linked example for exact metadata
 
-- The production panel build succeeds but still warns about a large, eagerly loaded JavaScript bundle. Route-level code splitting remains a future performance improvement
-- The application is a trusted-operator tool, not a sandbox for arbitrary untrusted code or a multi-tenant authorization service. Browser actions and `eval_js` can affect an explicitly selected target
-- Passing these checks establishes the covered local behavior. External integrations and a deployment environment require their own acceptance tests
+## Remaining limits
+
+The application is a trusted-operator tool, not a sandbox for arbitrary
+untrusted code or a multi-tenant authorization service. Browser actions and
+`eval_js` can affect the selected target. Passing the recorded checks establishes
+the covered behavior only; integrations and deployment environments need their
+own acceptance tests.

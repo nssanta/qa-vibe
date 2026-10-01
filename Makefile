@@ -23,7 +23,7 @@ fmt-check:
 test:
 	npm test
 
-# Полный e2e-прогон против стенда из packages/e2e/.env (по умолчанию local; проверьте URL перед запуском).
+# Explicit code-based E2E examples against your configured, authorized target.
 test-e2e:
 	npm test --workspace @qa/e2e
 

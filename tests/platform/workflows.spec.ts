@@ -532,3 +532,741 @@ test("live Chromium frames and keyboard input reach the real local browser", asy
     await (await fetch(`${baseURL}${prefix}/runs/${seq}/live`)).text(),
   ).toContain("event: end");
 });
+
+test("Atlas versioned pack executes its real inventory against the local fixture", async ({
+  request,
+}) => {
+  const { project } = await json(request, "/projects/active");
+  const previousRefs = project.packRefs;
+  const target = project.targets.find((entry: any) => entry.env === "local");
+  expect(target).toBeTruthy();
+  try {
+    await json(request, `/projects/${project._id}`, "PUT", {
+      packRefs: [
+        { id: "generic-web", version: "1" },
+        { id: "atlas-demo", version: "v1" },
+      ],
+    });
+    const attached = (await json(request, "/projects/active")).project;
+    expect(attached.packRefs).toEqual([
+      { id: "generic-web", version: "1" },
+      { id: "atlas-demo", version: "v1" },
+    ]);
+    const queued = await json(
+      request,
+      "/projects/active/test-packs/atlas-demo/runs",
+      "POST",
+      {
+        version: "v1",
+        env: "local",
+        targetId: target.id,
+        selection: { kind: "all" },
+      },
+    );
+    const run = await finished(request, queued.seq);
+    expect(run.status, run.errorMessage || JSON.stringify(run.perTest)).toBe(
+      "passed",
+    );
+    expect(run.stats.passed).toBe(3);
+    expect(run.stats.failed).toBe(0);
+    expect(run.packSelection.packId).toBe("atlas-demo");
+    expect(run.packSelection.packVersion).toBe("v1");
+    expect(
+      (
+        await request.get(`/artifacts/run-${queued.seq}/html-report/index.html`)
+      ).ok(),
+    ).toBeTruthy();
+    const unsupported = await request.post(
+      `${prefix}/projects/active/test-packs/retired-pack/runs`,
+      {
+        data: {
+          version: "v1",
+          env: "local",
+          targetId: target.id,
+          selection: { kind: "all" },
+        },
+      },
+    );
+    expect([404, 422]).toContain(unsupported.status());
+  } finally {
+    await json(request, `/projects/${project._id}`, "PUT", {
+      packRefs: previousRefs,
+    });
+  }
+});
+
+test("managed capture requires confirmation, persists selected state, isolates guests and cancels cleanly", async ({
+  request,
+}) => {
+  const { project } = await json(request, "/projects/active");
+  const target = project.targets.find((entry: any) => entry.env === "local");
+  const email = "atlas-capture@example.test";
+  await json(request, "/vault/accounts", "PUT", {
+    env: "local",
+    role: "user",
+    email,
+    label: "Atlas capture fixture",
+  });
+  const { capture } = await json(request, "/vault/session-captures", "POST", {
+    env: "local",
+    role: "user",
+    email,
+    targetId: target.id,
+  });
+  const frame = await request.get(
+    `${prefix}/vault/session-captures/${capture.id}/frame`,
+  );
+  expect(frame.ok()).toBeTruthy();
+  expect(frame.headers()["content-type"]).toContain("image/jpeg");
+  expect((await frame.body()).length).toBeGreaterThan(1000);
+  expect(
+    (
+      await request.post(
+        `${prefix}/vault/session-captures/${capture.id}/save`,
+        { data: {} },
+      )
+    ).status(),
+  ).toBe(400);
+  expect(
+    (
+      await request.post(
+        `${prefix}/vault/session-captures/${capture.id}/save`,
+        { data: { confirmed: true } },
+      )
+    ).status(),
+  ).toBe(409);
+  for (const input of [
+    { type: "key", key: "Tab" },
+    { type: "key", text: "Captured tester" },
+    { type: "key", key: "Enter" },
+  ]) {
+    await json(
+      request,
+      `/vault/session-captures/${capture.id}/input`,
+      "POST",
+      input,
+    );
+  }
+  const { project: otherProject } = await json(request, "/projects", "POST", {
+    name: "Capture isolation workspace",
+  });
+  try {
+    await json(request, `/projects/${otherProject._id}/activate`, "POST");
+    expect(
+      (
+        await request.get(`${prefix}/vault/session-captures/${capture.id}`)
+      ).status(),
+    ).toBe(404);
+    expect(
+      (
+        await request.get(
+          `${prefix}/vault/session-captures/${capture.id}/frame`,
+        )
+      ).status(),
+    ).toBe(404);
+    expect(
+      (
+        await request.post(
+          `${prefix}/vault/session-captures/${capture.id}/save`,
+          { data: { confirmed: true } },
+        )
+      ).status(),
+    ).toBe(404);
+    expect(
+      (
+        await request.delete(`${prefix}/vault/session-captures/${capture.id}`)
+      ).status(),
+    ).toBe(404);
+    expect((await json(request, "/vault/sessions")).sessions).toHaveLength(0);
+  } finally {
+    await json(request, `/projects/${project._id}/activate`, "POST");
+    await json(request, `/projects/${otherProject._id}`, "DELETE");
+  }
+  const saved = await json(
+    request,
+    `/vault/session-captures/${capture.id}/save`,
+    "POST",
+    {
+      confirmed: true,
+      name: "atlas-browser",
+      label: "Local captured state",
+      service: "web",
+    },
+  );
+  expect(saved.sessionId).toBeTruthy();
+  expect(saved.capture.status).toBe("saved");
+  const { scenario } = await json(request, "/custom-scenarios", "POST", {
+    title: "Replay explicitly selected browser state",
+    envPolicy: { local: "full" },
+    steps: [
+      { type: "open_page", path: "/" },
+      {
+        type: "expect_text",
+        selector: "#result",
+        contains: "Order ready for Captured tester",
+      },
+    ],
+  });
+  const replay = await json(request, "/runs", "POST", {
+    env: "local",
+    targetId: target.id,
+    scenarios: [scenario.id],
+    accountId: email,
+    role: "user",
+    sessionName: "atlas-browser",
+  });
+  const replayed = await finished(request, replay.seq);
+  expect(
+    replayed.status,
+    replayed.errorMessage || JSON.stringify(replayed.perTest),
+  ).toBe("passed");
+  const { scenario: guest } = await json(request, "/custom-scenarios", "POST", {
+    title: "Guest cannot inherit captured state",
+    envPolicy: { local: "full" },
+    steps: [
+      { type: "open_page", path: "/" },
+      { type: "expect_text", selector: "#result", contains: "Ready to test" },
+    ],
+  });
+  const guestRun = await json(request, "/runs", "POST", {
+    env: "local",
+    targetId: target.id,
+    scenarios: [guest.id],
+  });
+  expect((await finished(request, guestRun.seq)).status).toBe("passed");
+  const before = (await json(request, "/vault/sessions")).sessions.length;
+  const { capture: cancelled } = await json(
+    request,
+    "/vault/session-captures",
+    "POST",
+    {
+      env: "local",
+      role: "user",
+      email,
+      targetId: target.id,
+    },
+  );
+  await json(request, `/vault/session-captures/${cancelled.id}`, "DELETE");
+  expect(
+    (
+      await request.post(
+        `${prefix}/vault/session-captures/${cancelled.id}/input`,
+        { data: { type: "key", text: "late" } },
+      )
+    ).status(),
+  ).toBe(404);
+  expect((await json(request, "/vault/sessions")).sessions).toHaveLength(
+    before,
+  );
+});
+
+test("closing session wizard while browser startup response is delayed cancels the late capture", async ({
+  request,
+  page,
+}) => {
+  const { project } = await json(request, "/projects/active");
+  const target = project.targets.find((entry: any) => entry.env === "local");
+  expect(target).toBeTruthy();
+  const email = `atlas-delayed-${Date.now()}@example.test`;
+  await json(request, "/vault/accounts", "PUT", {
+    env: target.env,
+    role: "user",
+    email,
+    label: "Delayed capture cancellation fixture",
+  });
+  const before = (await json(request, "/vault/sessions")).sessions.length;
+  let captureId = "";
+  let captureError = "";
+  let releaseResponse!: () => void;
+  const deliveryGate = new Promise<void>((resolve) => {
+    releaseResponse = resolve;
+  });
+  await page.route(`**${prefix}/vault/session-captures`, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    try {
+      const response = await route.fetch();
+      const body = await response.json();
+      if (!response.ok() || !body.capture?.id) {
+        captureError = `Capture creation failed: ${response.status()} ${JSON.stringify(body)}`;
+      } else {
+        captureId = body.capture.id;
+      }
+      // The server has opened a real browser; the UI has not received its id yet.
+      await deliveryGate;
+      await route.fulfill({ response });
+    } catch (error) {
+      captureError = error instanceof Error ? error.message : String(error);
+      await route.abort().catch(() => {});
+    }
+  });
+  try {
+    await page.addInitScript(() =>
+      localStorage.setItem("qa-panel-tour-done", "1"),
+    );
+    await page.goto("/#/accounts");
+    await page
+      .getByRole("button", { name: "＋ Добавить сессию", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await dialog
+      .getByRole("button", { name: "Новый — ввести вручную", exact: true })
+      .click();
+    await dialog.getByLabel("Окружение", { exact: true }).fill(target.env);
+    await dialog.getByLabel("Email", { exact: true }).fill(email);
+    await dialog
+      .getByRole("button", { name: "Продолжить →", exact: true })
+      .click();
+    await dialog.getByRole("button", { name: /Войти в браузере/ }).click();
+    await dialog
+      .getByRole("combobox", { name: "Цель для управляемого входа" })
+      .click();
+    await page
+      .getByRole("option", {
+        name: `${target.name} · ${target.env} · ${new URL(target.webUrl).origin}`,
+        exact: true,
+      })
+      .click();
+    await dialog
+      .getByRole("button", { name: "Открыть окно входа", exact: true })
+      .click();
+    await expect
+      .poll(() => {
+        if (captureError) throw new Error(captureError);
+        return captureId;
+      })
+      .not.toBe("");
+    expect(
+      (
+        await request.get(`${prefix}/vault/session-captures/${captureId}`)
+      ).status(),
+    ).toBe(200);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    releaseResponse();
+    await expect
+      .poll(async () =>
+        (
+          await request.get(`${prefix}/vault/session-captures/${captureId}`)
+        ).status(),
+      )
+      .toBe(404);
+    expect((await json(request, "/vault/sessions")).sessions).toHaveLength(
+      before,
+    );
+  } finally {
+    releaseResponse();
+    await page.unrouteAll({ behavior: "wait" });
+    if (captureId)
+      await request.delete(`${prefix}/vault/session-captures/${captureId}`);
+    await request.delete(`${prefix}/vault/accounts`, {
+      data: { env: target.env, role: "user", email },
+    });
+  }
+});
+
+test("a retired pack can be explicitly repaired without deleting stored history", async () => {
+  const app = await startPlatform({ port: 8099 });
+  try {
+    const stored = await app.db.collection("projects").findOne({});
+    await app.db
+      .collection("projects")
+      .updateOne(
+        { _id: stored!._id },
+        { $set: { packRefs: [{ id: "retired-pack", version: "v0" }] } },
+      );
+    const before = await app.db.collection("custom_scenarios").countDocuments();
+    const repaired = await app.api(`/projects/${app.projectId}`, "PUT", {
+      packRefs: [{ id: "generic-web", version: "1" }],
+    });
+    expect(repaired.project.packRefs).toEqual([
+      { id: "generic-web", version: "1" },
+    ]);
+    expect((await app.api("/projects/active")).project.packRefs).toEqual([
+      { id: "generic-web", version: "1" },
+    ]);
+    expect(await app.db.collection("custom_scenarios").countDocuments()).toBe(
+      before,
+    );
+    const queued = await app.api("/runs", "POST", {
+      env: "local",
+      targetId: app.targetId,
+      scenarios: [app.scenarios[0].id],
+    });
+    await expect
+      .poll(async () => (await app.api(`/runs/${queued.seq}`)).run.status, {
+        timeout: 60000,
+      })
+      .toBe("passed");
+  } finally {
+    await app.stop();
+  }
+});
+
+test("live imported pack preserves exact selection and emits real Chromium frames", async ({
+  request,
+  baseURL,
+}) => {
+  const { project } = await json(request, "/projects/active");
+  const previousRefs = project.packRefs;
+  const target = project.targets.find((entry: any) => entry.env === "local");
+  try {
+    await json(request, `/projects/${project._id}`, "PUT", {
+      packRefs: [
+        { id: "generic-web", version: "1" },
+        { id: "atlas-demo", version: "v1" },
+      ],
+    });
+    const { inventory } = await json(
+      request,
+      "/projects/active/test-packs/atlas-demo/inventory?version=v1",
+    );
+    const selected = inventory.tests[0];
+    const { seq } = await json(
+      request,
+      "/projects/active/test-packs/atlas-demo/runs",
+      "POST",
+      {
+        version: "v1",
+        env: "local",
+        targetId: target.id,
+        selection: { kind: "test", testId: selected.id },
+        live: true,
+        browserState: {
+          viewport: "900x700",
+          locale: "en-US",
+          userAgent: "Atlas QA fixture browser",
+        },
+      },
+    );
+    await expect
+      .poll(async () => (await json(request, `/runs/${seq}`)).run.status, {
+        timeout: 30000,
+        intervals: [25, 50, 100],
+      })
+      .toBe("running");
+    const abort = new AbortController();
+    const stream = await fetch(`${baseURL}${prefix}/runs/${seq}/live`, {
+      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]),
+    });
+    expect(stream.headers.get("content-type")).toContain("text/event-stream");
+    const reader = stream.body!.getReader();
+    let frames = "";
+    try {
+      while (!frames.includes("dataBase64")) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        frames += new TextDecoder().decode(chunk.value);
+        if (frames.includes("event: end")) break;
+      }
+      expect(frames).toContain("dataBase64");
+    } finally {
+      abort.abort();
+    }
+    const run = await finished(request, seq);
+    expect(run.status, run.errorMessage || JSON.stringify(run.perTest)).toBe(
+      "passed",
+    );
+    expect(run.stats.passed).toBe(1);
+    expect(run.packSelection.selection).toEqual({
+      kind: "test",
+      testId: selected.id,
+    });
+  } finally {
+    await json(request, `/projects/${project._id}`, "PUT", {
+      packRefs: previousRefs,
+    });
+  }
+});
+
+test("project pack editor cancels drafts and persists explicit attach and removal", async ({
+  request,
+  page,
+}) => {
+  const { project } = await json(request, "/projects/active");
+  const before = project.packRefs;
+  await page.addInitScript(() =>
+    localStorage.setItem("qa-panel-tour-done", "1"),
+  );
+  await page.goto("/#/projects");
+  const region = page.getByRole("region", {
+    name: `Пакеты проекта ${project.name}`,
+    exact: true,
+  });
+  const chooseAtlas = async () => {
+    await region
+      .getByRole("combobox", {
+        name: `Пакет для проекта ${project.name}`,
+        exact: true,
+      })
+      .click();
+    await page
+      .getByRole("option", { name: /Atlas Store local demo.*atlas-demo@v1/ })
+      .click();
+    await region
+      .getByRole("button", { name: "Добавить пакет", exact: true })
+      .click();
+  };
+  try {
+    await region
+      .getByRole("button", { name: "Изменить пакеты", exact: true })
+      .click();
+    await chooseAtlas();
+    await region.getByRole("button", { name: "Отмена", exact: true }).click();
+    expect((await json(request, "/projects/active")).project.packRefs).toEqual(
+      before,
+    );
+    await region
+      .getByRole("button", { name: "Изменить пакеты", exact: true })
+      .click();
+    await chooseAtlas();
+    await region
+      .getByRole("button", { name: "Сохранить пакеты", exact: true })
+      .click();
+    await expect
+      .poll(
+        async () => (await json(request, "/projects/active")).project.packRefs,
+      )
+      .toEqual([...before, { id: "atlas-demo", version: "v1" }]);
+    await page.reload();
+    await expect(
+      region.getByText("atlas-demo@v1", { exact: true }),
+    ).toBeVisible();
+    await region
+      .getByRole("button", { name: "Изменить пакеты", exact: true })
+      .click();
+    await region
+      .getByRole("button", { name: "Убрать atlas-demo@v1", exact: true })
+      .click();
+    await region
+      .getByRole("button", { name: "Сохранить пакеты", exact: true })
+      .click();
+    await expect
+      .poll(
+        async () => (await json(request, "/projects/active")).project.packRefs,
+      )
+      .toEqual(before);
+  } finally {
+    await json(request, `/projects/${project._id}`, "PUT", {
+      packRefs: before,
+    });
+  }
+});
+
+test("saving a captured session cannot be dismissed as a cancellation while the response is pending", async ({
+  request,
+  page,
+}) => {
+  const { project } = await json(request, "/projects/active");
+  const target = project.targets.find((entry: any) => entry.env === "local");
+  const email = "atlas-save-boundary@example.test";
+  await json(request, "/vault/accounts", "PUT", {
+    env: target.env,
+    role: "user",
+    email,
+  });
+  let releaseSave!: () => void;
+  let saveArrived!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseSave = resolve;
+  });
+  const arrival = new Promise<void>((resolve) => {
+    saveArrived = resolve;
+  });
+  let captureId = "";
+  try {
+    await page.addInitScript(() =>
+      localStorage.setItem("qa-panel-tour-done", "1"),
+    );
+    await page.goto("/#/accounts");
+    await page
+      .getByRole("button", { name: "＋ Добавить сессию", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await dialog
+      .getByRole("button", { name: "Новый — ввести вручную", exact: true })
+      .click();
+    await dialog.getByLabel("Окружение", { exact: true }).fill(target.env);
+    await dialog.getByLabel("Email", { exact: true }).fill(email);
+    await dialog
+      .getByRole("button", { name: "Продолжить →", exact: true })
+      .click();
+    await dialog.getByRole("button", { name: /Войти в браузере/ }).click();
+    await dialog
+      .getByRole("combobox", { name: "Цель для управляемого входа" })
+      .click();
+    await page
+      .getByRole("option", {
+        name: `${target.name} · ${target.env} · ${new URL(target.webUrl).origin}`,
+        exact: true,
+      })
+      .click();
+    const created = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/vault/session-captures"),
+    );
+    await dialog
+      .getByRole("button", { name: "Открыть окно входа", exact: true })
+      .click();
+    captureId = (await (await created).json()).capture.id;
+    for (const input of [
+      { type: "key", key: "Tab" },
+      { type: "key", text: "Saving fixture" },
+      { type: "key", key: "Enter" },
+    ]) {
+      await json(
+        request,
+        `/vault/session-captures/${captureId}/input`,
+        "POST",
+        input,
+      );
+    }
+    await dialog
+      .getByLabel("Имя сессии", { exact: true })
+      .fill("save-boundary");
+    await page.route(
+      `**${prefix}/vault/session-captures/${captureId}/save`,
+      async (route) => {
+        const response = await route.fetch();
+        saveArrived();
+        await gate;
+        await route.fulfill({ response });
+      },
+    );
+    await dialog
+      .getByRole("button", {
+        name: "Я закончил вход — сохранить сессию",
+        exact: true,
+      })
+      .click();
+    await arrival;
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByRole("button", {
+        name: "Отменить без сохранения",
+        exact: true,
+      }),
+    ).toBeDisabled();
+    releaseSave();
+    await expect(dialog).toBeHidden();
+    expect(
+      (await json(request, "/vault/sessions")).sessions.some(
+        (session: any) =>
+          session.email === email && session.name === "save-boundary",
+      ),
+    ).toBe(true);
+  } finally {
+    releaseSave?.();
+    await page.unrouteAll({ behavior: "wait" });
+    if (captureId)
+      await request.delete(`${prefix}/vault/session-captures/${captureId}`);
+    await request.delete(`${prefix}/vault/accounts`, {
+      data: { env: target.env, role: "user", email },
+    });
+  }
+});
+
+test("deleted managed captures permit Close, Escape and Back without trapping the wizard", async ({
+  request,
+  page,
+}) => {
+  const { project } = await json(request, "/projects/active");
+  const target = project.targets.find((entry: any) => entry.env === "local");
+  expect(target).toBeTruthy();
+  const email = `atlas-expired-${Date.now()}@example.test`;
+  await json(request, "/vault/accounts", "PUT", {
+    env: target.env,
+    role: "user",
+    email,
+  });
+  let captureId = "";
+  try {
+    await page.addInitScript(() =>
+      localStorage.setItem("qa-panel-tour-done", "1"),
+    );
+    for (const dismissal of ["close", "escape", "back"] as const) {
+      await page.goto("/#/accounts");
+      await page
+        .getByRole("button", { name: "＋ Добавить сессию", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog");
+      await dialog
+        .getByRole("button", { name: "Новый — ввести вручную", exact: true })
+        .click();
+      await dialog.getByLabel("Окружение", { exact: true }).fill(target.env);
+      await dialog.getByLabel("Email", { exact: true }).fill(email);
+      await dialog
+        .getByRole("button", { name: "Продолжить →", exact: true })
+        .click();
+      await dialog.getByRole("button", { name: /Войти в браузере/ }).click();
+      await dialog
+        .getByRole("combobox", { name: "Цель для управляемого входа" })
+        .click();
+      await page
+        .getByRole("option", {
+          name: `${target.name} · ${target.env} · ${new URL(target.webUrl).origin}`,
+          exact: true,
+        })
+        .click();
+      const created = page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          response.url().endsWith("/vault/session-captures"),
+      );
+      await dialog
+        .getByRole("button", { name: "Открыть окно входа", exact: true })
+        .click();
+      captureId = (await (await created).json()).capture.id;
+      await expect(
+        dialog.getByRole("button", {
+          name: "Я закончил вход — сохранить сессию",
+          exact: true,
+        }),
+      ).toBeVisible();
+      // Remove a real server-side browser after the UI has received its ID.
+      await json(request, `/vault/session-captures/${captureId}`, "DELETE");
+      expect(
+        (
+          await request.get(`${prefix}/vault/session-captures/${captureId}`)
+        ).status(),
+      ).toBe(404);
+      if (dismissal === "escape") {
+        await page.keyboard.press("Escape");
+      } else if (dismissal === "back") {
+        await dialog
+          .getByRole("button", {
+            name: "← назад к выбору способа",
+            exact: true,
+          })
+          .click();
+        await expect(
+          dialog.getByRole("button", { name: /Импорт cookie/ }),
+        ).toBeVisible();
+        await dialog
+          .getByRole("button", { name: "Отмена", exact: true })
+          .click();
+      } else {
+        await dialog
+          .getByRole("button", { name: "Закрыть", exact: true })
+          .click();
+      }
+      await expect(dialog).toHaveCount(0);
+      captureId = "";
+    }
+    expect(
+      (await json(request, "/vault/sessions")).sessions.filter(
+        (session: any) => session.email === email,
+      ),
+    ).toHaveLength(0);
+  } finally {
+    if (captureId)
+      await request.delete(`${prefix}/vault/session-captures/${captureId}`);
+    await request.delete(`${prefix}/vault/accounts`, {
+      data: { env: target.env, role: "user", email },
+    });
+  }
+});

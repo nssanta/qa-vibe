@@ -1,0 +1,11 @@
+{
+  "name": "@qa/atlas-demo-pack-source",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "peerDependencies": {
+    "@qa/e2e": "^0.1.0",
+    "@playwright/test": "1.62.0"
+  }
+}

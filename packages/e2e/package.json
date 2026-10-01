@@ -1,0 +1,37 @@
+{
+  "name": "@qa/e2e",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Generic Playwright scenario execution, captured browser sessions, and local Atlas examples.",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "playwright test",
+    "test:unit": "QA_LOAD_ENV=0 NODE_OPTIONS=\"--import tsx\" node --test src/__tests__/*.test.ts",
+    "test:smoke": "playwright test --grep @smoke",
+    "test:headed": "playwright test --headed",
+    "test:ui": "playwright test --ui",
+    "auth:capture": "tsx src/auth/captureSession.ts",
+    "load": "tsx src/load/cli.ts",
+    "report": "playwright show-report",
+    "install:browsers": "playwright install chromium",
+    "install:browsers:all": "playwright install chromium firefox webkit",
+    "test:local": "QA_LOAD_ENV=0 playwright test --config playwright.local.config.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.62.0",
+    "@types/node": "^24.10.1",
+    "dotenv": "^16.4.7",
+    "tsx": "^4.23.1",
+    "typescript": "~5.9.3"
+  },
+  "dependencies": {
+    "@qa/catalog": "^0.1.0",
+    "pngjs": "^7.0.0"
+  },
+  "license": "MIT",
+  "exports": {
+    "./runtime-config": "./src/runtimeConfig.ts",
+    "./fixtures": "./src/fixtures/web.ts"
+  }
+}

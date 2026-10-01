@@ -12,7 +12,7 @@ Prerequisites: Node.js 24+, dependencies installed with `npm ci`, and Playwright
 npm run check
 ```
 
-This runs the aggregate static/unit validation: workspace type checks, unit/adapter tests, catalog validation, builds, formatting, and the tracked-file secret scan. It does not certify a deployed product or every optional provider.
+This runs the aggregate static/unit validation: workspace type checks, unit/adapter tests, catalog validation, builds, formatting, the tracked-file secret scan, and panel license-notice consistency. It does not certify a deployed product or every optional provider.
 
 For focused feedback:
 
@@ -69,21 +69,47 @@ For changes affecting the panel, verify the relevant flows in the running applic
 
 For run-control changes, use the local fixture to check create → queue → execute → complete, plus the affected stop/repeat paths. Record which paths were exercised rather than saying “everything passed.”
 
-## Target-product acceptance tests
+## Atlas examples and source packs
 
-`npm run test:e2e` deliberately enters a different boundary. It launches the E2E workspace's product tests and can authenticate, upload, send requests, mutate data, or consume quota, depending on configuration and scenario selection.
+Atlas Store is the repository's synthetic local fixture. Its versioned `atlas-demo@v1` source pack demonstrates three browser checks: homepage smoke, order-form persistence, and navigation. It has no account or paid-service dependency. The [pack guide](../packs/atlas-demo/README.md) records the runtime, inventory, and explicit audit/sync inputs.
 
-Before running:
+With no explicit target, `npm run test:e2e` starts the Atlas fixture at `http://127.0.0.1:4174` and runs the generic examples. Supplying `E2E_BASE_URL` or `WEB_URL` selects that target instead and disables automatic fixture startup; do this only when the example's selectors and actions fit the authorized target.
 
-1. Obtain permission for the exact target and planned checks
-2. Review the selected specs or pack inventory and known product gaps
-3. Set all relevant target URLs, the cookie domain, environment, and required test session explicitly
-4. Use least-privileged, disposable test accounts; keep spend/destructive permissions off unless the run requires and authorizes them
-5. Choose the smallest relevant project/spec before considering a full suite
+`npm run test:local --workspace @qa/e2e` uses the self-contained local configuration for Atlas and generic browser regressions. `npm run test:platform` is the end-to-end check of the whole QA Vibe control plane, queue, panel, and execution flow. Follow [the E2E guide](../packages/e2e/README.md) for project selection and browser options.
 
-See [the E2E guide](../packages/e2e/README.md) for configuration and command examples. The platform does not start the target application's backend for you.
+### Audit and sync a versioned pack
 
-The `playwright.local.config.ts` tests expect a separately running local product stack. “Local” in that filename does not mean a self-contained fixture test; use `test:platform` for the latter.
+Audit the bundled Atlas manifest without executing its browser tests:
+
+```bash
+npm run audit:pack
+```
+
+The underlying tool accepts an explicit manifest, and source synchronization
+requires both an explicit source directory and manifest:
+
+```bash
+node scripts/audit-pack.mjs --manifest packs/atlas-demo/manifest.json
+npm run sync:pack -- --source /path/to/source --manifest /path/to/manifest.json
+```
+
+The default sync operation verifies; `--write` imports a reviewed new version.
+Collection loads executable Playwright source/configuration, so only use trusted
+input. See the pack guide for immutable versioning and checksum rules.
+
+## Testing your own application
+
+Before pointing a scenario or source pack at another application:
+
+1. Obtain permission for the target and planned actions
+2. Review the scenario steps or source-pack inventory
+3. Set the target URL, environment, and any required browser session explicitly
+4. Use least-privileged test accounts and synthetic data; review mutations, uploads, downloads, and costs
+5. Start with a small selected check and inspect its artifacts before expanding coverage
+
+Generic guest execution uses empty browser state. Authenticated execution uses an explicitly selected session, and the optional headed capture helper lets an operator sign in through the application's normal UI. There is no assumption that an application implements a particular password or token endpoint.
+
+A useful assertion describes your application's actual behavior. Passing Atlas examples does not establish correctness of a different website. Profile names, schema validation, and safety flags do not make arbitrary clicks or JavaScript harmless.
 
 ## Optional integration validation
 

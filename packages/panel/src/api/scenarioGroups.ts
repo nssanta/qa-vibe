@@ -47,7 +47,6 @@ export interface TimeoutsConfig {
   navigation?: number;
   expect?: number;
   element?: number;
-  chatReply?: number;
   download?: number;
 }
 
@@ -58,7 +57,6 @@ export interface TimeoutsConfig {
  */
 export interface OverrideConfig {
   env?: string;
-  platforms?: string;
   accountId?: string;
   role?: "user" | "admin";
   sessionName?: string;
@@ -145,7 +143,6 @@ export interface RunGroupFanoutBody {
   env: string;
   /** One explicit confirmation can cover every live target selected by per-test overrides. */
   safetyMode?: "safe" | "confirmed";
-  platforms?: string;
   accountId?: string;
   /** Плоская строка, как в createRun — по историческим причинам не сужена до VaultRole. */
   role?: string;
@@ -164,7 +161,6 @@ export interface RunGroupFanoutBody {
 /** Эффективный (дефолт тела ⊕ оверрайд сценария) конфиг одного прогона fan-out. */
 export interface GroupFanoutRunConfig {
   env: string;
-  platforms?: string;
   accountId?: string;
   role?: string;
   sessionName?: string;

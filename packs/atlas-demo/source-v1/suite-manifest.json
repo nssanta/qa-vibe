@@ -1,0 +1,6 @@
+{
+  "version": "v1",
+  "acceptanceProjects": ["atlas"],
+  "setupProjects": [],
+  "nonAcceptance": []
+}
