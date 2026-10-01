@@ -2,7 +2,7 @@
 
 [Overview](../README.md) · [Architecture](ARCHITECTURE.md) · [Contributing](../CONTRIBUTING.md)
 
-The repository separates checks of **QA Vibe itself** from checks of an **external target product**. Run commands from the repository root unless a command explicitly changes directory.
+The repository separates checks of **QA Vibe itself** from checks of an **external target product**. GitHub Actions workflows are intentionally not included; run the quality checks locally. Run commands from the repository root unless a command explicitly changes directory.
 
 ## Local platform checks
 
