@@ -796,8 +796,7 @@ type ScenarioSource = Pick<TestInfo, "annotations">;
 
 /** id сценария каталога из аннотации `scenario-id` (см. `custom-scenarios.spec.ts`). */
 function scenarioIdFrom(source: ScenarioSource): string | undefined {
-  return source.annotations.find((a) => a.type === "scenario-id")
-    ?.description;
+  return source.annotations.find((a) => a.type === "scenario-id")?.description;
 }
 
 /** Хендл подключённого наблюдателя. */
@@ -853,7 +852,9 @@ export function attachObserver(
   // долистал до конца / только что пришёл ответ).
   const pendingAsync: Promise<void>[] = [];
 
-  function withScenario<T extends object>(payload: T): T & { scenarioId?: string } {
+  function withScenario<T extends object>(
+    payload: T,
+  ): T & { scenarioId?: string } {
     const scenarioId = scenarioIdFrom(testInfo);
     return scenarioId !== undefined ? { ...payload, scenarioId } : payload;
   }

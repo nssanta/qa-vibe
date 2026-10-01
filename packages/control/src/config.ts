@@ -5,6 +5,8 @@
 export interface Config {
   /** Порт HTTP-сервера. */
   port: number;
+  /** Explicit socket override for loopback-published container deployments. */
+  listenHost?: "127.0.0.1" | "0.0.0.0";
   /** Mongo URI для qa_db (runs, queue, overrides, hitl, vault). */
   mongoUri: string;
   /** Имя базы данных. */
@@ -119,6 +121,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     throw new Error(`Невалидный PORT: ${env.PORT}`);
   }
+  const listenHost = str(env, "QA_LISTEN_HOST", "");
+  if (
+    listenHost !== "" &&
+    listenHost !== "127.0.0.1" &&
+    listenHost !== "0.0.0.0"
+  ) {
+    throw new Error(`Невалидный QA_LISTEN_HOST: ${listenHost}`);
+  }
   const internalSecret = str(env, "INTERNAL_SECRET", "");
   const panelAccessMode = str(
     env,
@@ -140,6 +150,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   return {
     port,
+    ...(listenHost ? { listenHost } : {}),
     mongoUri: str(env, "QA_MONGO_URI", "mongodb://127.0.0.1:27017"),
     dbName: str(env, "QA_DB_NAME", "qa_db"),
     internalSecret,
@@ -180,4 +191,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       str(env, "QA_AGENT_DRYRUN_TIMEOUT_MS", "120000"),
     ),
   };
+}
+
+/** Match the access-mode contract at the socket, before request middleware. */
+export function controlListenHost(
+  config: Pick<Config, "panelAccessMode" | "listenHost">,
+): string {
+  return (
+    config.listenHost ??
+    (config.panelAccessMode === "local" ? "127.0.0.1" : "0.0.0.0")
+  );
 }

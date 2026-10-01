@@ -15,10 +15,12 @@ import type {
   TestType,
 } from "@playwright/test";
 import type { ScenarioMeta } from "@qa/catalog";
+import { profile } from "../config";
+import { scenarioSkipReason } from "../env/safety";
 
 /**
  * Минимальная структурная проекция объекта `test`: нужен лишь метод
- * `beforeEach`. Позволяет принимать как базовый `test` из `@playwright/test`,
+ * `beforeEach` и `skip`. Позволяет принимать как базовый `test` из `@playwright/test`,
  * так и расширенные фикстурами варианты (web/admin/telegram), не завязываясь
  * на их конкретные типы аргументов.
  */
@@ -27,7 +29,7 @@ type TestApi = Pick<
     PlaywrightTestArgs & PlaywrightTestOptions,
     PlaywrightWorkerArgs & PlaywrightWorkerOptions
   >,
-  "beforeEach"
+  "beforeEach" | "skip"
 >;
 
 /**
@@ -38,6 +40,10 @@ type TestApi = Pick<
  * @returns void — регистрирует хук `beforeEach` как побочный эффект.
  */
 export function annotateScenario(testApi: TestApi, meta: ScenarioMeta): void {
+  // Static skip prevents beforeAll/afterAll from mutating a forbidden target.
+  // A beforeEach skip alone would be too late for suite-level setup/cleanup.
+  const skipReason = scenarioSkipReason(meta, profile);
+  if (skipReason) testApi.skip(true, skipReason);
   testApi.beforeEach(async ({}, testInfo) => {
     testInfo.annotations.push({ type: "scenario-id", description: meta.id });
     testInfo.annotations.push({

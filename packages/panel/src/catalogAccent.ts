@@ -77,7 +77,9 @@ export function isKnownCatalogCategory(name: string): boolean {
  */
 export function categoryAccentVar(name: string): string {
   const slug = slugify(name);
-  return CATEGORY_HUE_ORDER.includes(slug) ? `var(--cat-${slug})` : "var(--cat-fallback)";
+  return CATEGORY_HUE_ORDER.includes(slug)
+    ? `var(--cat-${slug})`
+    : "var(--cat-fallback)";
 }
 
 /** CSS custom property --suite-accent как часть style — TS не знает о произвольных custom properties. */
@@ -96,7 +98,11 @@ export function suiteAccentStyle(name: string): AccentStyle {
 }
 
 /** Фиксированный акцент раздела «Мои папки» (не suite — весь раздел целиком). */
-export const MY_FOLDERS_ACCENT_STYLE: AccentStyle = { "--suite-accent": "var(--cat-my-folders)" };
+export const MY_FOLDERS_ACCENT_STYLE: AccentStyle = {
+  "--suite-accent": "var(--cat-my-folders)",
+};
 
 /** Фиксированный акцент раздела «Мои наборы» (не suite — весь раздел целиком). */
-export const MY_SETS_ACCENT_STYLE: AccentStyle = { "--suite-accent": "var(--cat-my-sets)" };
+export const MY_SETS_ACCENT_STYLE: AccentStyle = {
+  "--suite-accent": "var(--cat-my-sets)",
+};

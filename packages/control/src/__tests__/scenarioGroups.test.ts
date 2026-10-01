@@ -275,9 +275,13 @@ test("overrides: пустой объект очищает overrides", async () =
     await req(`${ctx.url}/api/v1/qa/groups/clear-me/overrides`, "PUT", {
       overrides: { "custom.chat-send": { env: "staging" } },
     });
-    const res = await req(`${ctx.url}/api/v1/qa/groups/clear-me/overrides`, "PUT", {
-      overrides: {},
-    });
+    const res = await req(
+      `${ctx.url}/api/v1/qa/groups/clear-me/overrides`,
+      "PUT",
+      {
+        overrides: {},
+      },
+    );
     assert.equal(res.status, 200);
     const group = res.json.group as { overrides?: Record<string, unknown> };
     assert.deepEqual(group.overrides, {});
@@ -344,9 +348,13 @@ test("overrides: невалидная role → 400", async () => {
       title: "Т",
       scenarioIds: ["custom.chat-send"],
     });
-    const res = await req(`${ctx.url}/api/v1/qa/groups/bad-role/overrides`, "PUT", {
-      overrides: { "custom.chat-send": { role: "superadmin" } },
-    });
+    const res = await req(
+      `${ctx.url}/api/v1/qa/groups/bad-role/overrides`,
+      "PUT",
+      {
+        overrides: { "custom.chat-send": { role: "superadmin" } },
+      },
+    );
     assert.equal(res.status, 400);
   } finally {
     await ctx.close();
@@ -380,14 +388,18 @@ test("overrides: валидный пресет и кастомный network —
       title: "Т",
       scenarioIds: ["custom.chat-send", "custom.chat-guest-smoke"],
     });
-    const res = await req(`${ctx.url}/api/v1/qa/groups/net-ok/overrides`, "PUT", {
-      overrides: {
-        "custom.chat-send": { network: "offline" },
-        "custom.chat-guest-smoke": {
-          network: { downloadKbps: 500, uploadKbps: 200, latencyMs: 100 },
+    const res = await req(
+      `${ctx.url}/api/v1/qa/groups/net-ok/overrides`,
+      "PUT",
+      {
+        overrides: {
+          "custom.chat-send": { network: "offline" },
+          "custom.chat-guest-smoke": {
+            network: { downloadKbps: 500, uploadKbps: 200, latencyMs: 100 },
+          },
         },
       },
-    });
+    );
     assert.equal(res.status, 200);
   } finally {
     await ctx.close();
@@ -466,11 +478,19 @@ test("fan-out: без overrides — один прогон со всеми сце
     await req(`${ctx.url}/api/v1/qa/groups`, "POST", {
       name: "simple-run",
       title: "Т",
-      scenarioIds: ["custom.chat-send", "custom.chat-guest-smoke", "custom.settings-export"],
+      scenarioIds: [
+        "custom.chat-send",
+        "custom.chat-guest-smoke",
+        "custom.settings-export",
+      ],
     });
-    const res = await req(`${ctx.url}/api/v1/qa/groups/simple-run/run`, "POST", {
-      env: "staging",
-    });
+    const res = await req(
+      `${ctx.url}/api/v1/qa/groups/simple-run/run`,
+      "POST",
+      {
+        env: "staging",
+      },
+    );
     assert.equal(res.status, 201);
     const body = res.json as {
       runs: Array<{ seq: number; scenarios: string[]; config: unknown }>;
@@ -500,7 +520,11 @@ test("fan-out: overrides с разным accountId разносят сценар
     await req(`${ctx.url}/api/v1/qa/groups`, "POST", {
       name: "split-account",
       title: "Т",
-      scenarioIds: ["custom.chat-send", "custom.chat-guest-smoke", "custom.settings-export"],
+      scenarioIds: [
+        "custom.chat-send",
+        "custom.chat-guest-smoke",
+        "custom.settings-export",
+      ],
     });
     await req(`${ctx.url}/api/v1/qa/groups/split-account/overrides`, "PUT", {
       overrides: {
@@ -516,7 +540,11 @@ test("fan-out: overrides с разным accountId разносят сценар
     );
     assert.equal(res.status, 201);
     const body = res.json as {
-      runs: Array<{ seq: number; scenarios: string[]; config: Record<string, unknown> }>;
+      runs: Array<{
+        seq: number;
+        scenarios: string[];
+        config: Record<string, unknown>;
+      }>;
     };
     // Три разных эффективных accountId ⇒ три прогона.
     assert.equal(body.runs.length, 3);
@@ -527,7 +555,10 @@ test("fan-out: overrides с разным accountId разносят сценар
       for (const s of run.scenarios) byScenario.set(s, run);
     }
     assert.equal(byScenario.get("custom.chat-send")?.config.accountId, "acc-a");
-    assert.equal(byScenario.get("custom.chat-guest-smoke")?.config.accountId, "acc-b");
+    assert.equal(
+      byScenario.get("custom.chat-guest-smoke")?.config.accountId,
+      "acc-b",
+    );
     assert.equal(
       byScenario.get("custom.settings-export")?.config.accountId,
       "acc-default",
@@ -546,7 +577,11 @@ test("fan-out: одинаковый эффективный конфиг у не�
     await req(`${ctx.url}/api/v1/qa/groups`, "POST", {
       name: "two-groups",
       title: "Т",
-      scenarioIds: ["custom.chat-send", "custom.chat-guest-smoke", "custom.settings-export"],
+      scenarioIds: [
+        "custom.chat-send",
+        "custom.chat-guest-smoke",
+        "custom.settings-export",
+      ],
     });
     await req(`${ctx.url}/api/v1/qa/groups/two-groups/overrides`, "PUT", {
       overrides: {
@@ -557,10 +592,14 @@ test("fan-out: одинаковый эффективный конфиг у не�
         "custom.chat-guest-smoke": { accountId: "acc-x" },
       },
     });
-    const res = await req(`${ctx.url}/api/v1/qa/groups/two-groups/run`, "POST", {
-      env: "staging",
-      accountId: "acc-default",
-    });
+    const res = await req(
+      `${ctx.url}/api/v1/qa/groups/two-groups/run`,
+      "POST",
+      {
+        env: "staging",
+        accountId: "acc-default",
+      },
+    );
     assert.equal(res.status, 201);
     const body = res.json as {
       runs: Array<{ seq: number; scenarios: string[] }>;
@@ -599,11 +638,11 @@ test("fan-out: override.network разносит сценарии по прог�
     assert.equal(body.runs.length, 2);
     assert.equal(calls.length, 2);
 
-    const offlineCall = calls.find(
-      (c) => (c.scenarios as string[]).includes("custom.chat-send"),
+    const offlineCall = calls.find((c) =>
+      (c.scenarios as string[]).includes("custom.chat-send"),
     );
-    const plainCall = calls.find(
-      (c) => (c.scenarios as string[]).includes("custom.chat-guest-smoke"),
+    const plainCall = calls.find((c) =>
+      (c.scenarios as string[]).includes("custom.chat-guest-smoke"),
     );
     assert.deepEqual(offlineCall?.browserState, {
       viewport: "1280x800",
@@ -679,11 +718,11 @@ test("fan-out: override.timeouts разносит сценарии по прог
     assert.equal(body.runs.length, 2);
     assert.equal(calls.length, 2);
 
-    const withTimeouts = calls.find(
-      (c) => (c.scenarios as string[]).includes("custom.chat-send"),
+    const withTimeouts = calls.find((c) =>
+      (c.scenarios as string[]).includes("custom.chat-send"),
     );
-    const withoutTimeouts = calls.find(
-      (c) => (c.scenarios as string[]).includes("custom.chat-guest-smoke"),
+    const withoutTimeouts = calls.find((c) =>
+      (c.scenarios as string[]).includes("custom.chat-guest-smoke"),
     );
     assert.deepEqual(withTimeouts?.timeouts, {
       test: 180_000,
@@ -739,7 +778,11 @@ test("fan-out: отсутствующий env в теле → 400", async () => 
       title: "Т",
       scenarioIds: ["custom.chat-send"],
     });
-    const res = await req(`${ctx.url}/api/v1/qa/groups/needs-env/run`, "POST", {});
+    const res = await req(
+      `${ctx.url}/api/v1/qa/groups/needs-env/run`,
+      "POST",
+      {},
+    );
     assert.equal(res.status, 400);
   } finally {
     await ctx.close();
@@ -816,7 +859,11 @@ test("buildFanOutPlan: порядок ключей в объекте timeouts н
 });
 
 test("buildFanOutPlan: без override.timeouts (только другие поля) — timeouts НЕ проставляется в конфиге группы", () => {
-  const plan = buildFanOutPlan(["a"], { env: "staging" }, { a: { accountId: "x" } });
+  const plan = buildFanOutPlan(
+    ["a"],
+    { env: "staging" },
+    { a: { accountId: "x" } },
+  );
   assert.equal(plan.length, 1);
   assert.equal(plan[0]?.config.timeouts, undefined);
 });

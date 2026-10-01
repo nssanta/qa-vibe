@@ -85,7 +85,16 @@ export function Select({
       const inMenu = menuRef.current !== null && menuRef.current.contains(t);
       if (!inWrap && !inMenu) setOpen(false);
     };
-    const onScrollResize = (): void => setOpen(false);
+    const onScrollResize = (event: Event): void => {
+      // Scrolling the list itself must not dismiss a long dropdown.
+      if (
+        event.type === "scroll" &&
+        event.target instanceof Node &&
+        menuRef.current?.contains(event.target)
+      )
+        return;
+      setOpen(false);
+    };
     // Escape ловим в фазе CAPTURE на window: (1) список закрывается независимо
     // от того, на триггере ли фокус (нативная кнопка на части ОС фокус по клику
     // не держит — иначе Escape «не скрывал меню»); (2) stopPropagation не даёт
@@ -112,6 +121,21 @@ export function Select({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const menu = menuRef.current;
+    const option = menu?.children[activeIdx] as HTMLElement | undefined;
+    if (!menu || !option) return;
+    if (option.offsetTop < menu.scrollTop) menu.scrollTop = option.offsetTop;
+    else if (
+      option.offsetTop + option.offsetHeight >
+      menu.scrollTop + menu.clientHeight
+    ) {
+      menu.scrollTop =
+        option.offsetTop + option.offsetHeight - menu.clientHeight;
+    }
+  }, [activeIdx, open]);
+
   const openMenu = (): void => {
     const el = wrapRef.current;
     if (el !== null) {
@@ -128,7 +152,10 @@ export function Select({
       // длинные подписи опций эллипсисом) — верхний предел: разумный максимум
       // (480px) И граница вьюпорта справа от левого края триггера (список
       // анкерится левым краем и не должен вылезать за экран).
-      const maxWidth = Math.max(r.width, Math.min(480, window.innerWidth - r.left - margin));
+      const maxWidth = Math.max(
+        r.width,
+        Math.min(480, window.innerWidth - r.left - margin),
+      );
       setPos({
         left: r.left,
         width: r.width,
@@ -137,10 +164,7 @@ export function Select({
         ...(up
           ? { bottom: window.innerHeight - r.top + gap }
           : { top: r.bottom + gap }),
-        maxHeight: Math.max(
-          120,
-          (up ? spaceAbove : spaceBelow) - gap - margin,
-        ),
+        maxHeight: Math.max(120, (up ? spaceAbove : spaceBelow) - gap - margin),
       });
     }
     setActiveIdx(selectedIdx >= 0 ? selectedIdx : 0);
@@ -201,6 +225,7 @@ export function Select({
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? `${baseId}-listbox` : undefined}
         aria-label={ariaLabel}
         aria-activedescendant={open ? `${baseId}-opt-${activeIdx}` : undefined}
         onClick={() => (open ? setOpen(false) : openMenu())}
@@ -216,6 +241,7 @@ export function Select({
         createPortal(
           <ul
             ref={menuRef}
+            id={`${baseId}-listbox`}
             className={`ui-select__menu ${pos.up ? "ui-select__menu--up" : ""}`.trim()}
             role="listbox"
             aria-label={ariaLabel}

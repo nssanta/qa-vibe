@@ -1,7 +1,4 @@
-import {
-  apiFetch,
-  type RunBrowserStateInput,
-} from "../api";
+import { apiFetch, type RunBrowserStateInput } from "../api";
 
 /** Immutable inventory acceptance-тестов одного подключённого test pack. */
 export interface TestPackInventory {

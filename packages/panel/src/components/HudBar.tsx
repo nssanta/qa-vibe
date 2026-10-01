@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import {
   isPhosphorTheme,
   useSecondsSince,
@@ -60,11 +61,19 @@ export function HudBar({
   updatedAt,
   theme,
   health,
+  connecting = false,
+  menuOpen = false,
+  onMenuToggle,
+  menuButtonRef,
 }: {
   online: boolean;
   updatedAt: number | null;
   theme: Theme;
   health: RunsHealth | null;
+  connecting?: boolean;
+  menuOpen?: boolean;
+  onMenuToggle?: () => void;
+  menuButtonRef?: RefObject<HTMLButtonElement>;
 }): JSX.Element {
   const [env] = useSelectedEnv();
   const activeProjectQuery = useFetch((signal) => getActiveProject(signal), {
@@ -76,27 +85,58 @@ export function HudBar({
 
   return (
     <header className="hud-bar">
-      <div className="hud-bar__brand">
+      <button
+        type="button"
+        className="mobile-menu-toggle"
+        ref={menuButtonRef}
+        aria-label={menuOpen ? "Закрыть меню" : "Открыть меню"}
+        aria-controls="primary-navigation"
+        aria-expanded={menuOpen}
+        onClick={onMenuToggle}
+      >
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          aria-hidden="true"
+        >
+          {menuOpen ? (
+            <path d="m5 5 10 10M15 5 5 15" />
+          ) : (
+            <path d="M3 5h14M3 10h14M3 15h14" />
+          )}
+        </svg>
+      </button>
+      <a
+        className="hud-bar__brand"
+        href="#/runs"
+        aria-label="QA Vibe — дашборд"
+      >
         <span className="hud-bar__mark" aria-hidden="true">
           <IconLogoMark size={16} />
         </span>
-        <span className="hud-bar__sys">{phosphor ? "QA.CONTROL" : "QA"}</span>
-        <span className="hud-bar__tagline">
-          мультиплатформенная QA-автоматизация
+        <span className="hud-bar__sys">
+          {phosphor ? "QA.CONTROL" : "QA Vibe"}
         </span>
-      </div>
+        <span className="hud-bar__tagline">test workspace</span>
+      </a>
 
       <div className="hud-bar__spacer" />
 
       <div className="hud-bar__cluster">
         <ProjectSwitcher />
         <span className="hud-bar__item">
-          <span className="hud-bar__k">TARGET</span>
-          <span className={`hud-bar__env hud-bar__env--${target?.riskClass === "live" ? env : "safe"}`}>
+          <span className="hud-bar__k">{phosphor ? "TARGET" : "Цель"}</span>
+          <span
+            className={`hud-bar__env hud-bar__env--${target?.riskClass === "live" ? env : "safe"}`}
+          >
             {target?.name ?? "—"}
           </span>
         </span>
-        <span className="hud-bar__item">
+        <span className="hud-bar__item hud-bar__item--sync">
           <span className="hud-bar__k">SYNC</span>
           <span className="hud-bar__v">
             {secondsAgo !== null ? `${secondsAgo}s` : "—"}
@@ -105,15 +145,25 @@ export function HudBar({
         <HudHealthDot health={health} />
         <span
           className={`hud-bar__link ${online ? "hud-bar__link--on" : "hud-bar__link--off"}`}
+          role="status"
+          title={
+            connecting
+              ? "Подключаемся к control-plane"
+              : online
+                ? "Control-plane доступен"
+                : "Нет связи с control-plane"
+          }
         >
           <span className="hud-bar__dot" aria-hidden="true" />
-          {phosphor
-            ? online
-              ? "LINK-OK"
-              : "LINK-ERR"
-            : online
-              ? "ONLINE"
-              : "OFFLINE"}
+          {connecting
+            ? "Подключение…"
+            : phosphor
+              ? online
+                ? "LINK-OK"
+                : "LINK-ERR"
+              : online
+                ? "На связи"
+                : "Нет связи"}
         </span>
       </div>
     </header>

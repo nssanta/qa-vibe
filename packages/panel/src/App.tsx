@@ -3,10 +3,20 @@ import { getHitlPending, getRuns } from "./api";
 import { ConfirmHost } from "./components/ConfirmModal";
 import { HudBar } from "./components/HudBar";
 import { Sidebar } from "./components/Sidebar";
-import { pushErrorToast, pushSuccessToast, ToastHost } from "./components/Toast";
+import {
+  pushErrorToast,
+  pushSuccessToast,
+  ToastHost,
+} from "./components/Toast";
 import { Tour } from "./components/Tour";
 import { formatDuration, runDurationMs } from "./format";
-import { routeToHash, useFetch, useHashRoute, useHotkeys, useTheme } from "./hooks";
+import {
+  routeToHash,
+  useFetch,
+  useHashRoute,
+  useHotkeys,
+  useTheme,
+} from "./hooks";
 import { runsHealth } from "./runStats";
 import type { RunDoc, RunStatus } from "./types";
 import { DashboardSection } from "./sections/DashboardSection";
@@ -56,7 +66,10 @@ function notifyRunFinished(run: RunDoc): void {
     window.location.hash = routeToHash({ name: "run-detail", seq: run.seq });
   };
   if (run.status === "passed") {
-    pushSuccessToast(`#${run.seq} passed за ${formatDuration(runDurationMs(run))}`, openRun);
+    pushSuccessToast(
+      `#${run.seq} passed за ${formatDuration(runDurationMs(run))}`,
+      openRun,
+    );
     return;
   }
   const label =
@@ -72,28 +85,40 @@ function notifyRunFinished(run: RunDoc): void {
 export function App(): JSX.Element {
   const [route, navigate] = useHashRoute();
   const [theme, setTheme] = useTheme();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const routeKey = routeToHash(route);
+  const previousRoute = useRef(routeKey);
+  useEffect(() => {
+    if (previousRoute.current === routeKey) return;
+    previousRoute.current = routeKey;
+    setMobileNavOpen(false);
+    window.scrollTo({ top: 0 });
+    mainRef.current?.focus({ preventScroll: true });
+  }, [routeKey]);
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        setMobileNavOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileNavOpen]);
   useHotkeys(navigate);
 
-  // Онбординг-тур: автопоказ при первом входе (флаг в localStorage), перезапуск —
-  // из сайдбара «▸ обучение». Он подсвечивает элементы Дашборда, поэтому
-  // показываем его только на стартовом маршруте. Прямая ссылка на прогон,
-  // каталог или настройки не должна быть внезапно заменена дашбордом.
+  // Offer onboarding inline so first visits and deep links stay usable.
   const [tourOpen, setTourOpen] = useState(false);
-  useEffect(() => {
+  const [showWelcome, setShowWelcome] = useState(() => {
     try {
-      if (window.localStorage.getItem(TOUR_DONE_KEY) === null) {
-        const onDashboard = /^#\/?runs\/?$/.test(window.location.hash);
-        if (onDashboard || window.location.hash === "") {
-          navigate({ name: "dashboard" });
-          setTourOpen(true);
-        }
-      }
+      return window.localStorage.getItem(TOUR_DONE_KEY) === null;
     } catch {
-      /* localStorage недоступен — просто не показываем автотур */
+      return false;
     }
-    // Только один раз при монтировании.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  });
 
   const startTour = (): void => {
     navigate({ name: "dashboard" });
@@ -102,6 +127,7 @@ export function App(): JSX.Element {
 
   const closeTour = (): void => {
     setTourOpen(false);
+    setShowWelcome(false);
     try {
       window.localStorage.setItem(TOUR_DONE_KEY, "1");
     } catch {
@@ -127,7 +153,10 @@ export function App(): JSX.Element {
   const runStatusSnapshot = useRef<Map<number, RunStatus> | null>(null);
   useEffect(() => {
     const runs = lastRun.data?.runs;
-    if (runs === undefined) return;
+    if (runs === undefined) {
+      runStatusSnapshot.current = null;
+      return;
+    }
     const prev = runStatusSnapshot.current;
     const next = new Map<number, RunStatus>();
     for (const r of runs) next.set(r.seq, r.status);
@@ -148,20 +177,42 @@ export function App(): JSX.Element {
   // Фоновый счётчик ожидающих HITL-запросов — для бейджа в навигации (показываем
   // ТОЛЬКО когда есть ожидающие). Модуль может быть не подключён (404) — тогда
   // data=null и бейдж не рисуется. Опрос редкий, чтобы не шуметь.
-  const hitl = useFetch((signal) => getHitlPending(signal), { intervalMs: 20000 });
+  const hitl = useFetch((signal) => getHitlPending(signal), {
+    intervalMs: 20000,
+  });
   const hitlPending = hitl.data?.prompts.length ?? 0;
 
   useEffect(() => {
     const run = lastRun.data?.runs[0];
-    const emoji = run !== undefined ? (STATUS_TITLE_EMOJI[run.status] ?? "•") : "";
-    document.title = emoji !== "" ? `${emoji} QA-панель` : "QA-панель";
+    const emoji =
+      run !== undefined ? (STATUS_TITLE_EMOJI[run.status] ?? "•") : "";
+    document.title = emoji !== "" ? `${emoji} QA Vibe` : "QA Vibe";
   }, [lastRun.data]);
 
   const online = lastRun.error === null && lastRun.updatedAt !== null;
 
   return (
     <div className="app">
-      <HudBar online={online} updatedAt={lastRun.updatedAt} theme={theme} health={health} />
+      <a
+        className="skip-link"
+        href="#main-content"
+        onClick={(event) => {
+          event.preventDefault();
+          mainRef.current?.focus();
+        }}
+      >
+        К основному содержимому
+      </a>
+      <HudBar
+        online={online}
+        connecting={lastRun.loading && lastRun.updatedAt === null}
+        updatedAt={lastRun.updatedAt}
+        theme={theme}
+        health={health}
+        menuOpen={mobileNavOpen}
+        onMenuToggle={() => setMobileNavOpen((open) => !open)}
+        menuButtonRef={menuButtonRef}
+      />
       <div className="app__body">
         <Sidebar
           route={route}
@@ -169,13 +220,38 @@ export function App(): JSX.Element {
           onThemeChange={setTheme}
           onStartTour={startTour}
           hitlPending={hitlPending}
+          mobileOpen={mobileNavOpen}
+          onNavigate={() => {
+            setMobileNavOpen(false);
+            mainRef.current?.focus({ preventScroll: true });
+          }}
         />
-        <main className="app__main">
-          {route.name === "dashboard" && <DashboardSection navigate={navigate} theme={theme} />}
-          {route.name === "run-detail" && <RunDetailSection seq={route.seq} navigate={navigate} />}
+        <main
+          className="app__main"
+          id="main-content"
+          ref={mainRef}
+          tabIndex={-1}
+          aria-label="Основное содержимое"
+        >
+          {route.name === "dashboard" && (
+            <DashboardSection
+              navigate={navigate}
+              theme={theme}
+              showWelcome={showWelcome}
+              onStartTour={startTour}
+              onDismissWelcome={closeTour}
+            />
+          )}
+          {route.name === "run-detail" && (
+            <RunDetailSection seq={route.seq} navigate={navigate} />
+          )}
           {route.name === "catalog" && <CatalogSection navigate={navigate} />}
-          {route.name === "create" && <CreateSection editId={route.editId} navigate={navigate} />}
-          {route.name === "gallery" && <TemplateGallerySection navigate={navigate} />}
+          {route.name === "create" && (
+            <CreateSection editId={route.editId} navigate={navigate} />
+          )}
+          {route.name === "gallery" && (
+            <TemplateGallerySection navigate={navigate} />
+          )}
           {route.name === "trends" && <TrendsSection />}
           {route.name === "hitl" && <HitlSection />}
           {route.name === "help" && <HelpSection />}

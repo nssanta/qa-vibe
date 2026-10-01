@@ -81,11 +81,9 @@ test("account-groups: CRUD + дубль имени → 409", async () => {
     });
     assert.equal(dup.status, 409);
 
-    const upd = await req(
-      `${api.url}/api/v1/qa/account-groups/${id}`,
-      "PUT",
-      { name: "Переименовано" },
-    );
+    const upd = await req(`${api.url}/api/v1/qa/account-groups/${id}`, "PUT", {
+      name: "Переименовано",
+    });
     assert.equal(upd.status, 200);
     assert.equal((upd.json.group as { name: string }).name, "Переименовано");
 

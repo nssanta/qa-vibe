@@ -20,7 +20,9 @@ function headerFileName(value: string | undefined): string {
   try {
     return normalizeAssetFileName(decodeURIComponent(value));
   } catch (error) {
-    throw new Error(error instanceof Error ? error.message : "некорректное имя файла");
+    throw new Error(
+      error instanceof Error ? error.message : "некорректное имя файла",
+    );
   }
 }
 
@@ -33,17 +35,25 @@ export function testAssetsRouter(deps: {
 }): Router {
   const r = Router();
   const maxBytes = deps.maxBytes ?? DEFAULT_TEST_ASSET_MAX_BYTES;
-  const projectMaxBytes = deps.projectMaxBytes ?? DEFAULT_TEST_ASSET_PROJECT_MAX_BYTES;
+  const projectMaxBytes =
+    deps.projectMaxBytes ?? DEFAULT_TEST_ASSET_PROJECT_MAX_BYTES;
 
   r.get("/test-assets", async (req, res) => {
     await pruneExpiredTemporaryAssets(deps.store, deps.root);
     const project = await getActiveProjectDoc(deps.store);
     const includeArchived = req.query.archived === "true";
     const assets = await deps.store.testAssets
-      .find({ projectId: String(project._id), ...(includeArchived ? {} : { archived: false }) })
+      .find({
+        projectId: String(project._id),
+        ...(includeArchived ? {} : { archived: false }),
+      })
       .sort({ createdAt: -1 })
       .toArray();
-    res.json({ assets: assets.map(testAssetPublic), maxBytes, projectMaxBytes });
+    res.json({
+      assets: assets.map(testAssetPublic),
+      maxBytes,
+      projectMaxBytes,
+    });
   });
 
   r.post(
@@ -53,41 +63,54 @@ export function testAssetsRouter(deps: {
       try {
         const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
         if (body.byteLength === 0) {
-          res.status(400).json({ error: "пустой файл нельзя добавить в тестовые данные" });
+          res
+            .status(400)
+            .json({ error: "пустой файл нельзя добавить в тестовые данные" });
           return;
         }
         if (body.byteLength > maxBytes) {
-          res.status(413).json({ error: `файл больше лимита ${maxBytes} байт` });
+          res
+            .status(413)
+            .json({ error: `файл больше лимита ${maxBytes} байт` });
           return;
         }
         const project = await getActiveProjectDoc(deps.store);
         const projectId = String(project._id);
         const used = await projectAssetUsage(deps.store, projectId);
         if (used + body.byteLength > projectMaxBytes) {
-          res.status(413).json({ error: `превышен лимит тестовых данных проекта (${projectMaxBytes} байт)` });
+          res.status(413).json({
+            error: `превышен лимит тестовых данных проекта (${projectMaxBytes} байт)`,
+          });
           return;
         }
-        const lifecycle = req.query.temporary === "true" ? "temporary" : "library";
+        const lifecycle =
+          req.query.temporary === "true" ? "temporary" : "library";
         const asset = await createTestAsset({
           store: deps.store,
           root: deps.root,
           projectId,
           fileName: headerFileName(req.header("x-qa-asset-name") ?? undefined),
-          mimeType: normalizeMimeType(req.header("x-qa-asset-mime") ?? undefined),
+          mimeType: normalizeMimeType(
+            req.header("x-qa-asset-mime") ?? undefined,
+          ),
           body,
           source: "uploaded",
           lifecycle,
         });
         res.status(201).json({ asset: testAssetPublic(asset) });
       } catch (error) {
-        res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+        res.status(400).json({
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     },
   );
 
   r.post("/test-assets/generate", async (req, res) => {
     if (!deps.generator) {
-      res.status(503).json({ error: "генератор fixtures не включён на этом стенде" });
+      res
+        .status(503)
+        .json({ error: "генератор fixtures не включён на этом стенде" });
       return;
     }
     try {
@@ -99,21 +122,33 @@ export function testAssetsRouter(deps: {
         inputAssetIds?: unknown;
       };
       if (typeof body.code !== "string") throw new Error("code обязателен");
-      if (body.inputAssetIds !== undefined && (!Array.isArray(body.inputAssetIds) || body.inputAssetIds.some((id) => typeof id !== "string"))) {
+      if (
+        body.inputAssetIds !== undefined &&
+        (!Array.isArray(body.inputAssetIds) ||
+          body.inputAssetIds.some((id) => typeof id !== "string"))
+      ) {
         throw new Error("inputAssetIds должен быть массивом строк");
       }
       const project = await getActiveProjectDoc(deps.store);
       const asset = await deps.generator.generate({
         projectId: String(project._id),
         code: body.code,
-        ...(typeof body.fileName === "string" ? { fileName: body.fileName } : {}),
-        ...(typeof body.mimeType === "string" ? { mimeType: body.mimeType } : {}),
-        ...(Array.isArray(body.inputAssetIds) ? { inputAssetIds: body.inputAssetIds } : {}),
+        ...(typeof body.fileName === "string"
+          ? { fileName: body.fileName }
+          : {}),
+        ...(typeof body.mimeType === "string"
+          ? { mimeType: body.mimeType }
+          : {}),
+        ...(Array.isArray(body.inputAssetIds)
+          ? { inputAssetIds: body.inputAssetIds }
+          : {}),
         lifecycle: body.temporary === false ? "library" : "temporary",
       });
       res.status(201).json({ asset: testAssetPublic(asset) });
     } catch (error) {
-      res.status(422).json({ error: error instanceof Error ? error.message : String(error) });
+      res.status(422).json({
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   });
 
@@ -129,19 +164,30 @@ export function testAssetsRouter(deps: {
       return;
     }
     try {
-      const body = await readFile(resolveAssetPath(deps.root, asset.storageKey));
+      const body = await readFile(
+        resolveAssetPath(deps.root, asset.storageKey),
+      );
       res.setHeader("Content-Type", asset.mimeType);
-      res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(asset.fileName)}`);
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename*=UTF-8''${encodeURIComponent(asset.fileName)}`,
+      );
       res.send(body);
     } catch {
-      res.status(410).json({ error: "содержимое test asset отсутствует в хранилище" });
+      res
+        .status(410)
+        .json({ error: "содержимое test asset отсутствует в хранилище" });
     }
   });
 
   r.delete("/test-assets/:id", async (req, res) => {
     const project = await getActiveProjectDoc(deps.store);
     const projectId = String(project._id);
-    const asset = await deps.store.testAssets.findOne({ id: req.params.id, projectId, archived: false });
+    const asset = await deps.store.testAssets.findOne({
+      id: req.params.id,
+      projectId,
+      archived: false,
+    });
     if (!asset) {
       res.status(404).json({ error: "test asset не найден" });
       return;
@@ -152,7 +198,9 @@ export function testAssetsRouter(deps: {
       "steps.assetId": asset.id,
     });
     if (referenced) {
-      res.status(409).json({ error: `asset используется сценарием «${referenced.title}»; сначала убери его из шагов` });
+      res.status(409).json({
+        error: `asset используется сценарием «${referenced.title}»; сначала убери его из шагов`,
+      });
       return;
     }
     // The asset has no active scenario reference, so removing the bytes now is

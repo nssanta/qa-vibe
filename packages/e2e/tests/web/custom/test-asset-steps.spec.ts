@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { PNG } from "pngjs";
 import type { Step } from "@qa/catalog";
-import { createStepContext, executeStep } from "../../../src/templates/registry";
+import {
+  createStepContext,
+  executeStep,
+} from "../../../src/templates/registry";
 
 function redPng(): Buffer {
   const png = new PNG({ width: 8, height: 8 });
@@ -16,7 +19,9 @@ function redPng(): Buffer {
   return PNG.sync.write(png);
 }
 
-test("project test asset uploads and image result assertion work on a real page", async ({ page }, testInfo) => {
+test("project test asset uploads and image result assertion work on a real page", async ({
+  page,
+}, testInfo) => {
   const root = join(testInfo.outputDir, "assets");
   const assetPath = join(root, "fixture.txt");
   const manifestPath = join(testInfo.outputDir, "test-assets.json");
@@ -46,28 +51,37 @@ test("project test asset uploads and image result assertion work on a real page"
       <img id="result" src="data:image/png;base64,${image}" alt="result">
     `);
     const ctx = createStepContext(page);
-    await executeStep(page, {
-      type: "upload_asset",
-      assetId: "asset.local-fixture",
-      selector: "#asset",
-      readySelector: "#ready",
-      name: "Прикрепить fixture",
-    } satisfies Step, ctx);
+    await executeStep(
+      page,
+      {
+        type: "upload_asset",
+        assetId: "asset.local-fixture",
+        selector: "#asset",
+        readySelector: "#ready",
+        name: "Прикрепить fixture",
+      } satisfies Step,
+      ctx,
+    );
     expect(
-      await page.locator("#asset").evaluate((node) =>
-        (node as HTMLInputElement).files?.[0]?.name,
-      ),
+      await page
+        .locator("#asset")
+        .evaluate((node) => (node as HTMLInputElement).files?.[0]?.name),
     ).toBe("fixture.txt");
 
-    await executeStep(page, {
-      type: "expect_image_output",
-      selector: "#result",
-      expectedColor: "red",
-      minColorRatio: 0.8,
-      name: "Красный результат",
-    } satisfies Step, ctx);
+    await executeStep(
+      page,
+      {
+        type: "expect_image_output",
+        selector: "#result",
+        expectedColor: "red",
+        minColorRatio: 0.8,
+        name: "Красный результат",
+      } satisfies Step,
+      ctx,
+    );
   } finally {
-    if (beforeManifest === undefined) delete process.env.QA_TEST_ASSETS_MANIFEST;
+    if (beforeManifest === undefined)
+      delete process.env.QA_TEST_ASSETS_MANIFEST;
     else process.env.QA_TEST_ASSETS_MANIFEST = beforeManifest;
     if (beforeRoot === undefined) delete process.env.QA_TEST_ASSETS_ROOT;
     else process.env.QA_TEST_ASSETS_ROOT = beforeRoot;

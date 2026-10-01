@@ -2,7 +2,12 @@ import { readFile } from "node:fs/promises";
 import type { Store } from "../store/mongo.js";
 import type { TestAssetDoc } from "../store/types.js";
 import { FixtureSandboxClient } from "./fixtureSandbox.js";
-import { createTestAsset, normalizeAssetFileName, normalizeMimeType, resolveAssetPath } from "./library.js";
+import {
+  createTestAsset,
+  normalizeAssetFileName,
+  normalizeMimeType,
+  resolveAssetPath,
+} from "./library.js";
 
 const MAX_CODE_BYTES = 16 * 1024;
 
@@ -33,21 +38,44 @@ export class SandboxTestAssetGenerator implements TestAssetGenerator {
     inputAssetIds?: string[];
     lifecycle?: TestAssetDoc["lifecycle"];
   }): Promise<TestAssetDoc> {
-    if (input.code.trim() === "" || Buffer.byteLength(input.code) > MAX_CODE_BYTES) {
-      throw new Error(`код fixture должен быть непустым и не больше ${MAX_CODE_BYTES} байт`);
+    if (
+      input.code.trim() === "" ||
+      Buffer.byteLength(input.code) > MAX_CODE_BYTES
+    ) {
+      throw new Error(
+        `код fixture должен быть непустым и не больше ${MAX_CODE_BYTES} байт`,
+      );
     }
     const ids = [...new Set(input.inputAssetIds ?? [])];
-    if (ids.length > 10) throw new Error("для генератора можно выбрать до 10 входных файлов");
-    const docs = ids.length > 0
-      ? await this.store.testAssets.find({ id: { $in: ids }, projectId: input.projectId, archived: false }).toArray()
-      : [];
+    if (ids.length > 10)
+      throw new Error("для генератора можно выбрать до 10 входных файлов");
+    const docs =
+      ids.length > 0
+        ? await this.store.testAssets
+            .find({
+              id: { $in: ids },
+              projectId: input.projectId,
+              archived: false,
+            })
+            .toArray()
+        : [];
     const byId = new Map(docs.map((asset) => [asset.id, asset]));
     const missing = ids.filter((id) => !byId.has(id));
-    if (missing.length > 0) throw new Error(`входные test-assets недоступны: ${missing.join(", ")}`);
+    if (missing.length > 0)
+      throw new Error(`входные test-assets недоступны: ${missing.join(", ")}`);
     const generated = await this.sandbox.generate({
       code: input.code,
       ...(ids.length > 0
-        ? { inputs: await Promise.all(ids.map(async (id) => ({ id, body: await readFile(resolveAssetPath(this.root, byId.get(id)!.storageKey)) }))) }
+        ? {
+            inputs: await Promise.all(
+              ids.map(async (id) => ({
+                id,
+                body: await readFile(
+                  resolveAssetPath(this.root, byId.get(id)!.storageKey),
+                ),
+              })),
+            ),
+          }
         : {}),
     });
     return createTestAsset({

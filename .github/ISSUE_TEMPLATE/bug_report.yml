@@ -1,0 +1,33 @@
+name: Bug report
+description: Report a reproducible QA Vibe problem
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: "Please use a local fixture where possible. Never include credentials, cookies, private target data, or unreviewed traces."
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include the expected result and the actual result.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Describe the project, target type, scenario, and actions using synthetic examples.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Commit/branch, operating system, Node.js version, browser, and startup command.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized evidence
+      description: Relevant error text or screenshots, with secrets and personal data removed.

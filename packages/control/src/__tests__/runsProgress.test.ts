@@ -326,7 +326,10 @@ test("POST /runs: только scenarios → 201", async () => {
     });
     assert.equal(status, 201);
     // Пустые строки отфильтрованы.
-    assert.deepEqual(api.calls[0]?.scenarios, ["custom.chat", "custom.settings"]);
+    assert.deepEqual(api.calls[0]?.scenarios, [
+      "custom.chat",
+      "custom.settings",
+    ]);
     assert.equal(api.calls[0]?.suite, undefined);
   } finally {
     await api.close();

@@ -724,3 +724,45 @@ test("POST /groups/:name/run: browserProfile передаётся в КАЖДЫ�
     await api.close();
   }
 });
+
+test("Runner.enqueue: unclassified legacy production snapshots still require confirmation", async () => {
+  const runs = new FakeCollection();
+  const runner = new RunnerClass(
+    { runs, nextRunSeq: async () => 1 } as unknown as Store,
+    {
+      e2eDir: "/tmp",
+      artifactsDir: "/tmp",
+      retentionRuns: 5,
+    },
+  );
+  const executionContext = {
+    projectId: "project-a",
+    targetId: "target-live",
+    target: {
+      id: "target-live",
+      name: "Legacy production",
+      env: "prod",
+      webUrl: "https://example.test",
+    },
+    packRefs: [{ id: "generic-web", version: "1" }],
+    safetyMode: "safe" as const,
+  };
+  await assert.rejects(
+    () =>
+      runner.enqueue({
+        suite: "daily",
+        env: "prod",
+        trigger: { type: "schedule" },
+        executionContext,
+      }),
+    /safetyMode=confirmed/,
+  );
+  assert.equal(runs.docs.length, 0);
+  const confirmed = await runner.enqueue({
+    suite: "daily",
+    env: "prod",
+    trigger: { type: "schedule" },
+    executionContext: { ...executionContext, safetyMode: "confirmed" },
+  });
+  assert.equal(confirmed.status, "queued");
+});

@@ -51,17 +51,13 @@ function mockFetch(
   responder?: (url: string, init: RequestInit) => Response | Promise<Response>,
 ) {
   const calls: Array<{ url: string; init: RequestInit; body: unknown[] }> = [];
-  t.mock.method(
-    globalThis,
-    "fetch",
-    async (url: string, init: RequestInit) => {
-      const body = JSON.parse(init.body as string) as unknown[];
-      calls.push({ url, init, body });
-      return responder
-        ? await responder(url, init)
-        : new Response(null, { status: 204 });
-    },
-  );
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const body = JSON.parse(init.body as string) as unknown[];
+    calls.push({ url, init, body });
+    return responder
+      ? await responder(url, init)
+      : new Response(null, { status: 204 });
+  });
   return calls;
 }
 
@@ -151,8 +147,7 @@ function fakeRequest(opts: FakeRequestOptions = {}): Request {
       responseStart: opts.responseStart ?? -1,
       responseEnd: -1,
     }),
-    sizes:
-      opts.sizes ?? (async () => ({ responseBodySize: 123 })),
+    sizes: opts.sizes ?? (async () => ({ responseBodySize: 123 })),
     postData: () => opts.postData ?? null,
     allHeaders: opts.allHeaders ?? (async () => ({})),
   };
@@ -177,7 +172,9 @@ function fakeResponse(
 ): PwResponse {
   const syncHeaders = (): Record<string, string> =>
     opts.headers ??
-    (opts.contentType !== undefined ? { "content-type": opts.contentType } : {});
+    (opts.contentType !== undefined
+      ? { "content-type": opts.contentType }
+      : {});
   const res = {
     request: () => request,
     status: () => opts.status ?? 200,
@@ -223,10 +220,7 @@ test("resolveObserveEnv: заданы controlUrl и runSeq — active=true, зн
 
 test("resolveObserveEnv: без controlUrl или без runSeq — active=false", () => {
   assert.equal(resolveObserveEnv({}).active, false);
-  assert.equal(
-    resolveObserveEnv({ QA_CONTROL_URL: "http://x" }).active,
-    false,
-  );
+  assert.equal(resolveObserveEnv({ QA_CONTROL_URL: "http://x" }).active, false);
   assert.equal(resolveObserveEnv({ QA_RUN_SEQ: "1" }).active, false);
 });
 
@@ -800,7 +794,9 @@ test("attachObserver: requestfailed — network(failed) + errorText, и sse-erro
   const plainEntry = network.find((e) => e.payload.url.endsWith("/plain"));
   assert.equal(plainEntry?.payload.failed, true);
   assert.equal(plainEntry?.payload.errorText, "net::ERR_CONNECTION_REFUSED");
-  const streamEntries = network.filter((e) => e.payload.url.endsWith("/stream"));
+  const streamEntries = network.filter((e) =>
+    e.payload.url.endsWith("/stream"),
+  );
   assert.equal(streamEntries.length, 2);
   assert.equal(streamEntries[0]!.payload.status, 200);
   assert.equal(streamEntries[0]!.payload.failed, undefined);
@@ -808,7 +804,10 @@ test("attachObserver: requestfailed — network(failed) + errorText, и sse-erro
   assert.equal(streamEntries[1]!.payload.errorText, "net::ERR_FAILED");
 
   const sse = body.filter((e) => e.type === "sse");
-  assert.equal(sse.some((e) => e.payload.phase === "error"), true);
+  assert.equal(
+    sse.some((e) => e.payload.phase === "error"),
+    true,
+  );
 });
 
 test("attachObserver: scenarioId из testInfo.annotations попадает в payload", async (t) => {
@@ -1193,10 +1192,7 @@ test("attachObserver: requestfailed — тоже дозаполняется reqH
     authorization: MASKED_VALUE,
     "content-type": "application/json",
   });
-  assert.equal(
-    network!.payload.reqBodyPreview,
-    `{"token":"${MASKED_VALUE}"}`,
-  );
+  assert.equal(network!.payload.reqBodyPreview, `{"token":"${MASKED_VALUE}"}`);
   assert.equal(network!.payload.respHeaders, undefined);
   assert.equal(network!.payload.respBodyPreview, undefined);
 });

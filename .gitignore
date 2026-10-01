@@ -16,3 +16,7 @@ packages/catalog/catalog.json
 # Тяжёлые скриншоты дизайна — не в историю
 design/*-shots/
 design/*shots/
+
+# Isolated platform test output
+platform-report/
+platform-results/

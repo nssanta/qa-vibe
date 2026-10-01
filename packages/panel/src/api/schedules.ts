@@ -1,5 +1,6 @@
 import { apiFetch } from "../api";
 import { pluralizeRu } from "../format";
+import type { TargetProfile } from "./projects";
 
 /**
  * API-модуль раздела «Расписания»: cron-автозапуск прогонов.
@@ -36,11 +37,19 @@ export interface Schedule {
   updatedAt: string;
   lastRunAt?: string;
   lastRunSeq?: number;
+  executionContext?: {
+    projectId: string;
+    targetId: string;
+    target: TargetProfile;
+    safetyMode: "safe" | "confirmed";
+  };
 }
 
 /** Тело создания/обновления расписания. */
 export interface ScheduleInput {
   name: string;
+  targetId?: string;
+  safetyMode?: "safe" | "confirmed";
   cron: string;
   suite?: string;
   env: string;
@@ -240,7 +249,10 @@ function atTime(base: Date, hour: number, minute: number): Date {
  * @param cronRaw Cron-выражение (5 полей).
  * @param from Момент отсчёта (по умолчанию — сейчас); параметр — ради тестируемости.
  */
-export function nextRunAfter(cronRaw: string, from: Date = new Date()): Date | null {
+export function nextRunAfter(
+  cronRaw: string,
+  from: Date = new Date(),
+): Date | null {
   const cron = cronRaw.trim();
   const fields = cron.split(/\s+/);
   if (fields.length !== 5) return null;
@@ -294,12 +306,22 @@ export function nextRunAfter(cronRaw: string, from: Date = new Date()): Date | n
     if (minNum !== null && hourNum !== null) {
       if (dow === "*") {
         const next = atTime(from, hourNum, minNum);
-        return next > from ? next : atTime(new Date(from.getFullYear(), from.getMonth(), from.getDate() + 1), hourNum, minNum);
+        return next > from
+          ? next
+          : atTime(
+              new Date(from.getFullYear(), from.getMonth(), from.getDate() + 1),
+              hourNum,
+              minNum,
+            );
       }
       const days = parseDowField(dow);
       if (days !== null && days.length > 0) {
         for (let add = 0; add <= 7; add++) {
-          const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + add);
+          const day = new Date(
+            from.getFullYear(),
+            from.getMonth(),
+            from.getDate() + add,
+          );
           if (!days.includes(day.getDay())) continue;
           const candidate = atTime(day, hourNum, minNum);
           if (candidate > from) return candidate;
@@ -317,7 +339,15 @@ export function nextRunAfter(cronRaw: string, from: Date = new Date()): Date | n
     if (domNum !== null && minNum !== null && hourNum !== null) {
       for (let addMonth = 0; addMonth <= 12; addMonth++) {
         const expectedMonth = (from.getMonth() + addMonth) % 12;
-        const candidate = new Date(from.getFullYear(), from.getMonth() + addMonth, domNum, hourNum, minNum, 0, 0);
+        const candidate = new Date(
+          from.getFullYear(),
+          from.getMonth() + addMonth,
+          domNum,
+          hourNum,
+          minNum,
+          0,
+          0,
+        );
         // Защита от переполнения месяца (напр. 31-е число в феврале — такого
         // дня не существует, JS молча перекатит дату в следующий месяц) —
         // считаем совпадением, только если месяц не «уехал».

@@ -20,17 +20,25 @@ export class FixtureSandboxClient {
   ) {}
 
   async generate(input: FixtureSandboxInput): Promise<GeneratedFixture> {
-    const response = await this.fetchImpl(`${this.baseUrl.replace(/\/$/, "")}/generate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        code: input.code,
-        ...(input.inputs && input.inputs.length > 0
-          ? { inputs: input.inputs.map((asset) => ({ id: asset.id, base64: asset.body.toString("base64") })) }
-          : {}),
-      }),
-      signal: AbortSignal.timeout(60_000),
-    });
+    const response = await this.fetchImpl(
+      `${this.baseUrl.replace(/\/$/, "")}/generate`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: input.code,
+          ...(input.inputs && input.inputs.length > 0
+            ? {
+                inputs: input.inputs.map((asset) => ({
+                  id: asset.id,
+                  base64: asset.body.toString("base64"),
+                })),
+              }
+            : {}),
+        }),
+        signal: AbortSignal.timeout(60_000),
+      },
+    );
     const payload = (await response.json().catch(() => ({}))) as {
       error?: string;
       name?: string;
@@ -38,9 +46,15 @@ export class FixtureSandboxClient {
       base64?: string;
     };
     if (!response.ok) {
-      throw new Error(payload.error ?? `fixture sandbox ответил HTTP ${response.status}`);
+      throw new Error(
+        payload.error ?? `fixture sandbox ответил HTTP ${response.status}`,
+      );
     }
-    if (typeof payload.name !== "string" || typeof payload.mimeType !== "string" || typeof payload.base64 !== "string") {
+    if (
+      typeof payload.name !== "string" ||
+      typeof payload.mimeType !== "string" ||
+      typeof payload.base64 !== "string"
+    ) {
       throw new Error("fixture sandbox вернул неполный ответ");
     }
     const body = Buffer.from(payload.base64, "base64");

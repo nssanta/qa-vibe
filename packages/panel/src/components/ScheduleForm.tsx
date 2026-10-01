@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   createSchedule,
   describeCron,
@@ -8,7 +8,13 @@ import {
   type Schedule,
   type ScheduleInput,
 } from "../api/schedules";
-import { ENV_LABELS, KNOWN_ENVS, SCHEDULE_PRESETS, SUITE_PRESETS } from "../constants";
+import { SCHEDULE_PRESETS, SUITE_PRESETS } from "../constants";
+import { getCatalog } from "../api";
+import { getActiveProject } from "../api/projects";
+import { useFetch } from "../hooks";
+import { scheduleScenarioSelection } from "../scheduleSelection";
+import { ApiErrorBanner, Banner } from "./Banner";
+import { confirmDialog } from "./ConfirmModal";
 import { pushErrorToast, pushSuccessToast } from "./Toast";
 import { Select } from "./Select";
 import { Switch } from "./Switch";
@@ -49,8 +55,56 @@ export function ScheduleForm({
 
   const [name, setName] = useState(schedule?.name ?? "");
   const [cron, setCron] = useState(schedule?.cron ?? CRON_PRESETS[0]!.cron);
-  const [suite, setSuite] = useState(schedule?.suite ?? SUITE_PRESETS[0]?.id ?? "daily");
-  const [env, setEnv] = useState(schedule?.env ?? KNOWN_ENVS[0] ?? "dev");
+  const [suite, setSuite] = useState(schedule?.suite ?? "");
+  const [targetId, setTargetId] = useState(
+    schedule?.executionContext?.targetId ?? "",
+  );
+  const active = useFetch((signal) => getActiveProject(signal));
+  const catalog = useFetch((signal) => getCatalog(signal));
+  const targets = active.data?.project.targets ?? [];
+  const target = targets.find((candidate) => candidate.id === targetId);
+  const suites = [
+    ...new Set(
+      catalog.data?.scenarios.flatMap((scenario) => scenario.suites) ?? [],
+    ),
+  ];
+  if (schedule?.suite && !suites.includes(schedule.suite))
+    suites.unshift(schedule.suite);
+  const scenarios = scheduleScenarioSelection(
+    schedule,
+    suite,
+    catalog.data?.scenarios ?? [],
+  );
+  const hasSelection =
+    (scenarios?.length ?? 0) > 0 ||
+    (isEdit && suite === (schedule?.suite ?? ""));
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!active.data || targetId) return;
+    if (schedule) {
+      const matches = active.data.project.targets.filter(
+        (candidate) => candidate.env === schedule.env,
+      );
+      if (matches.length === 1) setTargetId(matches[0]!.id);
+    } else {
+      setTargetId(
+        active.data.target?.id ?? active.data.project.targets[0]?.id ?? "",
+      );
+    }
+  }, [active.data, targetId, schedule]);
+  useEffect(() => {
+    if (!suite && !schedule && catalog.data) {
+      setSuite(
+        catalog.data.scenarios.flatMap((scenario) => scenario.suites)[0] ?? "",
+      );
+    }
+  }, [catalog.data, suite, schedule]);
   const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
   const [webhookUrl, setWebhookUrl] = useState(schedule?.webhookUrl ?? "");
   const [submitting, setSubmitting] = useState(false);
@@ -60,11 +114,21 @@ export function ScheduleForm({
 
   // Ближайший момент срабатывания — считаем только для типовых схем (см.
   // nextRunAfter в api/schedules.ts); для экзотики честно ничего не показываем.
-  const nextRun = useMemo(() => (cronValid ? nextRunAfter(cron) : null), [cron, cronValid]);
+  const nextRun = useMemo(
+    () => (cronValid ? nextRunAfter(cron) : null),
+    [cron, cronValid],
+  );
 
   const onSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
-    if (!nameValid || !cronValid) return;
+    if (
+      submitting ||
+      !nameValid ||
+      !cronValid ||
+      !hasSelection ||
+      (!target && enabled)
+    )
+      return;
     // Защита от рассинхрона данных: правим существующее расписание, но у него
     // почему-то нет _id — не проваливаемся молча в создание дубля, а сообщаем.
     if (isEdit && schedule?._id === undefined) {
@@ -73,13 +137,29 @@ export function ScheduleForm({
     }
     setSubmitting(true);
     try {
+      const live =
+        target &&
+        (target.riskClass === "live" ||
+          (target.riskClass === undefined && target.env === "prod"));
+      if (enabled && live) {
+        const confirmed = await confirmDialog({
+          title: "Автозапуск на живом сайте?",
+          message: `«${name.trim()}» будет регулярно запускать ${suite || "выбранные тесты"} на ${target.name} (${target.webUrl}). Тесты могут менять данные и расходовать ресурсы. Расписание: ${cron.trim()}.`,
+          confirmLabel: "Разрешить автозапуск",
+          danger: true,
+        });
+        if (!confirmed || !mounted.current) return;
+      }
       const body: ScheduleInput = {
         name: name.trim(),
         cron: cron.trim(),
         suite,
-        env,
+        env: target?.env ?? schedule?.env ?? "",
+        ...(target ? { targetId: target.id } : {}),
+        ...(enabled && live ? { safetyMode: "confirmed" as const } : {}),
+        ...(scenarios !== undefined ? { scenarios } : {}),
         enabled,
-        webhookUrl: webhookUrl.trim() !== "" ? webhookUrl.trim() : undefined,
+        webhookUrl: webhookUrl.trim(),
       };
       if (isEdit && schedule?._id !== undefined) {
         await updateSchedule(schedule._id, body);
@@ -88,11 +168,13 @@ export function ScheduleForm({
         await createSchedule(body);
         pushSuccessToast("Расписание создано — сработает по таймеру само");
       }
-      onSaved();
+      if (mounted.current) onSaved();
     } catch (err) {
-      pushErrorToast(`Не сохранено: ${err instanceof Error ? err.message : String(err)}`);
+      pushErrorToast(
+        `Не сохранено: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
-      setSubmitting(false);
+      if (mounted.current) setSubmitting(false);
     }
   };
 
@@ -112,6 +194,17 @@ export function ScheduleForm({
         </label>
       </fieldset>
 
+      {active.error !== null && <ApiErrorBanner error={active.error} />}
+      {catalog.error !== null && <ApiErrorBanner error={catalog.error} />}
+      {!active.loading && targets.length === 0 && (
+        <Banner kind="info">Сначала добавьте цель в настройках проекта</Banner>
+      )}
+      {!catalog.loading && suites.length === 0 && !schedule && (
+        <Banner kind="info">
+          Сначала сохраните тест в библиотеке, затем создайте для него
+          расписание
+        </Banner>
+      )}
       <fieldset className="schedule-form__section">
         <legend className="schedule-form__legend">Что и где</legend>
         <label>
@@ -119,17 +212,24 @@ export function ScheduleForm({
           <Select
             value={suite}
             onChange={setSuite}
-            options={SUITE_PRESETS.map((s) => ({ value: s.id, label: `${s.title} (${s.id})` }))}
+            options={suites.map((id) => ({
+              value: id,
+              label:
+                SUITE_PRESETS.find((preset) => preset.id === id)?.title ?? id,
+            }))}
             ariaLabel="Набор для автопрогона"
           />
         </label>
         <label>
-          Окружение
+          Точная цель
           <Select
-            value={env}
-            onChange={setEnv}
-            options={KNOWN_ENVS.map((s) => ({ value: s, label: ENV_LABELS[s] ?? s }))}
-            ariaLabel="Окружение"
+            value={targetId}
+            onChange={setTargetId}
+            options={targets.map((candidate) => ({
+              value: candidate.id,
+              label: `${candidate.name} · ${candidate.env} · ${candidate.webUrl}`,
+            }))}
+            ariaLabel="Цель расписания"
           />
         </label>
       </fieldset>
@@ -164,7 +264,9 @@ export function ScheduleForm({
             {cronValid ? `▸ ${describeCron(cron)}` : "введите cron-выражение"}
           </span>
           {cronValid && nextRun !== null && (
-            <span className="schedule-form__next-run">Ближайший запуск: {formatNextRunAt(nextRun)}</span>
+            <span className="schedule-form__next-run">
+              Ближайший запуск: {formatNextRunAt(nextRun)}
+            </span>
           )}
         </div>
       </fieldset>
@@ -186,10 +288,32 @@ export function ScheduleForm({
       </fieldset>
 
       <div className="schedule-form__actions">
-        <button type="submit" disabled={submitting || !nameValid || !cronValid}>
-          {submitting ? (isEdit ? "Сохраняю…" : "Создаю…") : isEdit ? "Сохранить" : "Создать"}
+        <button
+          type="submit"
+          disabled={
+            submitting ||
+            !nameValid ||
+            !cronValid ||
+            !hasSelection ||
+            (!target && enabled) ||
+            active.loading ||
+            catalog.loading
+          }
+        >
+          {submitting
+            ? isEdit
+              ? "Сохраняю…"
+              : "Создаю…"
+            : isEdit
+              ? "Сохранить"
+              : "Создать"}
         </button>
-        <button type="button" className="modal__btn-ghost" onClick={onCancel} disabled={submitting}>
+        <button
+          type="button"
+          className="modal__btn-ghost"
+          onClick={onCancel}
+          disabled={submitting}
+        >
           Отмена
         </button>
       </div>

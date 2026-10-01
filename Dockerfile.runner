@@ -1,7 +1,7 @@
 # Раннер Playwright-тестов. Образ Microsoft уже содержит браузеры и системные
 # зависимости (прецедент на платформе: web-search-engine/services/playwright-renderer).
 # В compose обязательно задавать shm_size (Chromium без него падает на тяжёлых страницах).
-FROM mcr.microsoft.com/playwright:v1.61.1-noble
+FROM mcr.microsoft.com/playwright:v1.62.0-noble
 
 WORKDIR /app
 

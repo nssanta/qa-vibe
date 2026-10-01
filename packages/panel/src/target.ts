@@ -12,7 +12,10 @@ import { targetHost } from "./constants";
 
 /** Короткий адрес из webUrl (без протокола и хвостового слэша). */
 export function hostFromWebUrl(webUrl: string): string {
-  return webUrl.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  return webUrl
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
 }
 
 /**
@@ -53,7 +56,11 @@ export function resolveTargetHost(
   env: string,
 ): string {
   const target = resolveTargetForEnv(project, activeTarget, env);
-  if (target !== null && typeof target.webUrl === "string" && target.webUrl.trim() !== "") {
+  if (
+    target !== null &&
+    typeof target.webUrl === "string" &&
+    target.webUrl.trim() !== ""
+  ) {
     return hostFromWebUrl(target.webUrl);
   }
   return targetHost(env);
@@ -104,7 +111,10 @@ export function defaultSessionCookie(
 
   const rawDomain = target?.sessionCookieDomain?.trim();
   if (rawDomain !== undefined && rawDomain !== "") {
-    return { name, domain: rawDomain.startsWith(".") ? rawDomain : `.${rawDomain}` };
+    return {
+      name,
+      domain: rawDomain.startsWith(".") ? rawDomain : `.${rawDomain}`,
+    };
   }
 
   const webUrl = target?.webUrl?.trim();
