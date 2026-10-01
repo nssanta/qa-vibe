@@ -1,6 +1,6 @@
 # Verification report · 2026-10-01
 
-This report describes the platform checks performed for the workspace-polish change. It is not a certification of every integration or a live target product.
+This report describes the local platform checks performed for the workspace-polish change. GitHub Actions workflows were removed at the repository owner’s request. It is not a certification of every integration or a live target product.
 
 ## Environment and method
 
