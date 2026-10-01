@@ -2,7 +2,7 @@
 
 This reference records local checks and an explicitly opted-in public practice example. Checks run locally; no GitHub Actions workflow is required. It is not a certification of every integration or a live target product.
 
-Recorded behavioral baseline: [`60da8b2`](https://github.com/nssanta/qa-vibe/commit/60da8b2805c031ff01324c27bd723bb179fb66f0). These are dated results, not a live coverage badge. Re-run the commands below for a later revision.
+Recorded behavioral baseline: [`84b88ff`](https://github.com/nssanta/qa-vibe/commit/84b88ff021270c6fd92229bbaa923b95bfb5b6f8). These are dated results, not a live coverage badge. Re-run the commands below for a later revision.
 
 ## Environment and method
 
